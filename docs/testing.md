@@ -26,7 +26,7 @@ npx vitest run -t "zeigt Fortschritt"   # einzelner UI-Test nach Name
 npm run test:watch                 # Watch-Modus
 ```
 
-Ein nacktes `cargo test` testet nur das Root-Paket (Core), nicht die Tauri-App. Integrationstests mit echtem FFmpeg erwarten den Sidecar in `src-tauri/binaries/` (einmalig `scripts/fetch-ffmpeg.ps1`) oder `PLATTENBAU_FFMPEG_DIR`.
+Ein nacktes `cargo test` testet nur das Root-Paket (Core), nicht die Tauri-App. Vor dem ersten Rust-Build auf einem frischen Klon einmal `node scripts/third-party-licenses.mjs` ausführen (tauri-build verlangt die Bundle-Ressource `src-tauri/licenses/THIRD_PARTY_LICENSES.txt`). Integrationstests mit echtem FFmpeg erwarten den Sidecar in `src-tauri/binaries/` (einmalig `scripts/fetch-ffmpeg.ps1`) oder `PLATTENBAU_FFMPEG_DIR`.
 
 ## Welche Tests wann ausführen
 

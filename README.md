@@ -30,6 +30,7 @@ Voraussetzungen: Rust (rustup, `rust-toolchain.toml`), Node ≥ 26, MSVC Build T
 ```powershell
 npm install
 powershell -ExecutionPolicy Bypass -File scripts/fetch-ffmpeg.ps1   # FFmpeg-Sidecar (einmalig)
+node scripts/third-party-licenses.mjs                                 # Lizenzliste (einmalig, sonst bricht der Rust-Build ab)
 npm run tauri dev                                                     # App im Dev-Modus
 cargo test --workspace; npm test                                      # alle Tests
 npm run tauri build                                                   # Installer

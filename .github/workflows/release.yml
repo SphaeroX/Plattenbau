@@ -44,6 +44,10 @@ jobs:
 
       - run: npm ci
 
+      # tauri-build prüft Bundle-Ressourcen schon beim Kompilieren (auch cargo test/clippy).
+      - name: Drittanbieter-Lizenzliste erzeugen
+        run: node scripts/third-party-licenses.mjs
+
       - name: Tests
         run: |
           npm test
