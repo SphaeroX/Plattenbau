@@ -1,0 +1,385 @@
+//! Lossless export (remux) of one title or a time range of it to Matroska.
+
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use thiserror::Error;
+
+use crate::process::{CancelToken, CommandSpec, ProcessError, ProcessRunner};
+use crate::source::Title;
+
+#[derive(Debug, Error)]
+pub enum ExportError {
+    #[error("Der Export wurde abgebrochen.")]
+    Cancelled,
+    #[error("Zielordner ist nicht beschreibbar: {0}")]
+    Target(String),
+    #[error("FFmpeg meldet einen Fehler: {0}")]
+    Ffmpeg(String),
+    #[error(transparent)]
+    Process(#[from] ProcessError),
+}
+
+/// One export: a title (optionally only `range` = (start, end) seconds) into `output`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExportJob {
+    pub title: Title,
+    pub output: PathBuf,
+    pub range: Option<(f64, f64)>,
+}
+
+impl ExportJob {
+    pub fn duration_secs(&self) -> f64 {
+        match self.range {
+            Some((s, e)) => (e - s).max(0.0),
+            None => self.title.duration_secs,
+        }
+    }
+}
+
+/// Common FFmpeg options: quiet, overwrite, machine-readable progress on stdout.
+pub(crate) fn base_args() -> [&'static str; 8] {
+    [
+        "-hide_banner",
+        "-nostdin",
+        "-y",
+        "-loglevel",
+        "error",
+        "-progress",
+        "pipe:1",
+        "-nostats",
+    ]
+}
+
+/// Input arguments including an optional seek range (input-side `-ss` for speed).
+pub(crate) fn input_with_range(title: &Title, range: Option<(f64, f64)>) -> CommandSpec {
+    let mut c = CommandSpec::new("");
+    if let Some((start, end)) = range {
+        let input = title.input.input_args(true);
+        // `-ss` must precede `-i`, i.e. after the demuxer options.
+        let i_pos = input.iter().position(|a| a == "-i").unwrap_or(0);
+        c = c.args(input[..i_pos].iter().cloned());
+        c = c.args(["-ss".to_string(), format!("{start:.3}")]);
+        c = c.args(input[i_pos..].iter().cloned());
+        c = c.args(["-t".to_string(), format!("{:.3}", (end - start).max(0.0))]);
+    } else {
+        c = c.args(title.input.input_args(true));
+    }
+    c
+}
+
+/// Lossless copy of video, all audio and subtitles plus chapters into MKV.
+pub fn remux_command(
+    ffmpeg: &Path,
+    title: &Title,
+    output: &Path,
+    range: Option<(f64, f64)>,
+) -> CommandSpec {
+    CommandSpec::new(ffmpeg)
+        .args(base_args())
+        .args(input_with_range(title, range).args)
+        .args(stream_args(title))
+        .args(["-map_chapters", "0", "-c", "copy", "-f", "matroska"])
+        .arg(output.as_os_str())
+}
+
+/// `-map`/disposition/language arguments for the title's track selection.
+pub(crate) fn stream_args(title: &Title) -> Vec<String> {
+    let Some(sel) = &title.tracks else {
+        return ["-map", "0:v", "-map", "0:a?", "-map", "0:s?"]
+            .map(String::from)
+            .to_vec();
+    };
+    let mut a: Vec<String> = vec!["-map".into(), "0:v:0".into()];
+    for i in sel.audio.iter().chain(&sel.subtitles) {
+        a.extend(["-map".into(), format!("0:{i}")]);
+    }
+    let lang_of = |i: &u32| {
+        title
+            .audio
+            .iter()
+            .find(|t| t.stream_index == *i)
+            .map(|t| t.lang.clone())
+            .or_else(|| {
+                title
+                    .subtitles
+                    .iter()
+                    .find(|t| t.stream_index == *i)
+                    .map(|t| t.lang.clone())
+            })
+    };
+    for (n, i) in sel.audio.iter().enumerate() {
+        let disp = if Some(*i) == sel.default_audio {
+            "default"
+        } else {
+            "0"
+        };
+        a.extend([format!("-disposition:a:{n}"), disp.into()]);
+        if let Some(l) = lang_of(i) {
+            a.extend([format!("-metadata:s:a:{n}"), format!("language={l}")]);
+        }
+    }
+    for (n, i) in sel.subtitles.iter().enumerate() {
+        let disp = if sel.forced_subtitles.contains(i) {
+            "forced"
+        } else {
+            "0"
+        };
+        a.extend([format!("-disposition:s:{n}"), disp.into()]);
+        if let Some(l) = lang_of(i) {
+            a.extend([format!("-metadata:s:s:{n}"), format!("language={l}")]);
+        }
+    }
+    a
+}
+
+/// Progress information derived from `-progress` output.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProgressUpdate {
+    pub out_secs: f64,
+    pub percent: f64,
+    pub speed: Option<f64>,
+    pub eta_secs: Option<f64>,
+    pub done: bool,
+}
+
+/// Incremental parser for FFmpeg `-progress` key=value blocks.
+#[derive(Debug, Clone)]
+pub struct ProgressParser {
+    total_secs: f64,
+    out_secs: f64,
+    speed: Option<f64>,
+}
+
+impl ProgressParser {
+    pub fn new(total_secs: f64) -> Self {
+        Self {
+            total_secs,
+            out_secs: 0.0,
+            speed: None,
+        }
+    }
+
+    /// Feed one line; returns an update at the end of each block (`progress=`).
+    pub fn feed(&mut self, line: &str) -> Option<ProgressUpdate> {
+        let (key, value) = line.trim().split_once('=')?;
+        let value = value.trim();
+        match key {
+            "out_time_us" | "out_time_ms" => {
+                // Both are microseconds in current FFmpeg versions.
+                if let Ok(us) = value.parse::<f64>() {
+                    self.out_secs = (us / 1_000_000.0).max(0.0);
+                }
+                None
+            }
+            "speed" => {
+                self.speed = value
+                    .trim_end_matches('x')
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|s| *s > 0.0);
+                None
+            }
+            "progress" => {
+                let done = value == "end";
+                let percent = if done {
+                    100.0
+                } else if self.total_secs > 0.0 {
+                    (self.out_secs / self.total_secs * 100.0).clamp(0.0, 100.0)
+                } else {
+                    0.0
+                };
+                let remaining = (self.total_secs - self.out_secs).max(0.0);
+                let eta_secs = match (done, self.speed) {
+                    (true, _) => Some(0.0),
+                    (false, Some(s)) if self.out_secs > 0.0 => Some(remaining / s),
+                    _ => None,
+                };
+                Some(ProgressUpdate {
+                    out_secs: self.out_secs,
+                    percent,
+                    speed: self.speed,
+                    eta_secs,
+                    done,
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Short, user-friendly German summary of FFmpeg's stderr.
+pub fn summarize_ffmpeg_error(stderr: &str) -> String {
+    let lower = stderr.to_ascii_lowercase();
+    if lower.contains("no space left") {
+        return "Die Zielfestplatte ist voll.".into();
+    }
+    if lower.contains("permission denied") {
+        return "Der Zielordner ist nicht beschreibbar (keine Berechtigung).".into();
+    }
+    stderr
+        .lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty())
+        .unwrap_or("unbekannter Fehler")
+        .to_string()
+}
+
+/// Replace characters Windows forbids in file names.
+pub fn sanitize_component(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+/// Provisional name until episode naming exists: `<source>_titleNN.mkv`.
+pub fn default_file_name(source_name: &str, title_number: u32) -> String {
+    format!(
+        "{}_title{:02}.mkv",
+        sanitize_component(source_name),
+        title_number
+    )
+}
+
+/// Callback receiving progress updates.
+pub type ProgressSink = Box<dyn FnMut(ProgressUpdate) + Send>;
+
+/// Run a prepared FFmpeg command with progress. FFmpeg writes to `<output>.part`, which is
+/// renamed to `output` only on success and deleted on failure/cancel (Task_14).
+pub(crate) fn run_ffmpeg_with_progress(
+    runner: &dyn ProcessRunner,
+    cmd: &CommandSpec,
+    output: &Path,
+    total_secs: f64,
+    mut on_progress: ProgressSink,
+    cancel: CancelToken,
+) -> Result<(), ExportError> {
+    match output.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() && !dir.is_dir() => {
+            return Err(ExportError::Target(dir.display().to_string()));
+        }
+        _ => {}
+    }
+    let part = crate::archive::part_path(output);
+    let mut cmd = cmd.clone();
+    match cmd.args.last_mut() {
+        Some(last) if Path::new(last.as_os_str()) == output => *last = part.as_os_str().to_owned(),
+        _ => cmd.args.push(part.as_os_str().to_owned()),
+    }
+    let mut parser = ProgressParser::new(total_secs);
+    let result = runner.spawn(
+        &cmd,
+        Box::new(move |line| {
+            if let Some(u) = parser.feed(line) {
+                on_progress(u);
+            }
+        }),
+        cancel,
+    );
+    let cleanup = || {
+        let _ = std::fs::remove_file(&part);
+    };
+    let out = match result {
+        Ok(o) => o,
+        Err(e) => {
+            cleanup();
+            return Err(e.into());
+        }
+    };
+    if out.cancelled {
+        // FFmpeg may still hold the file for a moment after the kill.
+        for _ in 0..20 {
+            cleanup();
+            if !part.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        return Err(ExportError::Cancelled);
+    }
+    if !out.success() {
+        cleanup();
+        return Err(ExportError::Ffmpeg(summarize_ffmpeg_error(&out.stderr)));
+    }
+    if !part.is_file() {
+        return Err(ExportError::Ffmpeg(
+            "FFmpeg hat keine Datei erzeugt.".into(),
+        ));
+    }
+    if output.exists() {
+        // Collision strategy "overwrite" was chosen before the job started.
+        let _ = std::fs::remove_file(output);
+    }
+    std::fs::rename(&part, output)
+        .map_err(|e| ExportError::Target(format!("{}: {e}", output.display())))
+}
+
+/// Lossless export of one job.
+pub fn run_export(
+    runner: &dyn ProcessRunner,
+    ffmpeg: &Path,
+    job: &ExportJob,
+    on_progress: ProgressSink,
+    cancel: CancelToken,
+) -> Result<(), ExportError> {
+    let cmd = remux_command(ffmpeg, &job.title, &job.output, job.range);
+    run_ffmpeg_with_progress(
+        runner,
+        &cmd,
+        &job.output,
+        job.duration_secs(),
+        on_progress,
+        cancel,
+    )
+}
+
+/// Lossless copy of *all* streams in their original order (`-map 0`) – used to read a
+/// disc into the work folder; stream indices stay valid for the later encode.
+pub fn stage_command(
+    ffmpeg: &Path,
+    title: &Title,
+    output: &Path,
+    range: Option<(f64, f64)>,
+) -> CommandSpec {
+    CommandSpec::new(ffmpeg)
+        .args(base_args())
+        .args(input_with_range(title, range).args)
+        .args([
+            "-map",
+            "0",
+            "-map_chapters",
+            "0",
+            "-c",
+            "copy",
+            "-f",
+            "matroska",
+        ])
+        .arg(output.as_os_str())
+}
+
+/// Run [`stage_command`] with progress.
+pub fn run_stage(
+    runner: &dyn ProcessRunner,
+    ffmpeg: &Path,
+    job: &ExportJob,
+    on_progress: ProgressSink,
+    cancel: CancelToken,
+) -> Result<(), ExportError> {
+    let cmd = stage_command(ffmpeg, &job.title, &job.output, job.range);
+    run_ffmpeg_with_progress(
+        runner,
+        &cmd,
+        &job.output,
+        job.duration_secs(),
+        on_progress,
+        cancel,
+    )
+}

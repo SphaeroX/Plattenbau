@@ -17,17 +17,23 @@ Windows-Desktopprogramm zum Archivieren einer privaten DVD-Sammlung: Titel analy
 
 ```bash
 npm install                                  # Frontend-Abhängigkeiten
-cargo test                                   # alle Rust-Tests (ab Task_01)
+cargo test --workspace                       # alle Rust-Tests (Core + Tauri-App)
 cargo test --test naming                     # eine Integrationstest-Datei
 npm test                                     # alle UI-Tests
 npx vitest run tests/ui/Queue.test.ts        # eine UI-Testdatei
-cargo clippy --all-targets -- -D warnings    # Rust-Lint
+cargo clippy --workspace --all-targets -- -D warnings  # Rust-Lint
 cargo fmt --check                            # Rust-Format prüfen
 npm run format:check                         # Frontend-Format prüfen
 npm run format                               # Frontend formatieren
+npm run lint                                 # ESLint
+npm run check                                # svelte-check (Typen)
+npm run tauri dev                            # App im Dev-Modus starten
+npm run tauri build                          # Installer (NSIS) bauen
+powershell -ExecutionPolicy Bypass -File scripts/verify-bundle.ps1  # Installer prüfen
+powershell -ExecutionPolicy Bypass -File scripts/fetch-ffmpeg.ps1  # FFmpeg-Sidecar holen (einmalig)
 ```
 
-Ab Task_01 kommen `npm run lint`, `npm run check` und `npm run tauri dev` hinzu; Task_01 trägt sie hier und in `docs/testing.md` nach.
+Achtung: Die Projektwurzel ist das Core-Paket – ein nacktes `cargo test` testet nur den Core, deshalb immer `--workspace`. Integrationstests mit echtem FFmpeg brauchen den Sidecar in `src-tauri/binaries/`.
 
 ## Roadmap
 

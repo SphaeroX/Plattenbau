@@ -5,7 +5,7 @@
 ## Testing-Suite
 
 - **Rust: `cargo test`** – eingebauter Standard, schneller Zyklus, keine Zusatzabhängigkeit. HTTP-Mocks mit `wiremock` oder `httpmock`.
-- **Frontend: Vitest** – nativer Partner von Vite, passt zu Svelte/TypeScript. Komponenten-Tests mit `@testing-library/svelte` + `jsdom` (wird mit dem Scaffolding in Task_01 ergänzt).
+- **Frontend: Vitest** – nativer Partner von Vite, passt zu Svelte/TypeScript. Komponenten-Tests mit `@testing-library/svelte` + `jsdom`.
 
 ## TDD-Ablauf (verbindlich)
 
@@ -16,7 +16,7 @@
 ## Befehle
 
 ```bash
-cargo test                         # alle Rust-Tests (ab Task_01 verfügbar)
+cargo test --workspace             # alle Rust-Tests (Core + Tauri-App)
 cargo test --test naming           # eine Integrationstest-Datei, hier tests/naming.rs
 cargo test season_path             # Tests nach Namensfilter
 cargo test -p plattenbau-core      # nur Core-Library
@@ -26,7 +26,7 @@ npx vitest run -t "zeigt Fortschritt"   # einzelner UI-Test nach Name
 npm run test:watch                 # Watch-Modus
 ```
 
-Solange keine Tests existieren, meldet `npm test` „No test files found“ (Exit 1) – das ist erwartet.
+Ein nacktes `cargo test` testet nur das Root-Paket (Core), nicht die Tauri-App. Integrationstests mit echtem FFmpeg erwarten den Sidecar in `src-tauri/binaries/` (einmalig `scripts/fetch-ffmpeg.ps1`) oder `PLATTENBAU_FFMPEG_DIR`.
 
 ## Welche Tests wann ausführen
 
@@ -39,8 +39,8 @@ Solange keine Tests existieren, meldet `npm test` „No test files found“ (Exi
 
 Eine Aufgabe ist fertig, wenn mechanisch prüfbar gilt:
 
-1. Betroffene Tests grün; vor Abschluss eines Roadmap-Tasks `cargo test` und `npm test` komplett grün.
-2. `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` und `npm run format:check` (ab Task_01 zusätzlich `npm run lint`, `npm run check`) ohne Fehler.
+1. Betroffene Tests grün; vor Abschluss eines Roadmap-Tasks `cargo test --workspace` und `npm test` komplett grün.
+2. `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `npm run lint`, `npm run check` und `npm run format:check` ohne Fehler.
 3. Kein bestehender Test wurde geändert, gelöscht oder abgeschwächt (außer ausdrücklich beauftragt).
 
 ## Harte Regeln
@@ -54,7 +54,10 @@ Eine Aufgabe ist fertig, wenn mechanisch prüfbar gilt:
 
 - Unit-Tests: im Rust-Modul (`#[cfg(test)] mod tests`) für private Logik.
 - Integrationstests (Rust): `tests/<bereich>.rs` im Hauptverzeichnis, z. B. `tests/naming.rs`, `tests/episode_matching.rs`.
-- UI-Tests: `tests/ui/<Komponente>.test.ts` (per `include` in `vitest.config.ts`).
+- UI-Tests: `tests/ui/<Komponente>.test.ts` (per `include` in `vitest.config.ts`); Tests mit Runes-Zustand (`$state` für `$bindable`-Props) heißen `*.svelte.test.ts`, `$state` nur als Variablen-Initialisierer. `tests/ui/setup.ts` räumt nach jedem Test auf.
+- Offline-HTTP: `tests/common/http.rs::TestServer` (eigener Mini-Server, Fixtures in `tests/fixtures/tmdb|tvmaze|fanart`).
+- Gemeinsame Test-Helfer: `tests/common/mod.rs` (`mod common;` in der Testdatei) – `ffmpeg_paths()`, `VideoSpec` + `generate_video()` für synthetische Videos (Spuren mit Sprache, Kapitel, Untertitel, interlaced, MKV oder MPEG-2), `ffprobe_json()`, `scratch_dir()`.
+- Prozess-Mocks: eigenes `ProcessRunner`-Fake in der Testdatei (Beispiel `tests/ffmpeg_status.rs`).
 - Testdaten: kleine handgeschriebene Fixtures (ffprobe-JSON, API-Antworten) in `tests/fixtures/`; synthetische Videos/DVD-Strukturen werden per FFmpeg nach `tests/fixtures/generated/` erzeugt (ignoriert).
 - Nur manuell Prüfbares (echte Disc, GPU-Encoder, Optik) wird als Prüfprotokoll in der Task-Datei notiert – zusätzlich, nie anstelle automatischer Tests.
 

@@ -1,0 +1,216 @@
+use std::path::PathBuf;
+
+use plattenbau_core::matching::{
+    Assignment, ExtraKind, MatchRules, estimate_start_episode, propose_movie, propose_series,
+};
+use plattenbau_core::metadata::Episode;
+use plattenbau_core::source::{Chapter, Title, TitleFlag, TitleInput};
+
+fn title(n: u32, secs: f64) -> Title {
+    let mut t = Title::empty(
+        n,
+        TitleInput::DvdTitle {
+            path: PathBuf::from("E:\\"),
+            title: n,
+        },
+    );
+    t.duration_secs = secs;
+    t
+}
+
+fn with_chapters(mut t: Title, starts: &[f64]) -> Title {
+    t.chapters = starts
+        .iter()
+        .enumerate()
+        .map(|(i, s)| Chapter {
+            start_secs: *s,
+            end_secs: starts.get(i + 1).copied().unwrap_or(t.duration_secs),
+            title: None,
+        })
+        .collect();
+    t
+}
+
+fn flagged(mut t: Title, f: TitleFlag) -> Title {
+    t.flags = vec![f];
+    t.selected = false;
+    t
+}
+
+fn eps(count: u32, runtime: Option<u32>) -> Vec<Episode> {
+    (1..=count)
+        .map(|n| Episode {
+            season: 1,
+            number: n,
+            title: format!("Episode {n}"),
+            overview: String::new(),
+            air_date: None,
+            runtime_mins: runtime,
+            still: None,
+            source: "tmdb".into(),
+        })
+        .collect()
+}
+
+fn numbers(a: &Assignment) -> Vec<u32> {
+    match a {
+        Assignment::Episodes { numbers, .. } => numbers.clone(),
+        _ => vec![],
+    }
+}
+
+#[test]
+fn normal_disc_maps_titles_in_order_with_high_confidence() {
+    let titles = vec![
+        title(1, 2688.0),
+        title(2, 2671.0),
+        title(3, 2676.0),
+        title(4, 2690.0),
+        flagged(title(5, 10725.0), TitleFlag::PlayAll),
+        flagged(title(6, 14.0), TitleFlag::Short),
+    ];
+    let plan = propose_series(&titles, &eps(13, Some(45)), 1, 1, &MatchRules::default());
+    assert_eq!(
+        plan.items.len(),
+        4,
+        "unselected titles are not part of the plan"
+    );
+    for (i, item) in plan.items.iter().enumerate() {
+        assert_eq!(item.title_number, i as u32 + 1);
+        assert_eq!(numbers(&item.assignment), vec![i as u32 + 1]);
+        assert!(
+            item.confidence >= 0.7,
+            "item {i} confidence {}",
+            item.confidence
+        );
+        assert!(item.range.is_none());
+    }
+}
+
+#[test]
+fn start_episode_is_estimated_from_disc_number() {
+    let titles = vec![
+        title(1, 2688.0),
+        title(2, 2671.0),
+        title(3, 2676.0),
+        title(4, 2690.0),
+    ];
+    assert_eq!(estimate_start_episode(&titles, 1, 13), 1);
+    assert_eq!(estimate_start_episode(&titles, 2, 13), 5);
+    assert_eq!(
+        estimate_start_episode(&titles, 4, 13),
+        13,
+        "clamped to season length"
+    );
+    let plan = propose_series(&titles, &eps(13, Some(45)), 1, 5, &MatchRules::default());
+    assert_eq!(numbers(&plan.items[0].assignment), vec![5]);
+    assert_eq!(numbers(&plan.items[3].assignment), vec![8]);
+}
+
+#[test]
+fn double_episode_with_chapters_is_split_at_the_best_chapter() {
+    let double = with_chapters(
+        title(2, 5400.0),
+        &[0.0, 900.0, 1800.0, 2710.0, 3600.0, 4500.0],
+    );
+    let titles = vec![title(1, 2700.0), double, title(3, 2650.0)];
+    let plan = propose_series(&titles, &eps(13, Some(45)), 1, 1, &MatchRules::default());
+    assert_eq!(plan.items.len(), 4);
+    assert_eq!(numbers(&plan.items[1].assignment), vec![2]);
+    assert_eq!(numbers(&plan.items[2].assignment), vec![3]);
+    assert_eq!(plan.items[1].range, Some((0.0, 2710.0)));
+    assert_eq!(plan.items[2].range, Some((2710.0, 5400.0)));
+    assert_eq!(plan.items[1].part, Some(1));
+    assert_eq!(plan.items[2].part, Some(2));
+    assert_eq!(numbers(&plan.items[3].assignment), vec![4]);
+}
+
+#[test]
+fn double_episode_without_usable_chapters_stays_one_file() {
+    let titles = vec![title(1, 2700.0), title(2, 5400.0), title(3, 2650.0)];
+    let plan = propose_series(&titles, &eps(13, Some(45)), 1, 1, &MatchRules::default());
+    assert_eq!(plan.items.len(), 3);
+    assert_eq!(numbers(&plan.items[1].assignment), vec![2, 3]);
+    assert_eq!(numbers(&plan.items[2].assignment), vec![4]);
+}
+
+#[test]
+fn short_bonus_titles_become_extras_and_do_not_consume_episodes() {
+    let titles = vec![title(1, 2700.0), title(2, 680.0), title(3, 2650.0)];
+    let plan = propose_series(&titles, &eps(13, Some(45)), 1, 1, &MatchRules::default());
+    assert!(matches!(
+        plan.items[1].assignment,
+        Assignment::Extra {
+            extra: ExtraKind::Other,
+            ..
+        }
+    ));
+    assert!(plan.items[1].confidence < 0.7);
+    assert_eq!(numbers(&plan.items[2].assignment), vec![2]);
+}
+
+#[test]
+fn classic_serial_parts_of_25_minutes() {
+    let titles: Vec<Title> = (1..=4)
+        .map(|n| title(n, 1480.0 + n as f64 * 10.0))
+        .collect();
+    let plan = propose_series(&titles, &eps(26, Some(25)), 1, 1, &MatchRules::default());
+    let got: Vec<Vec<u32>> = plan.items.iter().map(|i| numbers(&i.assignment)).collect();
+    assert_eq!(got, vec![vec![1], vec![2], vec![3], vec![4]]);
+}
+
+#[test]
+fn large_runtime_deviation_lowers_confidence() {
+    let titles = vec![title(1, 2700.0), title(2, 3500.0)];
+    let plan = propose_series(&titles, &eps(13, Some(45)), 1, 1, &MatchRules::default());
+    assert!(plan.items[0].confidence >= 0.7);
+    assert!(
+        plan.items[1].confidence < 0.7,
+        "{}",
+        plan.items[1].confidence
+    );
+    assert_eq!(numbers(&plan.items[1].assignment), vec![2]);
+    assert!((plan.items[1].deviation_secs.unwrap() - 800.0).abs() < 1.0);
+}
+
+#[test]
+fn unknown_runtimes_map_sequentially_with_medium_confidence() {
+    let titles = vec![title(1, 2700.0), title(2, 2650.0)];
+    let plan = propose_series(&titles, &eps(13, None), 1, 1, &MatchRules::default());
+    assert_eq!(numbers(&plan.items[1].assignment), vec![2]);
+    assert!(plan.items.iter().all(|i| (i.confidence - 0.5).abs() < 0.01));
+    assert!(plan.items[0].deviation_secs.is_none());
+}
+
+#[test]
+fn titles_beyond_the_season_become_unassigned_extras() {
+    let titles = vec![title(1, 2700.0), title(2, 2650.0)];
+    let plan = propose_series(&titles, &eps(13, Some(45)), 1, 13, &MatchRules::default());
+    assert_eq!(numbers(&plan.items[0].assignment), vec![13]);
+    assert!(matches!(plan.items[1].assignment, Assignment::Extra { .. }));
+}
+
+#[test]
+fn movie_disc_takes_the_longest_selected_title() {
+    let titles = vec![title(1, 600.0), title(2, 7200.0), title(3, 120.5)];
+    let plan = propose_movie(&titles);
+    assert_eq!(plan.items.len(), 3);
+    assert!(matches!(plan.items[1].assignment, Assignment::Movie));
+    assert!(matches!(plan.items[0].assignment, Assignment::Extra { .. }));
+    assert_eq!(plan.items[1].confidence, 1.0);
+}
+
+#[test]
+fn plan_serializes_for_the_ui() {
+    let plan = propose_series(
+        &[title(1, 2700.0)],
+        &eps(3, Some(45)),
+        1,
+        1,
+        &MatchRules::default(),
+    );
+    let v = serde_json::to_value(&plan).unwrap();
+    assert_eq!(v["items"][0]["assignment"]["kind"], "episodes");
+    assert_eq!(v["items"][0]["assignment"]["numbers"][0], 1);
+    assert_eq!(v["items"][0]["titleNumber"], 1);
+}

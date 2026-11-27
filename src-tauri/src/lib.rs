@@ -1,0 +1,699 @@
+//! Thin Tauri layer: commands delegate to `plattenbau_core`, no domain logic here.
+
+mod meta;
+mod queue_cmds;
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use plattenbau_core::archive::{self, VerifyIssue};
+use plattenbau_core::drives::{DriveInfo, DriveProvider, SystemDrives, diff_drives};
+use plattenbau_core::encode::{self, HwEncoder, OutputProfile};
+use plattenbau_core::export::{self, ExportJob};
+use plattenbau_core::ffmpeg::{self, FfmpegPaths, FfmpegStatus, LocateConfig};
+use plattenbau_core::matching::{self, Assignment, MatchPlan};
+use plattenbau_core::metadata::{Episode, Movie, Season, Series};
+use plattenbau_core::naming::{self, Collision, MediaRef, NamingConfig};
+use plattenbau_core::nfo::{self, ArchiveItem, MetadataInput};
+use plattenbau_core::process::{CancelToken, SystemRunner};
+use plattenbau_core::queue::{ItemEpisode, Job, JobItem, JobMetadata};
+use plattenbau_core::source::{self, SourceAnalysis, Title};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, State};
+
+/// Development fallback: the sidecar folder in the source tree.
+fn dev_binaries_dir() -> Option<PathBuf> {
+    cfg!(debug_assertions).then(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("binaries"))
+}
+
+/// FFmpeg folder from the settings (empty = automatic), updated on load/save.
+pub(crate) static FFMPEG_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+fn locate_config() -> LocateConfig {
+    let configured = FFMPEG_DIR.lock().ok().and_then(|d| d.clone());
+    LocateConfig::from_environment(configured.or_else(dev_binaries_dir))
+}
+
+#[derive(Default)]
+pub(crate) struct AppState {
+    analyze_cancel: Mutex<Option<CancelToken>>,
+    export_cancel: Mutex<Option<CancelToken>>,
+    /// Working hardware encoders, probed once per session.
+    hw_encoders: Mutex<Option<Vec<HwEncoder>>>,
+}
+
+pub(crate) fn hw_encoders(state: &AppState, ffmpeg: &Path) -> Vec<HwEncoder> {
+    if let Ok(mut slot) = state.hw_encoders.lock() {
+        if let Some(v) = slot.as_ref() {
+            return v.clone();
+        }
+        let v = encode::detect_hw_encoders(&SystemRunner, ffmpeg);
+        *slot = Some(v.clone());
+        return v;
+    }
+    Vec::new()
+}
+
+fn new_token(slot: &Mutex<Option<CancelToken>>) -> Result<CancelToken, String> {
+    let token = CancelToken::new();
+    *slot.lock().map_err(|e| e.to_string())? = Some(token.clone());
+    Ok(token)
+}
+
+fn cancel_slot(slot: &Mutex<Option<CancelToken>>) {
+    if let Ok(guard) = slot.lock()
+        && let Some(t) = guard.as_ref()
+    {
+        t.cancel();
+    }
+}
+
+pub(crate) fn ffmpeg_paths() -> Result<FfmpegPaths, String> {
+    ffmpeg::locate(&locate_config()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn ffmpeg_status() -> FfmpegStatus {
+    ffmpeg::status(&SystemRunner, &locate_config())
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AnalyzeProgress {
+    done: u32,
+    total: u32,
+}
+
+#[tauri::command]
+async fn analyze_source(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    meta: State<'_, meta::MetaState>,
+    path: String,
+    name: Option<String>,
+) -> Result<SourceAnalysis, String> {
+    let paths = ffmpeg_paths()?;
+    let rules = meta.load_settings()?.flag_rules;
+    let token = new_token(&state.analyze_cancel)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        source::analyze_source_with_rules(
+            &SystemRunner,
+            &paths.ffprobe,
+            Path::new(&path),
+            &mut |done, total| {
+                let _ = app.emit("analyze-progress", AnalyzeProgress { done, total });
+            },
+            &token,
+            &rules,
+        )
+        .map(|mut a| {
+            if let Some(n) = name.filter(|n| !n.is_empty()) {
+                a.name = n;
+            }
+            a
+        })
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn cancel_analyze(state: State<'_, AppState>) {
+    cancel_slot(&state.analyze_cancel);
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportRequest {
+    titles: Vec<Title>,
+    target_dir: String,
+    source_name: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportProgressEvent {
+    index: usize,
+    count: usize,
+    title_number: u32,
+    percent: f64,
+    eta_secs: Option<f64>,
+    speed: Option<f64>,
+    done: bool,
+}
+
+#[derive(Serialize, Default)]
+struct ExportResult {
+    files: Vec<String>,
+    warnings: Vec<String>,
+}
+
+/// Runs export jobs one after another, emitting `export-progress`.
+fn run_jobs(
+    app: &AppHandle,
+    ffmpeg: &Path,
+    jobs: Vec<ExportJob>,
+    token: &CancelToken,
+    encode: Option<(&OutputProfile, &str)>,
+) -> Result<ExportResult, String> {
+    let count = jobs.len();
+    let mut files = Vec::new();
+    for (index, job) in jobs.into_iter().enumerate() {
+        if let Some(dir) = job.output.parent() {
+            std::fs::create_dir_all(dir)
+                .map_err(|e| format!("Ordner {} kann nicht angelegt werden: {e}", dir.display()))?;
+        }
+        let title_number = job.title.number;
+        let app2 = app.clone();
+        let sink: export::ProgressSink = Box::new(move |u| {
+            let _ = app2.emit(
+                "export-progress",
+                ExportProgressEvent {
+                    index,
+                    count,
+                    title_number,
+                    percent: u.percent,
+                    eta_secs: u.eta_secs,
+                    speed: u.speed,
+                    done: u.done,
+                },
+            );
+        });
+        match encode {
+            Some((profile, encoder)) => encode::run_encode(
+                &SystemRunner,
+                ffmpeg,
+                &job,
+                profile,
+                encoder,
+                sink,
+                token.clone(),
+            ),
+            None => export::run_export(&SystemRunner, ffmpeg, &job, sink, token.clone()),
+        }
+        .map_err(|e| e.to_string())?;
+        files.push(job.output.display().to_string());
+    }
+    Ok(ExportResult {
+        files,
+        warnings: Vec::new(),
+    })
+}
+
+/// Losslessly exports the given titles one after another (Task_03 walking skeleton).
+#[tauri::command]
+async fn export_titles(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: ExportRequest,
+) -> Result<ExportResult, String> {
+    let paths = ffmpeg_paths()?;
+    let token = new_token(&state.export_cancel)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let jobs = request
+            .titles
+            .into_iter()
+            .map(|title| {
+                let name = export::default_file_name(&request.source_name, title.number);
+                ExportJob {
+                    output: PathBuf::from(&request.target_dir).join(name),
+                    title,
+                    range: None,
+                }
+            })
+            .collect();
+        run_jobs(&app, &paths.ffmpeg, jobs, &token, None)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlanExportRequest {
+    plan: MatchPlan,
+    titles: Vec<Title>,
+    target_dir: String,
+    media: MediaRef,
+    episodes: Vec<Episode>,
+    collision: Collision,
+    /// Metadata for NFO files and artwork (Task_10).
+    series: Option<Series>,
+    season: Option<Season>,
+    movie: Option<Movie>,
+    /// `None` = lossless remux (Task_12).
+    profile: Option<OutputProfile>,
+}
+
+fn ext_for(profile: &Option<OutputProfile>) -> &'static str {
+    profile
+        .as_ref()
+        .map(|p| p.container.extension())
+        .unwrap_or("mkv")
+}
+
+/// Target path per plan item (`None` = ignored or skipped because it exists).
+fn plan_targets(
+    plan: &MatchPlan,
+    target_dir: &str,
+    media: &MediaRef,
+    episodes: &[Episode],
+    naming: &NamingConfig,
+    ext: &str,
+) -> Vec<Option<PathBuf>> {
+    let root = PathBuf::from(target_dir);
+    plan.items
+        .iter()
+        .map(|item| naming::item_path(&root, naming, media, item, episodes, ext))
+        .collect()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TargetsRequest {
+    plan: MatchPlan,
+    target_dir: String,
+    media: MediaRef,
+    episodes: Vec<Episode>,
+    profile: Option<OutputProfile>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TargetInfo {
+    path: Option<String>,
+    exists: bool,
+}
+
+/// Preview of the archive paths for the match table.
+#[tauri::command]
+fn preview_targets(
+    meta: State<'_, meta::MetaState>,
+    request: TargetsRequest,
+) -> Result<Vec<TargetInfo>, String> {
+    let naming = meta.load_settings()?.naming;
+    Ok(plan_targets(
+        &request.plan,
+        &request.target_dir,
+        &request.media,
+        &request.episodes,
+        &naming,
+        ext_for(&request.profile),
+    )
+    .into_iter()
+    .map(|p| TargetInfo {
+        exists: p.as_ref().is_some_and(|p| p.exists()),
+        path: p.map(|p| p.display().to_string()),
+    })
+    .collect())
+}
+
+/// Exports according to the confirmed match plan (split parts included).
+#[tauri::command]
+async fn export_plan(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    meta: State<'_, meta::MetaState>,
+    request: PlanExportRequest,
+) -> Result<ExportResult, String> {
+    let paths = ffmpeg_paths()?;
+    let naming = meta.load_settings()?.naming;
+    let http = meta.http();
+    let hw = if request.profile.is_some() {
+        hw_encoders(&state, &paths.ffmpeg)
+    } else {
+        Vec::new()
+    };
+    let token = new_token(&state.export_cancel)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let targets = plan_targets(
+            &request.plan,
+            &request.target_dir,
+            &request.media,
+            &request.episodes,
+            &naming,
+            ext_for(&request.profile),
+        );
+        let mut archive_items = Vec::new();
+        let jobs: Vec<ExportJob> = request
+            .plan
+            .items
+            .iter()
+            .zip(targets)
+            .filter_map(|(item, target)| {
+                let target = naming::resolve_collision(&target?, request.collision)?;
+                let title = request
+                    .titles
+                    .iter()
+                    .find(|t| t.number == item.title_number)?;
+                match &item.assignment {
+                    Assignment::Episodes { season, numbers } => archive_items.push(ArchiveItem {
+                        video: target.clone(),
+                        season: *season,
+                        episodes: numbers.clone(),
+                    }),
+                    Assignment::Movie => archive_items.push(ArchiveItem {
+                        video: target.clone(),
+                        season: 0,
+                        episodes: Vec::new(),
+                    }),
+                    _ => {}
+                }
+                Some(ExportJob {
+                    title: title.clone(),
+                    output: target,
+                    range: item.range,
+                })
+            })
+            .collect();
+        let encoder = request
+            .profile
+            .as_ref()
+            .map(|p| encode::choose_encoder(p.encoder, p.codec, &hw));
+        let enc = request.profile.as_ref().zip(encoder.as_deref());
+        let mut result = run_jobs(&app, &paths.ffmpeg, jobs, &token, enc)?;
+        let input = match (request.series, request.movie) {
+            (Some(series), _) => Some(MetadataInput::Series {
+                series,
+                season: request.season,
+            }),
+            (None, Some(movie)) => Some(MetadataInput::Movie { movie }),
+            _ => None,
+        };
+        if let Some(input) = input {
+            let done: Vec<ArchiveItem> = archive_items
+                .into_iter()
+                .filter(|i| i.video.is_file())
+                .collect();
+            result.warnings =
+                nfo::write_archive_metadata(&http, &SystemRunner, &paths.ffmpeg, &input, &done);
+        }
+        Ok(result)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QueueAddRequest {
+    label: String,
+    from_drive: bool,
+    #[serde(flatten)]
+    export: PlanExportRequest,
+}
+
+/// Put the confirmed plan into the queue (Task_13); targets/collisions are resolved now.
+#[tauri::command]
+fn queue_add(
+    app: AppHandle,
+    meta: State<'_, meta::MetaState>,
+    queue_state: State<'_, queue_cmds::QueueState>,
+    request: QueueAddRequest,
+) -> Result<u64, String> {
+    let naming = meta.load_settings()?.naming;
+    let r = request.export;
+    let targets = plan_targets(
+        &r.plan,
+        &r.target_dir,
+        &r.media,
+        &r.episodes,
+        &naming,
+        ext_for(&r.profile),
+    );
+    let items: Vec<JobItem> = r
+        .plan
+        .items
+        .iter()
+        .zip(targets)
+        .filter_map(|(item, target)| {
+            let output = naming::resolve_collision(&target?, r.collision)?;
+            let title = r
+                .titles
+                .iter()
+                .find(|t| t.number == item.title_number)?
+                .clone();
+            let episode = match &item.assignment {
+                Assignment::Episodes { season, numbers } => Some(ItemEpisode {
+                    season: *season,
+                    episodes: numbers.clone(),
+                }),
+                Assignment::Movie => Some(ItemEpisode {
+                    season: 0,
+                    episodes: Vec::new(),
+                }),
+                _ => None,
+            };
+            Some(JobItem {
+                title,
+                range: item.range,
+                output,
+                episode,
+            })
+        })
+        .collect();
+    if items.is_empty() {
+        return Err("Keine Dateien zu exportieren (alle ignoriert oder bereits vorhanden).".into());
+    }
+    let needed: f64 = items
+        .iter()
+        .map(|i| {
+            let full = encode::estimate_size_mb(&i.title, r.profile.as_ref());
+            match i.range {
+                Some((s, e)) => full * (e - s) / i.title.duration_secs.max(1.0),
+                None => full,
+            }
+        })
+        .sum();
+    archive::check_space(
+        &archive::SystemDiskSpace,
+        &PathBuf::from(&r.target_dir),
+        needed,
+    )
+    .map_err(|e| e.to_string())?;
+    archive::cleanup_parts(&PathBuf::from(&r.target_dir));
+    let metadata = JobMetadata {
+        series: r.series,
+        season: r.season,
+        movie: r.movie,
+    };
+    let id = queue_cmds::add_job(
+        |id| {
+            Job::new(
+                id,
+                request.label,
+                request.from_drive,
+                items,
+                r.profile,
+                Some(metadata),
+            )
+        },
+        &queue_state,
+        &app,
+    );
+    Ok(id)
+}
+
+/// "Archiv prüfen": recompute checksums below the archive root.
+#[tauri::command]
+async fn verify_archive(root: String) -> Result<Vec<VerifyIssue>, String> {
+    tauri::async_runtime::spawn_blocking(move || archive::verify_archive(&PathBuf::from(root)))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EncoderInfo {
+    hardware: Vec<HwEncoder>,
+}
+
+/// Which hardware encoders work on this machine (probe encode, cached).
+#[tauri::command]
+async fn encoder_info(state: State<'_, AppState>) -> Result<EncoderInfo, String> {
+    let paths = ffmpeg_paths()?;
+    Ok(EncoderInfo {
+        hardware: hw_encoders(&state, &paths.ffmpeg),
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EstimateRequest {
+    titles: Vec<Title>,
+    plan: MatchPlan,
+    profile: Option<OutputProfile>,
+}
+
+/// Estimated total output size in MB for the plan.
+#[tauri::command]
+fn estimate_size(request: EstimateRequest) -> f64 {
+    request
+        .plan
+        .items
+        .iter()
+        .filter(|i| i.assignment != Assignment::Ignore)
+        .filter_map(|i| {
+            let t = request.titles.iter().find(|t| t.number == i.title_number)?;
+            let full = encode::estimate_size_mb(t, request.profile.as_ref());
+            Some(full * (i.duration_secs / t.duration_secs.max(1.0)))
+        })
+        .sum()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProposeRequest {
+    titles: Vec<Title>,
+    episodes: Vec<Episode>,
+    season: u32,
+    disc: u32,
+    /// `None` = estimate from the disc number / archive.
+    start_episode: Option<u32>,
+    movie: bool,
+    /// For the archive index (already archived episodes → next start episode).
+    target_dir: Option<String>,
+    media: Option<MediaRef>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProposeResult {
+    plan: MatchPlan,
+    start_episode: u32,
+}
+
+#[tauri::command]
+fn propose_plan(meta: State<'_, meta::MetaState>, request: ProposeRequest) -> ProposeResult {
+    if request.movie {
+        return ProposeResult {
+            plan: matching::propose_movie(&request.titles),
+            start_episode: 0,
+        };
+    }
+    let season_len = request
+        .episodes
+        .iter()
+        .filter(|e| e.season == request.season)
+        .count() as u32;
+    let archived = match (&request.target_dir, &request.media, meta.load_settings()) {
+        (Some(dir), Some(media), Ok(s)) if !dir.is_empty() => {
+            let folder = naming::media_folder(&PathBuf::from(dir), &s.naming, media);
+            archive::archived_episodes(&folder)
+        }
+        _ => Default::default(),
+    };
+    let start = request.start_episode.unwrap_or_else(|| {
+        if archived.iter().any(|(s, _)| *s == request.season) {
+            archive::next_unarchived_episode(&archived, request.season)
+        } else {
+            matching::estimate_start_episode(&request.titles, request.disc, season_len)
+        }
+    });
+    ProposeResult {
+        plan: matching::propose_series(
+            &request.titles,
+            &request.episodes,
+            request.season,
+            start,
+            &matching::MatchRules::default(),
+        ),
+        start_episode: start,
+    }
+}
+
+#[tauri::command]
+fn cancel_export(state: State<'_, AppState>) {
+    cancel_slot(&state.export_cancel);
+}
+
+#[tauri::command]
+fn list_drives() -> Vec<DriveInfo> {
+    SystemDrives.list()
+}
+
+#[tauri::command]
+fn eject_drive(letter: String) -> Result<(), String> {
+    SystemDrives.eject(&letter).map_err(|e| e.to_string())
+}
+
+/// Polls the optical drives and emits `drives-changed` (full list) and `drive-event`.
+fn watch_drives(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut last = SystemDrives.list();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            let now = SystemDrives.list();
+            let events = diff_drives(&last, &now);
+            if now != last {
+                let _ = app.emit("drives-changed", &now);
+            }
+            for e in events {
+                let _ = app.emit("drive-event", e);
+            }
+            last = now;
+        }
+    });
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .manage(AppState::default())
+        .manage(meta::MetaState::default())
+        .manage(queue_cmds::QueueState::default())
+        .setup(|app| {
+            let data = app.path().app_data_dir()?;
+            let cache = app.path().app_cache_dir()?.join("metadata");
+            app.state::<meta::MetaState>()
+                .init(data.join("settings.json"), cache.clone());
+            queue_cmds::init(
+                app.handle(),
+                data.join("queue.json"),
+                cache
+                    .parent()
+                    .map(|c| c.join("work"))
+                    .unwrap_or_else(|| cache.join("work")),
+            );
+            watch_drives(app.handle().clone());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            ffmpeg_status,
+            analyze_source,
+            cancel_analyze,
+            export_titles,
+            export_plan,
+            preview_targets,
+            queue_add,
+            verify_archive,
+            queue_cmds::queue_get,
+            queue_cmds::queue_pause,
+            queue_cmds::queue_cancel,
+            queue_cmds::queue_remove,
+            queue_cmds::queue_move,
+            queue_cmds::queue_retry,
+            encoder_info,
+            estimate_size,
+            propose_plan,
+            cancel_export,
+            list_drives,
+            eject_drive,
+            meta::get_settings,
+            meta::save_settings,
+            meta::guess_disc,
+            meta::test_api_keys,
+            queue_cmds::queue_report,
+            queue_cmds::save_report,
+            meta::apply_track_rules,
+            meta::search_media,
+            meta::series_details,
+            meta::season_details,
+            meta::movie_details
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Plattenbau");
+}

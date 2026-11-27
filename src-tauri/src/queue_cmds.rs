@@ -1,0 +1,388 @@
+//! Background queue: scheduler thread, persistence and commands (Task_13).
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use plattenbau_core::encode;
+use plattenbau_core::process::{CancelToken, SystemRunner};
+use plattenbau_core::queue::{
+    Action, Event, FfmpegExecutor, Job, JobStatus, Queue, QueueStore, execute_action, schedule,
+    transition,
+};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_notification::NotificationExt;
+
+use crate::meta::MetaState;
+
+static QUEUE: OnceLock<&'static Mutex<Queue>> = OnceLock::new();
+
+pub struct QueueState {
+    store: Mutex<Option<QueueStore>>,
+    tokens: Mutex<HashMap<u64, CancelToken>>,
+    dirty: AtomicBool,
+    work_root: Mutex<PathBuf>,
+}
+
+impl Default for QueueState {
+    fn default() -> Self {
+        Self {
+            store: Mutex::new(None),
+            tokens: Mutex::new(HashMap::new()),
+            dirty: AtomicBool::new(false),
+            work_root: Mutex::new(PathBuf::new()),
+        }
+    }
+}
+
+pub fn queue() -> &'static Mutex<Queue> {
+    QUEUE.get_or_init(|| Box::leak(Box::new(Mutex::new(Queue::default()))))
+}
+
+fn emit(app: &AppHandle) {
+    if let Ok(q) = queue().lock() {
+        let _ = app.emit("queue-changed", &*q);
+    }
+}
+
+/// Load the stored queue and start the scheduler thread.
+pub fn init(app: &AppHandle, store_path: PathBuf, work_root: PathBuf) {
+    let state = app.state::<QueueState>();
+    let store = QueueStore::new(store_path);
+    if let (Ok(loaded), Ok(mut q)) = (store.load(), queue().lock()) {
+        *q = loaded;
+    }
+    if let Ok(mut s) = state.store.lock() {
+        *s = Some(store);
+    }
+    plattenbau_core::archive::cleanup_parts(&work_root);
+    if let Ok(s) = app.state::<MetaState>().load_settings()
+        && !s.target_dir.is_empty()
+    {
+        plattenbau_core::archive::cleanup_parts(&PathBuf::from(&s.target_dir));
+    }
+    if let Ok(mut w) = state.work_root.lock() {
+        *w = work_root;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let mut last_emit = Instant::now();
+        loop {
+            std::thread::sleep(Duration::from_millis(400));
+            tick(&app);
+            let state = app.state::<QueueState>();
+            if state.dirty.swap(false, Ordering::SeqCst) {
+                if let (Ok(q), Ok(s)) = (queue().lock(), state.store.lock())
+                    && let Some(store) = s.as_ref()
+                {
+                    let _ = store.save(&q);
+                }
+                if last_emit.elapsed() > Duration::from_millis(200) {
+                    emit(&app);
+                    last_emit = Instant::now();
+                }
+            }
+        }
+    });
+}
+
+fn tick(app: &AppHandle) {
+    let meta = app.state::<MetaState>();
+    let settings = match meta.load_settings() {
+        Ok(s) => s,
+        Err(_) => return,
+    };
+    let actions = {
+        let Ok(mut q) = queue().lock() else { return };
+        let actions = schedule(&q, settings.parallel_encodes.max(1) as usize);
+        // Claim the jobs right away so the next tick does not start them twice.
+        for a in &actions {
+            let (id, ev) = match a {
+                Action::StartRead(id) => (*id, Event::StartRead),
+                Action::StartEncode(id) => (*id, Event::StartEncode),
+            };
+            if let Some(j) = q.job_mut(id)
+                && let Ok(s) = transition(j.status, ev)
+            {
+                j.status = s;
+            }
+        }
+        actions
+    };
+    for a in actions {
+        spawn_action(app.clone(), a);
+    }
+}
+
+fn spawn_action(app: AppHandle, action: Action) {
+    std::thread::spawn(move || {
+        let id = match action {
+            Action::StartRead(id) | Action::StartEncode(id) => id,
+        };
+        let state = app.state::<QueueState>();
+        let token = CancelToken::new();
+        if let Ok(mut t) = state.tokens.lock() {
+            t.insert(id, token.clone());
+        }
+        let Ok(paths) = crate::ffmpeg_paths() else {
+            fail(id, "FFmpeg wurde nicht gefunden.");
+            state.dirty.store(true, Ordering::SeqCst);
+            return;
+        };
+        let job = queue()
+            .lock()
+            .ok()
+            .and_then(|q| q.jobs.iter().find(|j| j.id == id).cloned());
+        if let (Some(job), Action::StartEncode(_)) = (&job, action) {
+            let needed: f64 = job.items[job.encode_next.min(job.items.len())..]
+                .iter()
+                .map(|i| encode::estimate_size_mb(&i.title, job.profile.as_ref()))
+                .sum();
+            let target = job
+                .items
+                .first()
+                .map(|i| i.output.clone())
+                .unwrap_or_default();
+            if let Err(e) = plattenbau_core::archive::check_space(
+                &plattenbau_core::archive::SystemDiskSpace,
+                &target,
+                needed,
+            ) {
+                fail(id, &e.to_string());
+                state.dirty.store(true, Ordering::SeqCst);
+                emit(&app);
+                return;
+            }
+        }
+        let profile = job.and_then(|j| j.profile);
+        let encoder = match &profile {
+            Some(p) => {
+                let hw = crate::hw_encoders(&app.state::<crate::AppState>(), &paths.ffmpeg);
+                encode::choose_encoder(p.encoder, p.codec, &hw)
+            }
+            None => String::new(),
+        };
+        let work_root = state
+            .work_root
+            .lock()
+            .map(|w| w.clone())
+            .unwrap_or_default();
+        let settings_work = app
+            .state::<MetaState>()
+            .load_settings()
+            .map(|s| s.work_dir)
+            .unwrap_or_default();
+        let exec = FfmpegExecutor {
+            runner: Box::new(SystemRunner),
+            ffmpeg: paths.ffmpeg,
+            encoder,
+            work_root: if settings_work.is_empty() {
+                work_root
+            } else {
+                PathBuf::from(settings_work)
+            },
+            http: Some(app.state::<MetaState>().http()),
+        };
+        // `execute_action` performs the transition itself; undo our claim first.
+        if let Ok(mut q) = queue().lock()
+            && let Some(j) = q.job_mut(id)
+        {
+            j.status = match action {
+                Action::StartRead(_) => JobStatus::Waiting,
+                Action::StartEncode(_) if j.needs_staging() => JobStatus::Staged,
+                Action::StartEncode(_) => JobStatus::Waiting,
+            };
+        }
+        let app2 = app.clone();
+        let notify: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            app2.state::<QueueState>()
+                .dirty
+                .store(true, Ordering::SeqCst);
+        });
+        execute_action(queue(), action, &exec, &token, notify);
+        after_action(&app, id, action);
+        if let Ok(mut t) = state.tokens.lock() {
+            t.remove(&id);
+        }
+        state.dirty.store(true, Ordering::SeqCst);
+        emit(&app);
+    });
+}
+
+fn fail(id: u64, msg: &str) {
+    if let Ok(mut q) = queue().lock()
+        && let Some(j) = q.job_mut(id)
+    {
+        j.status = JobStatus::Failed;
+        j.error = Some(msg.to_string());
+    }
+}
+
+fn changed(state: &QueueState, app: &AppHandle) {
+    state.dirty.store(true, Ordering::SeqCst);
+    emit(app);
+}
+
+#[tauri::command]
+pub fn queue_get() -> Queue {
+    queue().lock().map(|q| q.clone()).unwrap_or_default()
+}
+
+/// Add a prepared job (built by `crate::build_job`).
+pub fn add_job(job_builder: impl FnOnce(u64) -> Job, state: &QueueState, app: &AppHandle) -> u64 {
+    let id = {
+        let Ok(mut q) = queue().lock() else { return 0 };
+        let id = q.next_id();
+        q.jobs.push(job_builder(id));
+        id
+    };
+    changed(state, app);
+    id
+}
+
+#[tauri::command]
+pub fn queue_pause(app: AppHandle, state: State<'_, QueueState>, paused: bool) {
+    if let Ok(mut q) = queue().lock() {
+        q.paused = paused;
+    }
+    changed(&state, &app);
+}
+
+#[tauri::command]
+pub fn queue_cancel(app: AppHandle, state: State<'_, QueueState>, id: u64) {
+    if let Ok(mut q) = queue().lock()
+        && let Some(j) = q.job_mut(id)
+        && let Ok(s) = transition(j.status, Event::Cancel)
+    {
+        j.status = s;
+    }
+    if let Ok(t) = state.tokens.lock()
+        && let Some(tok) = t.get(&id)
+    {
+        tok.cancel();
+    }
+    changed(&state, &app);
+}
+
+#[tauri::command]
+pub fn queue_remove(app: AppHandle, state: State<'_, QueueState>, id: u64) -> bool {
+    let ok = queue().lock().map(|mut q| q.remove(id)).unwrap_or(false);
+    changed(&state, &app);
+    ok
+}
+
+#[tauri::command]
+pub fn queue_move(app: AppHandle, state: State<'_, QueueState>, id: u64, delta: i64) {
+    if let Ok(mut q) = queue().lock() {
+        q.move_job(id, delta);
+    }
+    changed(&state, &app);
+}
+
+#[tauri::command]
+pub fn queue_retry(app: AppHandle, state: State<'_, QueueState>, id: u64) -> bool {
+    let ok = queue().lock().map(|mut q| q.retry(id)).unwrap_or(false);
+    changed(&state, &app);
+    ok
+}
+
+/// Comfort features after a step: auto-eject after reading, notifications (Task_15).
+fn after_action(app: &AppHandle, id: u64, action: Action) {
+    let Ok(settings) = app.state::<MetaState>().load_settings() else {
+        return;
+    };
+    let Some(job) = queue()
+        .lock()
+        .ok()
+        .and_then(|q| q.jobs.iter().find(|j| j.id == id).cloned())
+    else {
+        return;
+    };
+    // The disc is free once it has been read (staging) or archived directly (remux).
+    let disc_done = match action {
+        Action::StartRead(_) => job.status == JobStatus::Staged,
+        Action::StartEncode(_) => {
+            job.status == JobStatus::Done && job.from_drive && job.profile.is_none()
+        }
+    };
+    if settings.auto_eject
+        && disc_done
+        && job.from_drive
+        && let Some(letter) = job
+            .items
+            .first()
+            .and_then(|i| plattenbau_core::report::drive_letter_of(&i.title))
+    {
+        use plattenbau_core::drives::DriveProvider;
+        let _ = plattenbau_core::drives::SystemDrives.eject(&letter);
+    }
+    if !settings.notify {
+        return;
+    }
+    let body = match job.status {
+        JobStatus::Done => Some(format!("Fertig: {}", job.label)),
+        JobStatus::Failed => Some(format!(
+            "Fehler bei {}: {}",
+            job.label,
+            job.error.clone().unwrap_or_default()
+        )),
+        JobStatus::Staged if disc_done => Some(format!(
+            "Disc eingelesen – die nächste kann rein: {}",
+            job.label
+        )),
+        _ => None,
+    };
+    if let Some(body) = body {
+        let _ = app
+            .notification()
+            .builder()
+            .title("Plattenbau")
+            .body(body)
+            .show();
+    }
+    let idle = queue()
+        .lock()
+        .map(|q| {
+            q.jobs.iter().all(|j| {
+                !matches!(
+                    j.status,
+                    JobStatus::Waiting
+                        | JobStatus::Reading
+                        | JobStatus::Staged
+                        | JobStatus::Encoding
+                )
+            })
+        })
+        .unwrap_or(false);
+    if idle {
+        let _ = app
+            .notification()
+            .builder()
+            .title("Plattenbau")
+            .body("Die Warteschlange ist abgearbeitet.")
+            .show();
+    }
+}
+
+#[tauri::command]
+pub fn queue_report() -> String {
+    queue()
+        .lock()
+        .map(|q| plattenbau_core::report::report_text(&q.jobs))
+        .unwrap_or_default()
+}
+
+/// Save the report as a text file in the archive folder; returns its path.
+#[tauri::command]
+pub fn save_report(target_dir: String) -> Result<String, String> {
+    let text = queue_report();
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let path = PathBuf::from(target_dir).join(format!("Plattenbau-Bericht-{secs}.txt"));
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    Ok(path.display().to_string())
+}

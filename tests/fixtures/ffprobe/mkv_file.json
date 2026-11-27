@@ -1,0 +1,26 @@
+{
+  "streams": [
+    {
+      "index": 0,
+      "codec_name": "h264",
+      "codec_type": "video",
+      "width": 1920,
+      "height": 1080,
+      "sample_aspect_ratio": "1:1",
+      "display_aspect_ratio": "16:9",
+      "field_order": "progressive",
+      "r_frame_rate": "24000/1001"
+    },
+    {
+      "index": 1,
+      "codec_name": "aac",
+      "codec_type": "audio",
+      "channels": 2,
+      "tags": { "language": "de", "title": "Deutsch" }
+    },
+    { "index": 2, "codec_name": "aac", "codec_type": "audio", "channels": 2 },
+    { "index": 3, "codec_name": "subrip", "codec_type": "subtitle", "tags": { "language": "eng" } }
+  ],
+  "chapters": [],
+  "format": { "format_name": "matroska,webm", "duration": "1500.5" }
+}

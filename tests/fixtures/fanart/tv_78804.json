@@ -1,0 +1,42 @@
+{
+  "name": "Doctor Who",
+  "thetvdb_id": "78804",
+  "hdtvlogo": [
+    {
+      "id": "1",
+      "url": "https://assets.fanart.tv/fanart/tv/78804/hdtvlogo/dw-1.png",
+      "lang": "en",
+      "likes": "5"
+    },
+    {
+      "id": "2",
+      "url": "https://assets.fanart.tv/fanart/tv/78804/hdtvlogo/dw-de.png",
+      "lang": "de",
+      "likes": "1"
+    }
+  ],
+  "tvbanner": [
+    {
+      "id": "3",
+      "url": "https://assets.fanart.tv/fanart/tv/78804/tvbanner/b.jpg",
+      "lang": "en",
+      "likes": "2"
+    }
+  ],
+  "hdclearart": [
+    {
+      "id": "4",
+      "url": "https://assets.fanart.tv/fanart/tv/78804/hdclearart/c.png",
+      "lang": "en",
+      "likes": "0"
+    }
+  ],
+  "showbackground": [
+    {
+      "id": "5",
+      "url": "https://assets.fanart.tv/fanart/tv/78804/showbackground/bg.jpg",
+      "lang": "",
+      "likes": "9"
+    }
+  ]
+}

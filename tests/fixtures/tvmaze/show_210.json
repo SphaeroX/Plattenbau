@@ -1,0 +1,19 @@
+{
+  "id": 210,
+  "name": "Doctor Who",
+  "premiered": "2005-03-26",
+  "summary": "<p><b>Doctor Who</b> example summary.</p>",
+  "genres": ["Drama", "Science-Fiction"],
+  "network": {
+    "name": "BBC One"
+  },
+  "image": {
+    "medium": "https://static.tvmaze.com/m/210.jpg",
+    "original": "https://static.tvmaze.com/o/210.jpg"
+  },
+  "externals": {
+    "tvrage": 3332,
+    "thetvdb": 78804,
+    "imdb": "tt0436992"
+  }
+}

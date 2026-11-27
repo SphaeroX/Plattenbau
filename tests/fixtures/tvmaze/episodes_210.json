@@ -1,0 +1,55 @@
+[
+  {
+    "id": 1,
+    "name": "Rose",
+    "season": 1,
+    "number": 1,
+    "airdate": "2005-03-26",
+    "runtime": 45,
+    "summary": "<p>TVmaze 1.</p>",
+    "image": {
+      "medium": "https://static.tvmaze.com/m/e1.jpg",
+      "original": "https://static.tvmaze.com/o/e1.jpg"
+    }
+  },
+  {
+    "id": 2,
+    "name": "The End of the World",
+    "season": 1,
+    "number": 2,
+    "airdate": "2005-04-02",
+    "runtime": 45,
+    "summary": "<p>TVmaze 2 &amp; more.</p>",
+    "image": null
+  },
+  {
+    "id": 3,
+    "name": "The Unquiet Dead",
+    "season": 1,
+    "number": 3,
+    "airdate": "2005-04-09",
+    "runtime": 45,
+    "summary": "",
+    "image": null
+  },
+  {
+    "id": 4,
+    "name": "Aliens of London",
+    "season": 1,
+    "number": 4,
+    "airdate": "2005-04-16",
+    "runtime": 45,
+    "summary": "<p>TVmaze 4.</p>",
+    "image": null
+  },
+  {
+    "id": 9,
+    "name": "Special",
+    "season": 2,
+    "number": null,
+    "airdate": "2005-12-25",
+    "runtime": 60,
+    "summary": "",
+    "image": null
+  }
+]

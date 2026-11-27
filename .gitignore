@@ -47,3 +47,6 @@ desktop.ini
 # Lokale Agent-Dateien
 CLAUDE.local.md
 .claude/settings.local.json
+
+# Generiert beim Build (scripts/third-party-licenses.mjs)
+src-tauri/licenses/

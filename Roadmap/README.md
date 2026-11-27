@@ -18,26 +18,26 @@ Plattenbau ist ein Windows-Desktopprogramm (Rust + Tauri), mit dem eine private 
 
 ## Aktueller Status
 
-Stand: 2026-11-27 – Roadmap angelegt, noch kein Task begonnen.
+Stand: 2026-11-27 – **Roadmap abgeschlossen**: alle 16 Tasks erledigt. Offene manuelle Prüfungen siehe „Auffälligkeiten & Details“.
 
 | Task | Titel | Status |
 |---|---|---|
-| 01 | Projektgerüst & FFmpeg-Anbindung | offen |
-| 02 | Quelle analysieren | offen |
-| 03 | Durchstich: verlustfreier MKV-Export | offen |
-| 04 | Laufwerke & Disc-Erkennung | offen |
-| 05 | Metadaten: TMDB | offen |
-| 06 | Metadaten: TVmaze & Fanart.tv | offen |
-| 07 | Suchdialog in der GUI | offen |
-| 08 | Episodenzuordnung | offen |
-| 09 | Benennung & Ordnerstruktur | offen |
-| 10 | NFO & Artwork | offen |
-| 11 | Spurenauswahl | offen |
-| 12 | Komprimierte Profile | offen |
-| 13 | Warteschlange | offen |
-| 14 | Archiv-Sicherheit | offen |
-| 15 | Einstellungen & Abschluss-Komfort | offen |
-| 16 | Windows-Installer | offen |
+| 01 | Projektgerüst & FFmpeg-Anbindung | erledigt |
+| 02 | Quelle analysieren | erledigt |
+| 03 | Durchstich: verlustfreier MKV-Export | erledigt |
+| 04 | Laufwerke & Disc-Erkennung | erledigt |
+| 05 | Metadaten: TMDB | erledigt |
+| 06 | Metadaten: TVmaze & Fanart.tv | erledigt |
+| 07 | Suchdialog in der GUI | erledigt |
+| 08 | Episodenzuordnung | erledigt |
+| 09 | Benennung & Ordnerstruktur | erledigt |
+| 10 | NFO & Artwork | erledigt |
+| 11 | Spurenauswahl | erledigt |
+| 12 | Komprimierte Profile | erledigt |
+| 13 | Warteschlange | erledigt |
+| 14 | Archiv-Sicherheit | erledigt |
+| 15 | Einstellungen & Abschluss-Komfort | erledigt |
+| 16 | Windows-Installer | erledigt |
 
 Status ist `offen`, `läuft` (Datei trägt das Präfix `RUN_`) oder `erledigt` (Datei liegt in `Archiv/`). Die Tabelle wird beim Archivieren eines Tasks aktualisiert.
 
@@ -56,9 +56,72 @@ Globale Informationen, Architekturentscheidungen und Wissen, das für das gesamt
 - **Archivstruktur:** Jellyfin/Kodi-Konvention mit `.nfo` + `poster.jpg`/`fanart.jpg`; Episodenschema `SxxEyy`.
 - **Zuordnung:** Automatischer Vorschlag + Bestätigung durch den Nutzer.
 - **Ablauf:** Warteschlange – nächste Disc einlesen, während die vorherige kodiert wird.
-- **Testing:** cargo test (`tests/*.rs`) + Vitest (`tests/ui/`); Befehle in `docs/testing.md`, Task_01 ergänzt fehlende.
+- **Testing:** cargo test (`tests/*.rs`) + Vitest (`tests/ui/`); Befehle in `docs/testing.md`.
+
+**Aus Task_01:**
+- Workspace: Root-Paket `plattenbau-core` mit Quellen in `core/src/`, Tauri-App in `src-tauri/` (`plattenbau-app`), Frontend in `src/`. Immer `cargo test --workspace` / `cargo clippy --workspace …`.
+- FFmpeg 9.1 (gyan.dev release-full, GPL v3) als Sidecar in `src-tauri/binaries/` (nicht versioniert, `scripts/fetch-ffmpeg.ps1`). Der `dvdvideo`-Demuxer ist vorhanden – DVD-Strukturen werden direkt mit FFmpeg/ffprobe gelesen.
+- Externe Programme nur über `plattenbau_core::process::ProcessRunner` (`run` bzw. blockierendes `spawn` mit Zeilen-Callback und `CancelToken`). Tests nutzen Fakes oder `SystemRunner` mit echtem Sidecar.
+- Test-Helfer für synthetische Videos: `tests/common/mod.rs`.
+- Frontend-Tokens: `src/lib/styles/tokens.css`; Tauri-Aufrufe zentral in `src/lib/api.ts`; Typen in `src/lib/types.ts` spiegeln die serde-Strukturen (camelCase).
+
+**Aus Task_02:**
+- Quellen-Modell `plattenbau_core::source` (`SourceAnalysis` → `Title` mit `input: TitleInput`, `chapters`, `video`, `audio`, `subtitles`, `flags`, `selected`). Jeder Export/Encode adressiert Titel über `TitleInput::input_args(true)`.
+- Frontend-Zustand zentral in `src/lib/session.svelte.ts` (`session.page`, `session.light`, `session.analysis`); Seiten liegen in `src/lib/pages/`, Navigation über `Sidebar`.
+- UI-Tests: `tests/ui/setup.ts` räumt nach jedem Test auf; Tests mit Runes-Zustand heißen `*.svelte.test.ts`.
+
+**Aus Task_03:**
+- Exporte laufen über `plattenbau_core::export::ExportJob { title, output, range }`; FFmpeg-Aufrufe mit Fortschritt über `run_ffmpeg_with_progress` (löscht Teil-Dateien bei Fehler/Abbruch). Fortschritts-Events tragen `percent`, `etaSecs`, `speed`.
+- E2E-Prüfung in der echten App: Testdaten unter `tests/fixtures/generated/e2e/` ablegen (ignoriert), App mit `npm run tauri dev` starten.
+
+**Aus Task_04:**
+- Laufwerke über `plattenbau_core::drives` (`SystemDrives`, `diff_drives`, `classify_read_error`). Kopierschutz-Erkennung zentral in `classify_read_error` – nie Entschlüsselung einbauen.
+
+**Aus Task_05:**
+- Metadaten über `plattenbau_core::metadata` (Trait `MetadataProvider`, `HttpClient` mit Cache/Ratenlimit/Retry, `TmdbProvider`). Offline-Tests mit `tests/common/http.rs::TestServer`.
+- Einstellungen: `plattenbau_core::settings::Settings` (JSON; API-Schlüssel nie loggen – `Debug` maskiert sie).
+
+**Aus Task_06:**
+- Für die App immer `metadata::MetadataService` nutzen (TMDB → TVmaze-Lückenfüller → Fanart.tv-Artwork); Ergebnisse tragen `warnings` für nicht erreichbare Zweitquellen.
+
+**Aus Task_07:**
+- Tauri-Commands sind nach Bereichen aufgeteilt (`src-tauri/src/lib.rs` + `meta.rs`); neue Bereiche bekommen eigene Module. Einstellungen liegen in `<AppData>/settings.json`, Metadaten-Cache in `<AppCache>/metadata`.
+- Ausgewählte Serie/Film: `session.selection` (`MediaSelection`) im Frontend.
+
+**Aus Task_08:**
+- Zuordnungsplan `matching::MatchPlan` ist die Brücke zwischen Analyse und Export: `jobs_from_plan(plan, titles, output_for)` erzeugt die `ExportJob`s (inkl. Teil-Bereiche).
+
+**Aus Task_09:**
+- Archivpfade ausschließlich über `naming::item_path` (Jellyfin-Schema, Windows-sicher, ≤ 240 Zeichen); Kollisionen über `naming::resolve_collision`. Vorlagen in `Settings.naming`.
+
+**Aus Task_10:**
+- NFO/Artwork über `nfo::write_archive_metadata` nach dem Video-Export. E2E-Durchklick (Task_07–10) mit Live-TVmaze erfolgreich – Ablauf siehe `Archiv/Task_10.md`.
+
+**Aus Task_11:**
+- Ablauf in der GUI: Neue Disc → Zuordnung → Ausgabe (Spuren, später Profil, Export). Spuren je Titel in `Title.tracks`; FFmpeg-Mapping zentral in `export::stream_args`.
+
+**Aus Task_12:**
+- Komprimierte Ausgabe über `encode::OutputProfile` + `run_encode`; Hardware-Encoder nur per Probe-Encode (`detect_hw_encoders`). Entwicklungsrechner: RTX 4080 (NVENC) + Intel-QSV.
+
+**Aus Task_13:**
+- Alle Exporte laufen über die Warteschlange (`core::queue` + `src-tauri/src/queue_cmds.rs`); Persistenz in `%APPDATA%/de.plattenbau.app/queue.json`. Disc + Profil → erst verlustfrei in den Arbeitsordner (`-map 0`), dann kodieren.
+
+**Aus Task_14:**
+- FFmpeg schreibt immer `<datei>.part` → Umbenennen nach Erfolg. Prüfsummen (BLAKE3) im Manifest `<Serie|Film>/.plattenbau/manifest.json`; `archive::verify_archive` prüft das Archiv.
+
+**Aus Task_15:**
+- Alle Einstellungen in `Settings` (validiert in `Settings::validate`), GUI `pages/SettingsPage.svelte`. API-Schlüssel bewusst in `settings.json` (nie geloggt).
+
+**Aus Task_16:**
+- Installer per `npm run tauri build` (NSIS, pro Benutzer), Prüfung mit `scripts/verify-bundle.ps1`; Lizenzdateien unter `licenses/` im Installationsordner.
 
 ## Auffälligkeiten & Details
+
+- **Offen (manuell):** Installer auf frischem System (VM/zweiter Rechner) installieren und deinstallieren.
+- **Offen (manuell):** Windows-Benachrichtigung und Auto-Auswerfen im echten Betrieb beobachten.
+- **Offen (manuell):** Qualitätsstufen mit einer echten DVD-Episode prüfen (CRF/CQ-Startwerte ggf. anpassen).
+- **Offen (manuell):** Noch kein echter TMDB-API-Schlüssel – Live-Test der Metadaten ausstehend (`PLATTENBAU_TMDB_KEY` setzen).
+- **Offen (manuell):** Der Entwicklungsrechner hat kein DVD-Laufwerk – Laufwerksfunktionen (Task_04) mit USB-Laufwerk prüfen. Test mit einem echten, ungeschützten `VIDEO_TS`-Ordner bzw. einer echten DVD steht aus – es gibt kein Testmaterial; automatische DVD-Tests nutzen nachgebaute IFO-/ffprobe-Daten.
 
 Dinge, die global noch zu beachten sind: Besonderheiten, bekannte Einschränkungen, kleinere Details. Wird laufend ergänzt.
 

@@ -27,9 +27,24 @@
 - FFmpeg-Binaries liegen lokal in `src-tauri/binaries/` (ignoriert) bzw. werden per Pfad konfiguriert; nie global voraussetzen.
 - API-Schlüssel nie im Repo; nur lokal (Einstellungen bzw. `.env`, ignoriert).
 
-## Erster Implementierungsschritt
+## Projektstruktur (seit Task_01)
 
-Nicht ausgeführt, gehört zu `Roadmap/Tasks/Task_01.md`: Tauri-v2-Gerüst mit Svelte-TS-Template erzeugen (z. B. `npm create tauri-app@latest`), anschließend Root-`Cargo.toml` als Workspace mit Root-Paket und Crate `plattenbau-core` anlegen. Das bestehende `package.json` und die Konfigurationsdateien werden dabei zusammengeführt, nicht überschrieben. ESLint (`eslint-plugin-svelte`) und `svelte-check` samt npm-Skripten `lint` und `check` ergänzen.
+- Root-`Cargo.toml`: Workspace + Paket `plattenbau-core` (Quellen in `core/src/`), Mitglied `src-tauri` (`plattenbau-app`).
+- Frontend: Vite + Svelte 5 + TypeScript in `src/` (Einstieg `src/main.ts`, Tokens `src/lib/styles/tokens.css`, Tauri-Aufrufe gebündelt in `src/lib/api.ts`).
+- Schriften lokal über `@fontsource/*` (kein Google-Fonts-Abruf zur Laufzeit).
+- FFmpeg 9.1 (gyan.dev release-full, GPL v3, mit libdvdnav/libdvdread, **ohne** libdvdcss) als Tauri-Sidecar `src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe` bzw. `ffprobe-…`; beschafft per `scripts/fetch-ffmpeg.ps1` (prüft SHA-256). Suche: Einstellung → `PLATTENBAU_FFMPEG_DIR` → Ordner der .exe (+ `binaries/`).
+- `.taurignore` verhindert, dass `tauri dev` bei Änderungen außerhalb der Rust-Quellen neu baut (die Wurzel ist ein Cargo-Paket).
+- TypeScript 6 (nicht 7), weil `svelte-check` 4.x nur TS ≤ 6 unterstützt.
+
+## Module im Core (Stand Roadmap-Ende)
+
+`process` (externe Programme) · `ffmpeg` (Suche/Fähigkeiten) · `source` (Quellen, Titel, Heuristik) · `drives` (Laufwerke, Kopierschutz-Erkennung) · `export` (Remux, Staging, `.part`-Schreiben, Fortschritt) · `encode` (Profile, HW-Encoder) · `tracks` (Spurenauswahl) · `metadata` (TMDB/TVmaze/Fanart.tv, `MetadataService`) · `disclabel` · `matching` (Titel → Episode) · `naming` (Jellyfin-Pfade) · `nfo` (NFO/Artwork) · `archive` (Speicherplatz, Manifest, Prüfsummen) · `queue` (Warteschlange) · `report` · `settings`.
+
+Tauri-Schicht: `src-tauri/src/lib.rs` (Quellen, Export/Plan, Encoder), `meta.rs` (Einstellungen, Metadaten), `queue_cmds.rs` (Warteschlange, Benachrichtigungen, Auto-Auswerfen).
+
+## Auslieferung
+
+`npm run tauri build` erzeugt einen NSIS-Installer (`target/release/bundle/nsis/`, Installation pro Benutzer). FFmpeg/ffprobe werden als `externalBin` neben die Exe gelegt; Lizenzdateien (`licenses/`) als Ressourcen. `beforeBuildCommand` erzeugt `src-tauri/licenses/THIRD_PARTY_LICENSES.txt` (`scripts/third-party-licenses.mjs`). Prüfung: `scripts/verify-bundle.ps1`. Keine Code-Signierung (SmartScreen-Hinweis in der README).
 
 ## Design
 
@@ -37,7 +52,6 @@ Visueller Entwurf und Gestaltungsregeln der Oberfläche: `docs/design.md`.
 
 ## Offene Entscheidungen
 
-- Konkrete FFmpeg-Windows-Build (Quelle, Lizenz GPL/LGPL, `dvdvideo` enthalten?) – klärt Task_01.
 - Speicherort der API-Schlüssel (Konfigurationsdatei vs. Windows Credential Manager) – klärt Task_15.
 
 ---

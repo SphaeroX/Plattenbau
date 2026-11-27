@@ -5,9 +5,10 @@
 ## Werkzeuge
 
 - Rust-Formatter: rustfmt – `cargo fmt` (Konfiguration `rustfmt.toml`).
-- Rust-Linter: clippy – `cargo clippy --all-targets -- -D warnings`.
+- Rust-Linter: clippy – `cargo clippy --workspace --all-targets -- -D warnings`.
 - Frontend-Formatter: Prettier mit `prettier-plugin-svelte` – `npm run format` / `npm run format:check` (Konfiguration `.prettierrc.json`).
-- Frontend-Linter und Typprüfung: ESLint + `svelte-check` (werden in Task_01 eingerichtet, dann `npm run lint` / `npm run check`).
+- Frontend-Linter und Typprüfung: ESLint (`eslint.config.js`) – `npm run lint`; `svelte-check` – `npm run check`.
+- Svelte 5 mit Runes (`$props`, `$state`); Komponenten-Styles im `<style>`-Block der Komponente, Farben nur über `var(--…)` aus `src/lib/styles/tokens.css`.
 - `.editorconfig` legt Einrückung und Zeilenenden fest; die Regeln dort und in den Tool-Konfigurationen sind maßgeblich.
 
 ## Verbindlich

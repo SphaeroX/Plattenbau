@@ -1,0 +1,20 @@
+{
+  "name": "Beispielfilm",
+  "tmdb_id": "999",
+  "hdmovielogo": [
+    {
+      "id": "7",
+      "url": "https://assets.fanart.tv/fanart/movies/999/hdmovielogo/l.png",
+      "lang": "en",
+      "likes": "3"
+    }
+  ],
+  "moviebanner": [
+    {
+      "id": "8",
+      "url": "https://assets.fanart.tv/fanart/movies/999/moviebanner/b.jpg",
+      "lang": "en",
+      "likes": "1"
+    }
+  ]
+}

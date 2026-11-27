@@ -1,0 +1,65 @@
+/* Design-Tokens laut docs/design.md – Komponenten nutzen ausschließlich diese Variablen. */
+:root,
+.pb {
+  --bg: #121417;
+  --s1: #1a1d22;
+  --s2: #23272e;
+  --line: #30353d;
+  --tx: #e9ebee;
+  --mu: #a3aab5;
+  --ac: #f2b544;
+  --ac-ink: #f2b544;
+  --on-ac: #17191c;
+  --ac-soft: rgba(242, 181, 68, 0.14);
+  --ok: #4cc9a6;
+  --ok-soft: rgba(76, 201, 166, 0.14);
+  --err: #f28b82;
+  --err-soft: rgba(242, 139, 130, 0.14);
+  --info: #8ab4f8;
+  --info-soft: rgba(138, 180, 248, 0.14);
+
+  --font-sans: "Inter", system-ui, sans-serif;
+  --font-head: "Space Grotesk", "Inter", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --space-card: 18px;
+  color-scheme: dark;
+}
+
+.pb.light {
+  --bg: #f2f1ee;
+  --s1: #ffffff;
+  --s2: #eae9e5;
+  --line: #d6d4ce;
+  --tx: #17191c;
+  --mu: #555b64;
+  --ac: #e6a21a;
+  --ac-ink: #835600;
+  --on-ac: #17191c;
+  --ac-soft: rgba(230, 162, 26, 0.16);
+  --ok: #17775c;
+  --ok-soft: rgba(23, 119, 92, 0.12);
+  --err: #b23b30;
+  --err-soft: rgba(178, 59, 48, 0.1);
+  --info: #2b5fb8;
+  --info-soft: rgba(43, 95, 184, 0.1);
+  color-scheme: light;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--tx);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}

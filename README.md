@@ -1,0 +1,39 @@
+# Plattenbau
+
+Windows-Programm zum Archivieren einer privaten DVD-Sammlung: Titel einlesen, Serie oder Film online erkennen (TMDB, TVmaze, Fanart.tv), Episoden zuordnen und Jellyfin/Kodi-gerecht auf eine externe Festplatte schreiben – verlustfrei als MKV oder platzsparend als H.265/H.264, mit `.nfo`-Dateien, Postern und Prüfsummen.
+
+> Plattenbau umgeht keinen Kopierschutz. Kopiergeschützte Discs werden erkannt und übersprungen.
+
+## Installation
+
+1. `Plattenbau_<version>_x64-setup.exe` ausführen (Installation nur für den aktuellen Benutzer, keine Administratorrechte nötig).
+2. Windows SmartScreen kann warnen („Unbekannter Herausgeber“), weil der Installer nicht kostenpflichtig signiert ist: **Weitere Informationen → Trotzdem ausführen**.
+3. Plattenbau starten → **Einstellungen**: Archivordner auf der externen Festplatte wählen und optional einen kostenlosen TMDB-API-Schlüssel eintragen (ohne Schlüssel sucht Plattenbau über TVmaze, nur englische Texte).
+
+Beim Deinstallieren bleiben Archiv, Einstellungen und Warteschlange erhalten.
+
+## Ablauf
+
+1. **Neue Disc** – Laufwerk oder Ordner (`VIDEO_TS`, ISO, MKV) wählen; Titel werden analysiert, Kurz-, Doppel- und „Play-All“-Titel abgewählt.
+2. **Zuordnung** – Serie/Film suchen (vorbefüllt aus dem Disc-Namen), Staffel/Disc wählen, Vorschlag Titel → Episode prüfen.
+3. **Ausgabe** – Format (Verlustfrei · H.265 · H.264/MP4), Qualität, Ton- und Untertitelspuren → **In Warteschlange**.
+4. **Warteschlange** – läuft im Hintergrund weiter; während kodiert wird, kann die nächste Disc eingelesen werden.
+
+## Entwicklung
+
+Voraussetzungen: Rust (rustup, `rust-toolchain.toml`), Node ≥ 26, MSVC Build Tools, WebView2.
+
+```powershell
+npm install
+powershell -ExecutionPolicy Bypass -File scripts/fetch-ffmpeg.ps1   # FFmpeg-Sidecar (einmalig)
+npm run tauri dev                                                     # App im Dev-Modus
+cargo test --workspace; npm test                                      # alle Tests
+npm run tauri build                                                   # Installer
+powershell -ExecutionPolicy Bypass -File scripts/verify-bundle.ps1    # Installer prüfen
+```
+
+Der Installer liegt danach unter `target\release\bundle\nsis\`. Regeln für Mitwirkende und KI-Agenten: [AGENTS.md](AGENTS.md), Dokumentation in [docs/](docs/), Roadmap in [Roadmap/](Roadmap/README.md).
+
+## Lizenzen
+
+Plattenbau: MIT ([LICENSE](LICENSE)). Mitgelieferte FFmpeg-Build (gyan.dev): GPL v3. Eine Liste aller Drittanbieter-Lizenzen wird beim Build erzeugt und liegt im Installationsordner unter `licenses\`. This product uses the TMDB API but is not endorsed or certified by TMDB.

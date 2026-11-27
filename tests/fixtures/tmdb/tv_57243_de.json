@@ -1,0 +1,42 @@
+{
+  "id": 57243,
+  "name": "Doctor Who",
+  "original_name": "Doctor Who",
+  "first_air_date": "2005-03-26",
+  "overview": "Deutsche Serienbeschreibung.",
+  "genres": [
+    {
+      "id": 10765,
+      "name": "Sci-Fi & Fantasy"
+    },
+    {
+      "id": 18,
+      "name": "Drama"
+    }
+  ],
+  "networks": [
+    {
+      "name": "BBC One"
+    }
+  ],
+  "poster_path": "/p2005.jpg",
+  "backdrop_path": "/b2005.jpg",
+  "seasons": [
+    {
+      "season_number": 0,
+      "episode_count": 2,
+      "name": "Specials",
+      "poster_path": "/s0.jpg"
+    },
+    {
+      "season_number": 1,
+      "episode_count": 3,
+      "name": "Staffel 1",
+      "poster_path": "/s1.jpg"
+    }
+  ],
+  "external_ids": {
+    "imdb_id": "tt0436992",
+    "tvdb_id": 78804
+  }
+}

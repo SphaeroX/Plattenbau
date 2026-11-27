@@ -1,0 +1,13 @@
+# Tauri-Dev beobachtet den Workspace (Wurzel = Core-Paket); nur Rust-Quellen sollen Neubauten auslösen.
+src/
+tests/
+docs/
+Roadmap/
+scripts/
+node_modules/
+dist/
+target/
+src-tauri/binaries/
+src-tauri/gen/
+**/desktop.ini
+*.md

@@ -1,0 +1,61 @@
+{
+  "streams": [
+    {
+      "index": 0,
+      "codec_name": "mpeg2video",
+      "codec_type": "video",
+      "width": 720,
+      "height": 576,
+      "sample_aspect_ratio": "64:45",
+      "display_aspect_ratio": "16:9",
+      "field_order": "tt",
+      "r_frame_rate": "25/1",
+      "avg_frame_rate": "25/1",
+      "id": "0x1e0"
+    },
+    {
+      "index": 1,
+      "codec_name": "ac3",
+      "codec_type": "audio",
+      "channels": 2,
+      "channel_layout": "stereo",
+      "id": "0x80",
+      "tags": { "language": "ger" }
+    },
+    {
+      "index": 2,
+      "codec_name": "ac3",
+      "codec_type": "audio",
+      "channels": 6,
+      "channel_layout": "5.1(side)",
+      "id": "0x81",
+      "tags": { "language": "eng" }
+    },
+    {
+      "index": 3,
+      "codec_name": "dvd_subtitle",
+      "codec_type": "subtitle",
+      "id": "0x20",
+      "tags": { "language": "ger" }
+    },
+    {
+      "index": 4,
+      "codec_name": "dvd_subtitle",
+      "codec_type": "subtitle",
+      "id": "0x21",
+      "disposition": { "forced": 1 },
+      "tags": { "language": "eng" }
+    }
+  ],
+  "chapters": [
+    {
+      "id": 0,
+      "start_time": "0.000000",
+      "end_time": "420.000000",
+      "tags": { "title": "Chapter 01" }
+    },
+    { "id": 1, "start_time": "420.000000", "end_time": "900.000000" },
+    { "id": 2, "start_time": "900.000000", "end_time": "2688.480000" }
+  ],
+  "format": { "format_name": "dvdvideo", "duration": "2688.480000" }
+}

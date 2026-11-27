@@ -1,0 +1,13 @@
+{
+  "page": 1,
+  "results": [
+    {
+      "id": 999,
+      "title": "Beispielfilm",
+      "original_title": "Example Movie",
+      "release_date": "2010-07-15",
+      "overview": "Ein Film.",
+      "poster_path": "/pm.jpg"
+    }
+  ]
+}

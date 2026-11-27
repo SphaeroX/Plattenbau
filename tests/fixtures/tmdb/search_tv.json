@@ -1,0 +1,31 @@
+{
+  "page": 1,
+  "results": [
+    {
+      "id": 57243,
+      "name": "Doctor Who",
+      "original_name": "Doctor Who",
+      "first_air_date": "2005-03-26",
+      "overview": "Beispieltext der neuen Serie.",
+      "poster_path": "/p2005.jpg",
+      "backdrop_path": "/b2005.jpg"
+    },
+    {
+      "id": 121,
+      "name": "Doctor Who",
+      "original_name": "Doctor Who",
+      "first_air_date": "1963-11-23",
+      "overview": "",
+      "poster_path": "/p1963.jpg"
+    },
+    {
+      "id": 5,
+      "name": "Ohne Datum",
+      "original_name": "Ohne Datum",
+      "first_air_date": "",
+      "overview": "",
+      "poster_path": null
+    }
+  ],
+  "total_results": 3
+}

@@ -1,0 +1,23 @@
+{
+  "id": 999,
+  "title": "Beispielfilm",
+  "original_title": "Example Movie",
+  "release_date": "2010-07-15",
+  "overview": "Ein Film.",
+  "runtime": 148,
+  "genres": [
+    {
+      "name": "Action"
+    }
+  ],
+  "production_companies": [
+    {
+      "name": "Studio X"
+    }
+  ],
+  "poster_path": "/pm.jpg",
+  "backdrop_path": "/bm.jpg",
+  "external_ids": {
+    "imdb_id": "tt0000999"
+  }
+}
