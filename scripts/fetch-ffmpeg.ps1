@@ -4,6 +4,8 @@
   Aufruf:  powershell -ExecutionPolicy Bypass -File scripts/fetch-ffmpeg.ps1
 #>
 $ErrorActionPreference = "Stop"
+# Fortschrittsbalken macht Invoke-WebRequest in Windows PowerShell extrem langsam.
+$ProgressPreference = "SilentlyContinue"
 $root = Split-Path -Parent $PSScriptRoot
 $bin = Join-Path $root "src-tauri\binaries"
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) "plattenbau-ffmpeg"

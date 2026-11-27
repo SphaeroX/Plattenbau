@@ -4,6 +4,10 @@ Windows-Programm zum Archivieren einer privaten DVD-Sammlung: Titel einlesen, Se
 
 > Plattenbau umgeht keinen Kopierschutz. Kopiergeschützte Discs werden erkannt und übersprungen.
 
+## Download
+
+Den aktuellen Installer gibt es unter [Releases](https://github.com/SphaeroX/Plattenbau/releases/latest). Er wird von GitHub Actions gebaut (`.github/workflows/release.yml`), sobald ein Versions-Tag `v*` gepusht wird; jeder Push auf `main` läuft durch die Tests (`.github/workflows/ci.yml`).
+
 ## Installation
 
 1. `Plattenbau_<version>_x64-setup.exe` ausführen (Installation nur für den aktuellen Benutzer, keine Administratorrechte nötig).

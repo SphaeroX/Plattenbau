@@ -1,0 +1,70 @@
+name: Release
+
+# Neues Release: Version in src-tauri/tauri.conf.json anheben, dann
+#   git tag v0.2.0 && git push origin v0.2.0
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Installer bauen & veröffentlichen
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Rust-Toolchain (rust-toolchain.toml)
+        shell: pwsh
+        run: |
+          rustup toolchain install
+          rustup show active-toolchain
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: FFmpeg-Cache
+        id: ffmpeg-cache
+        uses: actions/cache@v4
+        with:
+          path: src-tauri/binaries
+          key: ffmpeg-${{ hashFiles('scripts/fetch-ffmpeg.ps1') }}
+
+      - name: FFmpeg holen
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: ./scripts/fetch-ffmpeg.ps1
+
+      - run: npm ci
+
+      - name: Tests
+        run: |
+          npm test
+          cargo test --workspace
+
+      - name: Installer bauen und Release anlegen
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
+          releaseName: "Plattenbau v__VERSION__"
+          releaseBody: |
+            Windows-Installer für Plattenbau (x64, Installation pro Benutzer).
+
+            **Installation:** `Plattenbau_*_x64-setup.exe` herunterladen und ausführen. Windows SmartScreen kann warnen, weil der Installer nicht signiert ist: „Weitere Informationen → Trotzdem ausführen“.
+
+            Enthält FFmpeg (gyan.dev, GPL v3). Plattenbau umgeht keinen Kopierschutz. This product uses the TMDB API but is not endorsed or certified by TMDB.
+          releaseDraft: false
+          prerelease: false
+
+      - name: Bundle prüfen
+        shell: pwsh
+        run: ./scripts/verify-bundle.ps1
