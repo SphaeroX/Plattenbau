@@ -1,0 +1,33 @@
+# Namenskonventionen und Best Practices
+
+> Wann lesen: bei Benennung, Dateiorganisation, Commits und beim Anlegen neuer Komponenten.
+
+## Namenskonventionen
+
+- Rust: Module/Dateien `snake_case`, Typen `PascalCase`, Funktionen/Variablen `snake_case`.
+- Svelte-Komponenten: `PascalCase.svelte`; TypeScript-Dateien `camelCase.ts`.
+- Tauri-Commands: `snake_case`-Verben, z. B. `analyze_source`, `export_titles`; Events `kebab-case`, z. B. `export-progress`.
+- Tests: siehe `docs/testing.md`.
+
+## Struktur und Organisation
+
+- Neue Fachlogik gehört in den Core, nie in `src-tauri/` oder ins Frontend.
+- Jede Metadatenquelle ist eine eigene Implementierung des Provider-Traits; neue Quellen ergänzen, bestehende nicht umbauen.
+- Externe Programme (FFmpeg) nur über die Prozess-Abstraktion aufrufen.
+
+## Best Practices (projektspezifisch)
+
+- **Kopierschutz:** keine Umgehung, keine Einbindung oder Verlinkung entsprechender Bibliotheken oder Anleitungen. Geschützte Discs erkennen und verständlich melden.
+- **Archivdateien:** nie direkt unter dem Endnamen schreiben (Temp-Datei + Umbenennen); bestehende Archivdateien nie ohne Nachfrage überschreiben.
+- **Secrets:** API-Schlüssel nie loggen, nie committen.
+- **Externe APIs:** Ratenlimits einhalten, Antworten cachen, TMDB-Attribution in der App zeigen.
+- **Fehlermeldungen** für den Nutzer verständlich auf Deutsch; technische Details ins Job-Protokoll.
+
+## Git
+
+- Commit-Nachrichten: Conventional Commits (`feat:`, `fix:`, `test:`, `docs:`, `chore:`, `refactor:`).
+- Branch: `main`; Arbeit an Roadmap-Tasks optional auf `task/NN-kurzname`.
+
+---
+
+Pflege: Bei neuen Konventionen oder Komponenten diese Datei sofort aktualisieren.

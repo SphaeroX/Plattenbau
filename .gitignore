@@ -1,0 +1,49 @@
+# Rust / Cargo
+/target/
+**/target/
+
+# Node / Frontend
+node_modules/
+/dist/
+/build/
+.svelte-kit/
+*.tsbuildinfo
+.vite/
+coverage/
+.eslintcache
+
+# Tauri
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Mitgelieferte FFmpeg-Binaries (werden lokal/beim Build bereitgestellt, nicht versioniert)
+src-tauri/binaries/
+*.exe
+*.dll
+
+# Generierte Testdaten (synthetische Videos, DVD-Strukturen)
+tests/fixtures/generated/
+*.mkv
+*.mp4
+*.vob
+*.iso
+
+# Lokale Konfiguration / Secrets (API-Schlüssel)
+.env
+.env.*
+!.env.example
+
+# IDE / Editor
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+
+# Windows / OS
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Lokale Agent-Dateien
+CLAUDE.local.md
+.claude/settings.local.json

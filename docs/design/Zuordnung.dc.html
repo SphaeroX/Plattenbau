@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Plattenbau – Serie erkennen und Episoden zuordnen</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Space+Grotesk:wght@500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.pb{--bg:#121417;--s1:#1A1D22;--s2:#23272E;--line:#30353D;--tx:#E9EBEE;--mu:#A3AAB5;--ac:#F2B544;--ac-ink:#F2B544;--on-ac:#17191C;--ac-soft:rgba(242,181,68,.14);--ok:#4CC9A6;--ok-soft:rgba(76,201,166,.14);--err:#F28B82;--err-soft:rgba(242,139,130,.14);--info:#8AB4F8;--info-soft:rgba(138,180,248,.14)}
+.pb.light{--bg:#F2F1EE;--s1:#FFFFFF;--s2:#EAE9E5;--line:#D6D4CE;--tx:#17191C;--mu:#555B64;--ac:#E6A21A;--ac-ink:#835600;--on-ac:#17191C;--ac-soft:rgba(230,162,26,.16);--ok:#17775C;--ok-soft:rgba(23,119,92,.12);--err:#B23B30;--err-soft:rgba(178,59,48,.10);--info:#2B5FB8;--info-soft:rgba(43,95,184,.10)}
+a{color:var(--ac-ink)}a:hover{color:var(--tx)}
+.pb button,.pb input,.pb select{font:inherit;color:inherit}
+</style>
+</helmet>
+<div class="{{rootClass}}" style="min-height: 840px; display: flex; flex-wrap: wrap; background: var(--bg); color: var(--tx); font-family: Inter, system-ui, sans-serif; font-size: 14px; line-height: 1.45">
+
+  <nav aria-label="Hauptnavigation" style="flex: 1 1 232px; max-width: 100%; box-sizing: border-box; padding: 20px 14px; background: var(--s1); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px">
+    <div style="display: flex; align-items: center; gap: 10px; padding: 4px 10px 20px">
+      <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect x="2" y="2" width="11" height="11" rx="2" fill="var(--ac)"></rect><rect x="15" y="2" width="11" height="11" rx="2" fill="none" stroke="var(--mu)" stroke-width="1.6"></rect><rect x="2" y="15" width="11" height="11" rx="2" fill="none" stroke="var(--mu)" stroke-width="1.6"></rect><rect x="15" y="15" width="11" height="11" rx="2" fill="none" stroke="var(--mu)" stroke-width="1.6"></rect></svg>
+      <span style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 19px; letter-spacing: -0.01em">Plattenbau</span>
+    </div>
+    <a href="Main.dc.html" style="display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: 8px; text-decoration: none; color: var(--mu)">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="2.5"></circle></svg>Neue Disc</a>
+    <a href="Zuordnung.dc.html" aria-current="page" style="display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: 8px; text-decoration: none; color: var(--tx); background: var(--ac-soft); font-weight: 600">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--ac-ink)" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h10M4 12h16M4 18h12"></path></svg>Zuordnung</a>
+    <a href="Ausgabe.dc.html" style="display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: 8px; text-decoration: none; color: var(--mu)">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 8h14M5 16h14"></path><circle cx="9" cy="8" r="2.2"></circle><circle cx="15" cy="16" r="2.2"></circle></svg>Ausgabe</a>
+    <a href="Warteschlange.dc.html" style="display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: 8px; text-decoration: none; color: var(--mu)">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="4" y="4" width="16" height="5" rx="1.5"></rect><rect x="4" y="11" width="16" height="4" rx="1.5"></rect><rect x="4" y="17" width="16" height="3" rx="1.5"></rect></svg>Warteschlange
+      <span style="margin-left: auto; min-width: 22px; padding: 1px 7px; border-radius: 999px; background: var(--s2); color: var(--tx); font-size: 12px; text-align: center">3</span></a>
+    <a href="#" style="display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: 8px; text-decoration: none; color: var(--mu)">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"></path></svg>Einstellungen</a>
+    <div style="flex-grow: 1; min-height: 24px"></div>
+    <div style="padding: 12px; border-radius: 10px; background: var(--s2); display: flex; flex-direction: column; gap: 2px">
+      <span style="font-size: 12px; color: var(--mu)">Ziel-Laufwerk</span>
+      <span style="font-weight: 600">F:\ Archiv</span>
+      <div style="height: 6px; border-radius: 3px; background: var(--line); margin-top: 6px; overflow: hidden"><div style="width: 64%; height: 6px; background: var(--ac)"></div></div>
+      <span style="font-size: 12px; color: var(--mu); margin-top: 4px">1,42 TB frei von 4 TB</span>
+    </div>
+    <button type="button" onClick="{{toggleTheme}}" style="margin-top: 8px; min-height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: transparent; cursor: pointer">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"></path></svg>{{themeLabel}}</button>
+    <span style="padding: 8px 12px 0; font-size: 11px; color: var(--mu)">Metadaten: TMDB · TVmaze · Fanart.tv</span>
+  </nav>
+
+  <main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 28px 36px 36px; display: flex; flex-direction: column; gap: 22px">
+    <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
+      <div style="display: flex; flex-direction: column; gap: 4px">
+        <span style="font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ac-ink)">Schritt 2 von 3</span>
+        <h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 30px; font-weight: 600; letter-spacing: -0.015em">Serie erkennen &amp; zuordnen</h1>
+      </div>
+      <ol aria-label="Fortschritt" style="margin: 0; padding: 0; list-style: none; display: flex; gap: 6px; font-size: 13px">
+        <li style="padding: 6px 12px; border-radius: 999px; background: var(--s2); color: var(--mu)">1 Quelle</li>
+        <li style="padding: 6px 12px; border-radius: 999px; background: var(--ac); color: var(--on-ac); font-weight: 600">2 Zuordnung</li>
+        <li style="padding: 6px 12px; border-radius: 999px; background: var(--s2); color: var(--mu)">3 Ausgabe</li>
+      </ol>
+    </header>
+
+    <section aria-label="Suche" style="padding: 18px; border-radius: 12px; background: var(--s1); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 14px">
+      <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end">
+        <div style="flex: 3 1 260px; display: flex; flex-direction: column; gap: 6px">
+          <label for="suche" style="font-size: 13px; color: var(--mu)">Suche (aus Disc-Name „DOCTOR_WHO_S1_D1“)</label>
+          <input id="suche" type="search" value="Doctor Who" style="min-height: 44px; box-sizing: border-box; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--s2)">
+        </div>
+        <div style="flex: 1 1 120px; display: flex; flex-direction: column; gap: 6px">
+          <label for="typ" style="font-size: 13px; color: var(--mu)">Typ</label>
+          <select id="typ" style="min-height: 44px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--s2)"><option>Serie</option><option>Film</option></select>
+        </div>
+        <div style="flex: 1 1 100px; display: flex; flex-direction: column; gap: 6px">
+          <label for="staffel" style="font-size: 13px; color: var(--mu)">Staffel</label>
+          <select id="staffel" style="min-height: 44px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--s2)"><option>1</option><option>2</option></select>
+        </div>
+        <div style="flex: 1 1 100px; display: flex; flex-direction: column; gap: 6px">
+          <label for="disc" style="font-size: 13px; color: var(--mu)">Disc</label>
+          <select id="disc" style="min-height: 44px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--s2)"><option>1</option><option>2</option><option>3</option></select>
+        </div>
+      </div>
+      <div role="radiogroup" aria-label="Treffer" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px">
+        <sc-for list="{{hits}}" as="h" hint-placeholder-count="3">
+          <button type="button" role="radio" aria-checked="{{h.checked}}" onClick="{{h.pick}}" style="display: flex; gap: 12px; padding: 10px; border-radius: 10px; border: 2px solid {{h.ring}}; background: var(--s2); text-align: left; cursor: pointer">
+            <div aria-hidden="true" style="flex: 0 0 64px; height: 96px; border-radius: 6px; background: var(--line); display: flex; align-items: center; justify-content: center; font-size: 10px; color: var(--mu)">Poster</div>
+            <div style="display: flex; flex-direction: column; gap: 3px; min-width: 0">
+              <span style="font-weight: 600">{{h.name}}</span>
+              <span style="font-size: 12px; color: var(--mu)">{{h.meta}}</span>
+              <span style="font-size: 12px; color: var(--mu)">{{h.src}}</span>
+            </div>
+          </button>
+        </sc-for>
+      </div>
+    </section>
+
+    <section aria-label="Episodenzuordnung" style="border-radius: 12px; background: var(--s1); border: 1px solid var(--line); display: flex; flex-direction: column">
+      <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 18px; border-bottom: 1px solid var(--line)">
+        <div style="display: flex; flex-direction: column; gap: 2px">
+          <h2 style="margin: 0; font-size: 15px; font-weight: 600">Zuordnung prüfen</h2>
+          <span style="font-size: 13px; color: var(--mu)">Vorschlag nach Laufzeit und Disc-Nummer – bitte bestätigen oder korrigieren</span>
+        </div>
+        <div style="display: flex; gap: 12px; font-size: 12px; color: var(--mu)">
+          <span style="display: inline-flex; align-items: center; gap: 6px"><span style="width: 10px; height: 10px; border-radius: 50%; background: var(--ok)"></span>sicher</span>
+          <span style="display: inline-flex; align-items: center; gap: 6px"><span style="width: 10px; height: 10px; border-radius: 2px; background: var(--ac)"></span>prüfen</span>
+        </div>
+      </div>
+      <div style="overflow-x: auto">
+        <table style="width: 100%; min-width: 820px; border-collapse: collapse; font-size: 13px">
+          <thead>
+            <tr style="text-align: left; color: var(--mu)">
+              <th scope="col" style="padding: 10px 18px; font-weight: 500">DVD-Titel</th>
+              <th scope="col" style="padding: 10px 8px; font-weight: 500">Laufzeit</th>
+              <th scope="col" style="padding: 10px 8px; font-weight: 500">Episode</th>
+              <th scope="col" style="padding: 10px 8px; font-weight: 500">Abweichung</th>
+              <th scope="col" style="padding: 10px 18px 10px 8px; font-weight: 500">Dateiname</th>
+            </tr>
+          </thead>
+          <tbody>
+            <sc-for list="{{rows}}" as="r" hint-placeholder-count="5">
+              <tr style="border-top: 1px solid var(--line)">
+                <td style="padding: 10px 18px; font-family: 'JetBrains Mono', monospace">{{r.id}}</td>
+                <td style="padding: 10px 8px; font-family: 'JetBrains Mono', monospace">{{r.dur}}</td>
+                <td style="padding: 8px">
+                  <div style="display: flex; align-items: center; gap: 8px">
+                    <span title="{{r.confText}}" style="flex: 0 0 10px; height: 10px; border-radius: {{r.dotRadius}}; background: {{r.dot}}"></span>
+                    <select aria-label="{{r.aria}}" style="min-height: 38px; min-width: 250px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--s2)"><option>{{r.ep}}</option></select>
+                  </div>
+                </td>
+                <td style="padding: 10px 8px; color: var(--mu)">{{r.diff}}</td>
+                <td style="padding: 10px 18px 10px 8px; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--mu)">{{r.file}}</td>
+              </tr>
+            </sc-for>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px">
+      <a href="Main.dc.html" style="display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--line); color: var(--tx); text-decoration: none">Zurück</a>
+      <a href="Ausgabe.dc.html" style="display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 20px; border-radius: 8px; background: var(--ac); color: var(--on-ac); font-weight: 600; text-decoration: none">Weiter: Ausgabe wählen
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"></path></svg></a>
+    </footer>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"hell":{"editor":"boolean","default":false,"section":"Theme"},"$preview":{"width":1280,"height":840}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { light: null, hit: 0 }; }
+  renderVals() {
+    const light = this.state.light ?? (this.props.hell ?? false);
+    const hits = [
+      { name: 'Doctor Who (2005)', meta: 'Serie · 13 Staffeln', src: 'TMDB · TVmaze' },
+      { name: 'Doctor Who (1963)', meta: 'Serie · klassische Reihe', src: 'TMDB · TVmaze' },
+      { name: 'Doctor Who (2023)', meta: 'Serie · neue Zählung', src: 'TMDB' }
+    ];
+    const show = 'Doctor Who (2005) - S01E';
+    const rows = [
+      { id: 'Titel 01', dur: '0:44:48', ep: 'S01E01 · Rose', diff: '+0:12', ok: true, file: show + '01 - Rose.mkv' },
+      { id: 'Titel 02', dur: '0:44:31', ep: 'S01E02 · The End of the World', diff: '−0:09', ok: true, file: show + '02 - The End of the World.mkv' },
+      { id: 'Titel 03', dur: '0:44:36', ep: 'S01E03 · The Unquiet Dead', diff: '+0:04', ok: true, file: show + '03 - The Unquiet Dead.mkv' },
+      { id: 'Titel 04', dur: '0:44:52', ep: 'S01E04 · Aliens of London', diff: '+0:21', ok: true, file: show + '04 - Aliens of London.mkv' },
+      { id: 'Titel 06', dur: '0:11:20', ep: 'Extra · Behind the Scenes', diff: 'keine Episode passt', ok: false, file: 'extras\\Behind the Scenes 1.mkv' }
+    ];
+    return {
+      rootClass: light ? 'pb light' : 'pb',
+      themeLabel: light ? 'Dunkles Design' : 'Helles Design',
+      toggleTheme: () => this.setState({ light: !light }),
+      hits: hits.map((h, i) => ({ ...h, checked: this.state.hit === i ? 'true' : 'false', ring: this.state.hit === i ? 'var(--ac)' : 'transparent', pick: () => this.setState({ hit: i }) })),
+      rows: rows.map((r) => ({ ...r, dot: r.ok ? 'var(--ok)' : 'var(--ac)', dotRadius: r.ok ? '50%' : '2px', confText: r.ok ? 'sicher' : 'bitte prüfen', aria: 'Episode für ' + r.id }))
+    };
+  }
+}
+</script>
+</body>
+</html>

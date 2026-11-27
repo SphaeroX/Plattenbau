@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Plattenbau – Ausgabe wählen</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Space+Grotesk:wght@500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.pb{--bg:#121417;--s1:#1A1D22;--s2:#23272E;--line:#30353D;--tx:#E9EBEE;--mu:#A3AAB5;--ac:#F2B544;--ac-ink:#F2B544;--on-ac:#17191C;--ac-soft:rgba(242,181,68,.14);--ok:#4CC9A6;--ok-soft:rgba(76,201,166,.14);--err:#F28B82;--err-soft:rgba(242,139,130,.14);--info:#8AB4F8;--info-soft:rgba(138,180,248,.14)}
+.pb.light{--bg:#F2F1EE;--s1:#FFFFFF;--s2:#EAE9E5;--line:#D6D4CE;--tx:#17191C;--mu:#555B64;--ac:#E6A21A;--ac-ink:#835600;--on-ac:#17191C;--ac-soft:rgba(230,162,26,.16);--ok:#17775C;--ok-soft:rgba(23,119,92,.12);--err:#B23B30;--err-soft:rgba(178,59,48,.10);--info:#2B5FB8;--info-soft:rgba(43,95,184,.10)}
+a{color:var(--ac-ink)}a:hover{color:var(--tx)}
+.pb button,.pb input,.pb select{font:inherit;color:inherit}
+</style>
+</helmet>
+<div class="{{rootClass}}" style="min-height: 840px; display: flex; flex-wrap: wrap; background: var(--bg); color: var(--tx); font-family: Inter, system-ui, sans-serif; font-size: 14px; line-height: 1.45">
+
+  <nav aria-label="Hauptnavigation" style="flex: 1 1 232px; max-width: 100%; box-sizing: border-box; padding: 20px 14px; background: var(--s1); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px">
+    <div style="display: flex; align-items: center; gap: 10px; padding: 4px 10px 20px">
+      <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect x="2" y="2" width="11" height="11" rx="2" fill="var(--ac)"></rect><rect x="15" y="2" width="11" height="11" rx="2" fill="none" stroke="var(--mu)" stroke-width="1.6"></rect><rect x="2" y="15" width="11" height="11" rx="2" fill="none" stroke="var(--mu)" stroke-width="1.6"></rect><rect x="15" y="15" width="11" height="11" rx="2" fill="none" stroke="var(--mu)" stroke-width="1.6"></rect></svg>
+      <span style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 19px; letter-spacing: -0.01em">Plattenbau</span>
+    </div>
+    <a href="Main.dc.html" style="display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: 8px; text-decoration: none; color: var(--mu)">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="2.5"></circle></svg>Neue Disc</a>
+    <a href="Zuordnung.dc.html" style="display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: 8px; text-decoration: none; color: var(--mu)">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h10M4 12h16M4 18h12"></path></svg>Zuordnung</a>
+    <a href="Ausgabe.dc.html" aria-current="page" style="display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: 8px; text-decoration: none; color: var(--tx); background: var(--ac-soft); font-weight: 600">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--ac-ink)" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 8h14M5 16h14"></path><circle cx="9" cy="8" r="2.2"></circle><circle cx="15" cy="16" r="2.2"></circle></svg>Ausgabe</a>
+    <a href="Warteschlange.dc.html" style="display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: 8px; text-decoration: none; color: var(--mu)">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="4" y="4" width="16" height="5" rx="1.5"></rect><rect x="4" y="11" width="16" height="4" rx="1.5"></rect><rect x="4" y="17" width="16" height="3" rx="1.5"></rect></svg>Warteschlange
+      <span style="margin-left: auto; min-width: 22px; padding: 1px 7px; border-radius: 999px; background: var(--s2); color: var(--tx); font-size: 12px; text-align: center">3</span></a>
+    <a href="#" style="display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: 8px; text-decoration: none; color: var(--mu)">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"></path></svg>Einstellungen</a>
+    <div style="flex-grow: 1; min-height: 24px"></div>
+    <div style="padding: 12px; border-radius: 10px; background: var(--s2); display: flex; flex-direction: column; gap: 2px">
+      <span style="font-size: 12px; color: var(--mu)">Ziel-Laufwerk</span>
+      <span style="font-weight: 600">F:\ Archiv</span>
+      <div style="height: 6px; border-radius: 3px; background: var(--line); margin-top: 6px; overflow: hidden"><div style="width: 64%; height: 6px; background: var(--ac)"></div></div>
+      <span style="font-size: 12px; color: var(--mu); margin-top: 4px">1,42 TB frei von 4 TB</span>
+    </div>
+    <button type="button" onClick="{{toggleTheme}}" style="margin-top: 8px; min-height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: transparent; cursor: pointer">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"></path></svg>{{themeLabel}}</button>
+    <span style="padding: 8px 12px 0; font-size: 11px; color: var(--mu)">Metadaten: TMDB · TVmaze · Fanart.tv</span>
+  </nav>
+
+  <main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 28px 36px 36px; display: flex; flex-direction: column; gap: 22px">
+    <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
+      <div style="display: flex; flex-direction: column; gap: 4px">
+        <span style="font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ac-ink)">Schritt 3 von 3</span>
+        <h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 30px; font-weight: 600; letter-spacing: -0.015em">Ausgabe wählen</h1>
+      </div>
+      <ol aria-label="Fortschritt" style="margin: 0; padding: 0; list-style: none; display: flex; gap: 6px; font-size: 13px">
+        <li style="padding: 6px 12px; border-radius: 999px; background: var(--s2); color: var(--mu)">1 Quelle</li>
+        <li style="padding: 6px 12px; border-radius: 999px; background: var(--s2); color: var(--mu)">2 Zuordnung</li>
+        <li style="padding: 6px 12px; border-radius: 999px; background: var(--ac); color: var(--on-ac); font-weight: 600">3 Ausgabe</li>
+      </ol>
+    </header>
+
+    <section aria-label="Format" style="display: flex; flex-direction: column; gap: 12px">
+      <h2 style="margin: 0; font-size: 15px; font-weight: 600">Format</h2>
+      <div role="radiogroup" aria-label="Ausgabeformat" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px">
+        <sc-for list="{{profiles}}" as="p" hint-placeholder-count="3">
+          <button type="button" role="radio" aria-checked="{{p.checked}}" onClick="{{p.pick}}" style="display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 16px; border-radius: 12px; border: 2px solid {{p.ring}}; background: var(--s1); text-align: left; cursor: pointer">
+            <span style="font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ac-ink)">{{p.tag}}</span>
+            <span style="font-family: 'Space Grotesk', sans-serif; font-size: 18px; font-weight: 600">{{p.name}}</span>
+            <span style="font-size: 13px; color: var(--mu)">{{p.desc}}</span>
+            <span style="margin-top: 6px; font-family: 'JetBrains Mono', monospace; font-size: 13px">{{p.size}}</span>
+          </button>
+        </sc-for>
+      </div>
+    </section>
+
+    <section aria-label="Qualität und Spuren" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px">
+      <div style="padding: 18px; border-radius: 12px; background: var(--s1); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 14px">
+        <h2 style="margin: 0; font-size: 15px; font-weight: 600">Qualität &amp; Kodierung</h2>
+        <div role="group" aria-label="Qualitätsstufe" style="display: flex; padding: 3px; border-radius: 9px; background: var(--s2)">
+          <sc-for list="{{levels}}" as="l" hint-placeholder-count="3">
+            <button type="button" aria-pressed="{{l.pressed}}" onClick="{{l.pick}}" style="flex: 1 1 0; min-height: 38px; border: 0; border-radius: 7px; background: {{l.bg}}; font-weight: {{l.weight}}; cursor: pointer">{{l.name}}</button>
+          </sc-for>
+        </div>
+        <dl style="margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; font-size: 13px">
+          <dt style="color: var(--mu)">Encoder</dt><dd style="margin: 0">Automatisch – Grafikkarte, sonst CPU</dd>
+          <dt style="color: var(--mu)">Deinterlacing</dt><dd style="margin: 0">Automatisch (PAL 576i erkannt)</dd>
+          <dt style="color: var(--mu)">Seitenverhältnis</dt><dd style="margin: 0">16:9 anamorph beibehalten</dd>
+        </dl>
+        <p style="margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--info-soft); color: var(--info); font-size: 13px">MP4 kann keine DVD-Untertitel speichern – bei MP4 wahlweise weglassen oder einbrennen.</p>
+      </div>
+
+      <div style="padding: 18px; border-radius: 12px; background: var(--s1); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 12px">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px">
+          <h2 style="margin: 0; font-size: 15px; font-weight: 600">Spuren</h2>
+          <span style="font-size: 12px; color: var(--mu)">Filter: Deutsch + English</span>
+        </div>
+        <fieldset style="margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 4px">
+          <legend style="padding: 0 0 6px; font-size: 12px; color: var(--mu)">Ton</legend>
+          <label style="display: flex; align-items: center; gap: 10px; min-height: 40px"><input type="checkbox" checked style="width: 18px; height: 18px; accent-color: var(--ac)">Deutsch · Dolby Digital 2.0<span style="margin-left: auto; padding: 2px 8px; border-radius: 999px; background: var(--ac-soft); color: var(--ac-ink); font-size: 12px">Standard</span></label>
+          <label style="display: flex; align-items: center; gap: 10px; min-height: 40px"><input type="checkbox" checked style="width: 18px; height: 18px; accent-color: var(--ac)">English · Dolby Digital 5.1</label>
+          <label style="display: flex; align-items: center; gap: 10px; min-height: 40px; color: var(--mu)"><input type="checkbox" style="width: 18px; height: 18px; accent-color: var(--ac)">English · Kommentar</label>
+        </fieldset>
+        <fieldset style="margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 4px">
+          <legend style="padding: 0 0 6px; font-size: 12px; color: var(--mu)">Untertitel</legend>
+          <label style="display: flex; align-items: center; gap: 10px; min-height: 40px"><input type="checkbox" checked style="width: 18px; height: 18px; accent-color: var(--ac)">Deutsch</label>
+          <label style="display: flex; align-items: center; gap: 10px; min-height: 40px"><input type="checkbox" checked style="width: 18px; height: 18px; accent-color: var(--ac)">English · für Hörgeschädigte</label>
+        </fieldset>
+      </div>
+    </section>
+
+    <footer style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; border-radius: 12px; background: var(--s1); border: 1px solid var(--line)">
+      <div style="display: flex; flex-wrap: wrap; gap: 18px; font-size: 13px">
+        <span><span style="color: var(--mu)">4 Episoden + 1 Extra · </span>{{totalSize}}</span>
+        <span style="display: inline-flex; align-items: center; gap: 6px; color: var(--ok)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg>Genug Platz auf F:\</span>
+        <span style="display: inline-flex; align-items: center; gap: 6px; color: var(--mu)">NFO, Poster &amp; Vorschaubilder werden mitgespeichert</span>
+      </div>
+      <div style="display: flex; gap: 10px">
+        <a href="Zuordnung.dc.html" style="display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--line); color: var(--tx); text-decoration: none">Zurück</a>
+        <a href="Warteschlange.dc.html" style="display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 20px; border-radius: 8px; background: var(--ac); color: var(--on-ac); font-weight: 600; text-decoration: none">In Warteschlange
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></a>
+      </div>
+    </footer>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"hell":{"editor":"boolean","default":false,"section":"Theme"},"$preview":{"width":1280,"height":840}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { light: null, profile: 1, level: 0 }; }
+  renderVals() {
+    const light = this.state.light ?? (this.props.hell ?? false);
+    const profiles = [
+      { tag: 'Archiv', name: 'Verlustfrei · MKV', desc: 'Original-Bild und -Ton 1:1, alle Kapitel. Am schnellsten.', size: 'ca. 1,6 GB je Episode' },
+      { tag: 'Empfohlen', name: 'H.265 · MKV', desc: 'Sehr gute Qualität bei kleiner Datei, für Jellyfin/Kodi ideal.', size: 'ca. 0,4–0,8 GB je Episode' },
+      { tag: 'Kompatibel', name: 'H.264 · MP4', desc: 'Läuft auf fast jedem Gerät, Datei etwas größer.', size: 'ca. 0,6–1,0 GB je Episode' }
+    ];
+    const levels = ['Hoch', 'Mittel', 'Klein'];
+    const totals = [['ca. 7,0 GB'], ['ca. 3,2 GB', 'ca. 2,3 GB', 'ca. 1,6 GB'], ['ca. 4,1 GB', 'ca. 3,0 GB', 'ca. 2,2 GB']];
+    const t = totals[this.state.profile];
+    return {
+      rootClass: light ? 'pb light' : 'pb',
+      themeLabel: light ? 'Dunkles Design' : 'Helles Design',
+      toggleTheme: () => this.setState({ light: !light }),
+      profiles: profiles.map((p, i) => ({ ...p, checked: this.state.profile === i ? 'true' : 'false', ring: this.state.profile === i ? 'var(--ac)' : 'var(--line)', pick: () => this.setState({ profile: i }) })),
+      levels: levels.map((n, i) => ({ name: n, pressed: this.state.level === i ? 'true' : 'false', bg: this.state.level === i ? 'var(--s1)' : 'transparent', weight: this.state.level === i ? '600' : '400', pick: () => this.setState({ level: i }) })),
+      totalSize: t[Math.min(this.state.level, t.length - 1)]
+    };
+  }
+}
+</script>
+</body>
+</html>
