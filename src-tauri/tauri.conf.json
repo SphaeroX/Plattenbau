@@ -39,11 +39,13 @@
     "copyright": "© 2026 SphaeroX – MIT-Lizenz",
     "category": "Video",
     "shortDescription": "DVD-Sammlung Jellyfin-gerecht archivieren",
-    "longDescription": "Plattenbau liest DVDs bzw. DVD-Ordner ein, holt Metadaten (TMDB, TVmaze, Fanart.tv), ordnet Episoden zu und archiviert verlustfrei oder als H.265/H.264 – Kopierschutz wird nicht umgangen.",
+    "longDescription": "Plattenbau liest DVDs bzw. DVD-Ordner ein, entschlüsselt CSS-Kopierschutz, holt Metadaten (TMDB, TVmaze, Fanart.tv), ordnet Episoden zu und archiviert verlustfrei oder als H.265/H.264.",
     "resources": {
       "../LICENSE": "licenses/PLATTENBAU-LICENSE.txt",
       "binaries/FFMPEG-LICENSE.txt": "licenses/FFMPEG-LICENSE.txt",
       "binaries/FFMPEG-README.txt": "licenses/FFMPEG-README.txt",
+      "binaries/libdvdcss-2.dll": "libdvdcss-2.dll",
+      "binaries/DVDCSS-LICENSE.txt": "licenses/DVDCSS-LICENSE.txt",
       "licenses/THIRD_PARTY_LICENSES.txt": "licenses/THIRD_PARTY_LICENSES.txt"
     },
     "windows": {

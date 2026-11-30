@@ -74,6 +74,8 @@ fn classifies_copy_protection_messages() {
         "libdvdread: CSS authentication failed",
         "[dvdvideo] scrambled sector found",
         "Error opening input: this DVD is encrypted",
+        "libdvdcss: failed to read disc key",
+        "authentication success flag (ASF) not 1 after reading disc key (region mismatch?)",
     ] {
         assert_eq!(classify_read_error(msg), ReadIssue::CopyProtected, "{msg}");
     }
@@ -99,7 +101,7 @@ fn classifies_missing_media_and_other_errors() {
 fn read_issues_have_german_messages() {
     assert_eq!(
         ReadIssue::CopyProtected.message(),
-        "Diese Disc ist kopiergeschützt und kann nicht verarbeitet werden."
+        "Diese Disc ist kopiergeschützt, die Entschlüsselung ist fehlgeschlagen. Versuchen Sie ein anderes Laufwerk oder legen Sie die Disc als ISO ein."
     );
     assert!(ReadIssue::NoMedia.message().contains("Keine Disc"));
 }

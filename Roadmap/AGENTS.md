@@ -64,4 +64,4 @@ Danach kann der nächste Task begonnen werden (Abschnitt 3). Liegt in `Roadmap/T
 
 ## 7. Zusammenspiel mit dem restlichen Projekt
 
-Die Regeln der Root-`AGENTS.md` (u. a. striktes TDD, Umgebung, Kopierschutz-Verbot) und der Dateien in `docs/` gelten zusätzlich. Bei Widerspruch zu diesem Regelwerk anhalten und beim Nutzer nachfragen.
+Die Regeln der Root-`AGENTS.md` (u. a. striktes TDD, Umgebung, CSS-Entschlüsselung) und der Dateien in `docs/` gelten zusätzlich. Bei Widerspruch zu diesem Regelwerk anhalten und beim Nutzer nachfragen.

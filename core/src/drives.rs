@@ -74,7 +74,7 @@ impl ReadIssue {
     pub fn message(&self) -> String {
         match self {
             ReadIssue::CopyProtected => {
-                "Diese Disc ist kopiergeschützt und kann nicht verarbeitet werden.".into()
+                "Diese Disc ist kopiergeschützt, die Entschlüsselung ist fehlgeschlagen. Versuchen Sie ein anderes Laufwerk oder legen Sie die Disc als ISO ein.".into()
             }
             ReadIssue::NoMedia => "Keine Disc eingelegt oder das Laufwerk ist nicht bereit.".into(),
             ReadIssue::Unreadable(d) => format!("Die Disc konnte nicht gelesen werden: {d}"),
@@ -91,6 +91,10 @@ pub fn classify_read_error(stderr: &str) -> ReadIssue {
         "scrambled",
         "css authentication",
         "css ",
+        "readdisckey failed",
+        "disc key",
+        "authentication success flag",
+        "cannot decrypt",
     ];
     if protected.iter().any(|p| s.contains(p)) {
         return ReadIssue::CopyProtected;

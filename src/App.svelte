@@ -29,6 +29,7 @@
         found: false,
         version: null,
         dvdVideo: false,
+        css: false,
         hardwareEncoders: [],
         error: String(e),
       };

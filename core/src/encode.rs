@@ -266,7 +266,7 @@ pub fn encode_command(
 
     let mut c = CommandSpec::new(ffmpeg)
         .args(base_args())
-        .args(input_with_range(title, range).args);
+        .merge(input_with_range(title, range));
     if let Some(b) = burn {
         let chain = if filters.is_empty() {
             String::new()

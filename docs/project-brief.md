@@ -20,7 +20,7 @@ Plattenbau archiviert eine private DVD-Sammlung (Serien wie Doctor Who sowie Fil
 
 ## Nicht-Ziele
 
-- Umgehung von Kopierschutz (§ 95a UrhG).
+- CSS-Kopierschutz: wird mit libdvdcss entschlüsselt (§ 95a UrhG), kein Blu-ray.
 - Blu-ray, ISO als Ausgabe, Untertitel-OCR.
 - Kostenpflichtige Metadatenquellen (z. B. TheTVDB-Abo).
 - macOS/Linux, eigener Mediaplayer.
@@ -28,7 +28,7 @@ Plattenbau archiviert eine private DVD-Sammlung (Serien wie Doctor Who sowie Fil
 ## Rahmenbedingungen
 
 - Plattform: Windows 10/11 x64, ein Nutzer, rein lokal, kein Server.
-- Lizenz: MIT. Die mitgelieferte FFmpeg-Build hat eine eigene Lizenz; Hinweise müssen beiliegen.
+- Lizenz: MIT. Die mitgelieferte FFmpeg-Build und libdvdcss haben eigene Lizenzen (GPL); Hinweise müssen beiliegen.
 - Externe Voraussetzungen: kostenloser TMDB-API-Schlüssel, optional Fanart.tv-Key.
 - Umsetzung erfolgt über die Roadmap in `Roadmap/` (siehe `Roadmap/README.md`).
 

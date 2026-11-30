@@ -17,7 +17,7 @@
 
 ## Best Practices (projektspezifisch)
 
-- **Kopierschutz:** keine Umgehung, keine Einbindung oder Verlinkung entsprechender Bibliotheken oder Anleitungen. Geschützte Discs erkennen und verständlich melden.
+- **Kopierschutz:** CSS wird mit libdvdcss entschlüsselt (im FFmpeg-Build statisch bzw. als Sidecar-DLL). Ausweichmethoden `key`/`title` und DLL-Erkennung zentral in `plattenbau_core::dvd`; Fehlklassifikation in `classify_read_error`. Scheitert die Entschlüsselung, verständlich melden.
 - **Archivdateien:** nie direkt unter dem Endnamen schreiben (Temp-Datei + Umbenennen); bestehende Archivdateien nie ohne Nachfrage überschreiben.
 - **Secrets:** API-Schlüssel nie loggen, nie committen.
 - **Externe APIs:** Ratenlimits einhalten, Antworten cachen, TMDB-Attribution in der App zeigen.

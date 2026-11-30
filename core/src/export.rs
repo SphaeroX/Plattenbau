@@ -6,7 +6,7 @@ use serde::Serialize;
 use thiserror::Error;
 
 use crate::process::{CancelToken, CommandSpec, ProcessError, ProcessRunner};
-use crate::source::Title;
+use crate::source::{Title, TitleInput};
 
 #[derive(Debug, Error)]
 pub enum ExportError {
@@ -54,6 +54,12 @@ pub(crate) fn base_args() -> [&'static str; 8] {
 /// Input arguments including an optional seek range (input-side `-ss` for speed).
 pub(crate) fn input_with_range(title: &Title, range: Option<(f64, f64)>) -> CommandSpec {
     let mut c = CommandSpec::new("");
+    if matches!(title.input, TitleInput::DvdTitle { .. }) {
+        c = crate::dvd::with_dll_path(c);
+        if let Some(method) = title.css_method {
+            c = c.envs([crate::dvd::env_for(method)]);
+        }
+    }
     if let Some((start, end)) = range {
         let input = title.input.input_args(true);
         // `-ss` must precede `-i`, i.e. after the demuxer options.
@@ -77,7 +83,7 @@ pub fn remux_command(
 ) -> CommandSpec {
     CommandSpec::new(ffmpeg)
         .args(base_args())
-        .args(input_with_range(title, range).args)
+        .merge(input_with_range(title, range))
         .args(stream_args(title))
         .args(["-map_chapters", "0", "-c", "copy", "-f", "matroska"])
         .arg(output.as_os_str())
@@ -351,7 +357,7 @@ pub fn stage_command(
 ) -> CommandSpec {
     CommandSpec::new(ffmpeg)
         .args(base_args())
-        .args(input_with_range(title, range).args)
+        .merge(input_with_range(title, range))
         .args([
             "-map",
             "0",

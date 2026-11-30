@@ -1,6 +1,6 @@
 <#
   Prüft das Ergebnis von `npm run tauri build`:
-  Installer vorhanden, FFmpeg/ffprobe und Lizenzdateien neben der Release-Exe.
+  Installer vorhanden, FFmpeg/ffprobe, libdvdcss und Lizenzdateien neben der Release-Exe.
   Aufruf:  powershell -ExecutionPolicy Bypass -File scripts/verify-bundle.ps1
   Exit-Code 0 = alles da, 1 = etwas fehlt.
 #>
@@ -13,11 +13,11 @@ $installer = Get-ChildItem (Join-Path $release "bundle\nsis") -Filter "*.exe" -E
 if (-not $installer) { $missing += "NSIS-Installer (target\release\bundle\nsis\*.exe)" }
 else { "Installer: $($installer.FullName) ($([math]::Round($installer.Length / 1MB, 1)) MB)" }
 
-foreach ($f in @("plattenbau-app.exe", "ffmpeg.exe", "ffprobe.exe")) {
+foreach ($f in @("plattenbau-app.exe", "ffmpeg.exe", "ffprobe.exe", "libdvdcss-2.dll")) {
   $p = Join-Path $release $f
   if (Test-Path $p) { "ok: $f" } else { $missing += $f }
 }
-foreach ($f in @("PLATTENBAU-LICENSE.txt", "FFMPEG-LICENSE.txt", "FFMPEG-README.txt", "THIRD_PARTY_LICENSES.txt")) {
+foreach ($f in @("PLATTENBAU-LICENSE.txt", "FFMPEG-LICENSE.txt", "FFMPEG-README.txt", "DVDCSS-LICENSE.txt", "THIRD_PARTY_LICENSES.txt")) {
   $p = Join-Path $release "licenses\$f"
   if (Test-Path $p) { "ok: licenses\$f" } else { $missing += "licenses\$f" }
 }

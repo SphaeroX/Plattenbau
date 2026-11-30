@@ -11,7 +11,7 @@ Windows-Desktopprogramm zum Archivieren einer privaten DVD-Sammlung: Titel analy
    - Tests setzen nie Internet, ein echtes DVD-Laufwerk, eine bestimmte GPU oder echte API-Schlüssel voraus.
 2. **Dokumentation aktuell halten.** Ändert sich Tech-Stack, Architektur, Konventionen, Code-Style, Design oder Testing, aktualisiere sofort im selben Arbeitsschritt die passende Datei in `docs/`. Eine Aufgabe ist erst erledigt, wenn `docs/` stimmt.
 3. **Umgebung:** Rust nur über rustup gemäß `rust-toolchain.toml`; JavaScript-Pakete nur mit `npm` (kein yarn/pnpm). FFmpeg nie global voraussetzen, sondern über den konfigurierten Sidecar-Pfad.
-4. **Kein Kopierschutz-Umgehen.** Keine Entschlüsselung, keine Einbindung oder Verlinkung von libdvdcss o. ä. Geschützte Discs werden erkannt und gemeldet (rechtlicher Grund: § 95a UrhG).
+4. **CSS-Kopierschutz wird entschlüsselt.** libdvdcss gehört dazu (im FFmpeg-Build statisch bzw. als mitgelieferte `libdvdcss-2.dll`); geschützte Discs werden verarbeitet, nicht nur erkannt. Schlägt die Entschlüsselung fehl, erscheint eine verständliche Meldung (rechtlicher Hintergrund: § 95a UrhG).
 
 ## Befehle
 

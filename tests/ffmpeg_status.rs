@@ -56,9 +56,40 @@ fn status_reports_version_dvd_and_hardware_encoders() {
     );
     assert!(s.found);
     assert!(s.dvd_video);
+    assert!(!s.css, "empty fake binary has no CSS marker");
     assert_eq!(s.version.as_deref(), Some("9.1-full_build-www.gyan.dev"));
     assert!(s.hardware_encoders.contains(&"hevc_nvenc".to_string()));
     assert_eq!(runner.calls.lock().unwrap().len(), 4);
+}
+
+#[test]
+fn status_reports_css_support_from_binary_or_dll() {
+    let dir = common::scratch_dir("status-css");
+    std::fs::write(dir.join("ffmpeg.exe"), b"xxDVDCSS_METHODxx").unwrap();
+    std::fs::write(dir.join("ffprobe.exe"), b"").unwrap();
+    let runner = FakeFfmpeg {
+        calls: Mutex::new(vec![]),
+    };
+    let s = status(
+        &runner,
+        &LocateConfig {
+            configured_dir: Some(dir.clone()),
+            ..Default::default()
+        },
+    );
+    assert!(s.found);
+    assert!(s.css);
+
+    std::fs::write(dir.join("ffmpeg.exe"), b"no marker").unwrap();
+    std::fs::write(dir.join("libdvdcss-2.dll"), b"dll").unwrap();
+    let s = status(
+        &runner,
+        &LocateConfig {
+            configured_dir: Some(dir),
+            ..Default::default()
+        },
+    );
+    assert!(s.css);
 }
 
 #[test]
@@ -94,6 +125,10 @@ fn real_sidecar_supports_dvd_video() {
         s.dvd_video,
         "bundled FFmpeg must contain the dvdvideo demuxer"
     );
+    assert!(
+        s.css,
+        "bundled FFmpeg/libdvdcss must be able to decrypt CSS discs"
+    );
 }
 
 #[test]
@@ -102,10 +137,12 @@ fn status_serializes_camel_case_for_the_ui() {
         found: true,
         version: Some("x".into()),
         dvd_video: true,
+        css: true,
         hardware_encoders: vec![],
         error: None,
     };
     let json = serde_json::to_value(&s).unwrap();
     assert!(json.get("dvdVideo").is_some());
+    assert!(json.get("css").is_some());
     assert!(json.get("hardwareEncoders").is_some());
 }

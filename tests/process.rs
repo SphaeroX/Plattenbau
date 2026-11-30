@@ -40,6 +40,15 @@ fn missing_program_is_an_error() {
 }
 
 #[test]
+fn run_passes_environment_variables() {
+    let spec = cmd(&["echo %PLATTENBAU_TEST_ENV%"]);
+    let out = SystemRunner
+        .run(&spec.env("PLATTENBAU_TEST_ENV", "hallo-env"))
+        .unwrap();
+    assert!(out.stdout.contains("hallo-env"), "{}", out.stdout);
+}
+
+#[test]
 fn spawn_streams_stdout_lines() {
     let lines = Arc::new(Mutex::new(Vec::<String>::new()));
     let sink = lines.clone();

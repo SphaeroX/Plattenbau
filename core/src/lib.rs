@@ -5,6 +5,7 @@
 pub mod archive;
 pub mod disclabel;
 pub mod drives;
+pub mod dvd;
 pub mod encode;
 pub mod export;
 pub mod ffmpeg;

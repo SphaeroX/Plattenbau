@@ -3,6 +3,8 @@ export interface FfmpegStatusData {
   found: boolean;
   version: string | null;
   dvdVideo: boolean;
+  /** CSS decryption (libdvdcss) available. */
+  css: boolean;
   hardwareEncoders: string[];
   error: string | null;
 }
@@ -57,6 +59,8 @@ export interface Title {
   selected: boolean;
   /** `null` = keep all tracks. */
   tracks?: TrackSelection | null;
+  /** libdvdcss method that succeeded for this title (`null` = default). */
+  cssMethod?: "key" | "title" | null;
 }
 
 /** Mirrors `plattenbau_core::tracks::TrackSelection`. */

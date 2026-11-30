@@ -7,7 +7,7 @@
 - Sprache/Runtime: Rust stable (Pin über `rust-toolchain.toml`, Target `x86_64-pc-windows-msvc`), Edition 2024.
 - Desktop-Hülle: Tauri v2 (WebView2 unter Windows).
 - Frontend: Svelte + TypeScript, gebaut mit Vite; Node ≥ 26, Paketmanager npm.
-- Video: FFmpeg/ffprobe als externe Prozesse (Tauri-Sidecar, `externalBin`). Ziel: FFmpeg ≥ 7.1 mit `dvdvideo`-Demuxer (libdvdnav/libdvdread). **Nie** libdvdcss oder andere Kopierschutz-Umgehung einbinden.
+- Video: FFmpeg/ffprobe als externe Prozesse (Tauri-Sidecar, `externalBin`). Ziel: FFmpeg ≥ 7.1 mit `dvdvideo`-Demuxer (libdvdnav/libdvdread). CSS-Entschlüsselung über libdvdcss (statisch im Build bzw. `libdvdcss-2.dll` als Sidecar).
 - Metadaten: TMDB (Hauptquelle), TVmaze (Fallback, ohne Key), Fanart.tv (optional). Kein kostenpflichtiger Dienst.
 - Datenhaltung: lokal im App-Datenordner (Einstellungen, Metadaten-Cache, Warteschlange); das Archiv selbst sind Dateien auf dem Ziel-Laufwerk.
 
@@ -32,13 +32,13 @@
 - Root-`Cargo.toml`: Workspace + Paket `plattenbau-core` (Quellen in `core/src/`), Mitglied `src-tauri` (`plattenbau-app`).
 - Frontend: Vite + Svelte 5 + TypeScript in `src/` (Einstieg `src/main.ts`, Tokens `src/lib/styles/tokens.css`, Tauri-Aufrufe gebündelt in `src/lib/api.ts`).
 - Schriften lokal über `@fontsource/*` (kein Google-Fonts-Abruf zur Laufzeit).
-- FFmpeg 9.1 (gyan.dev release-full, GPL v3, mit libdvdnav/libdvdread, **ohne** libdvdcss) als Tauri-Sidecar `src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe` bzw. `ffprobe-…`; beschafft per `scripts/fetch-ffmpeg.ps1` (prüft SHA-256). Suche: Einstellung → `PLATTENBAU_FFMPEG_DIR` → Ordner der .exe (+ `binaries/`).
+- FFmpeg 9.1 (gyan.dev release-full, GPL v3, mit libdvdnav/libdvdread und statischem libdvdcss) als Tauri-Sidecar `src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe` bzw. `ffprobe-…`; beschafft per `scripts/fetch-ffmpeg.ps1` (prüft SHA-256). Zusätzlich `libdvdcss-2.dll` (GPL-2.0+, MSYS2-Paket, ebenfalls per Prüfsumme) als Resource neben die App-Exe für fremde FFmpeg-Builds ohne statische Einbindung. Suche: Einstellung → `PLATTENBAU_FFMPEG_DIR` → Ordner der .exe (+ `binaries/`).
 - `.taurignore` verhindert, dass `tauri dev` bei Änderungen außerhalb der Rust-Quellen neu baut (die Wurzel ist ein Cargo-Paket).
 - TypeScript 6 (nicht 7), weil `svelte-check` 4.x nur TS ≤ 6 unterstützt.
 
 ## Module im Core (Stand Roadmap-Ende)
 
-`process` (externe Programme) · `ffmpeg` (Suche/Fähigkeiten) · `source` (Quellen, Titel, Heuristik) · `drives` (Laufwerke, Kopierschutz-Erkennung) · `export` (Remux, Staging, `.part`-Schreiben, Fortschritt) · `encode` (Profile, HW-Encoder) · `tracks` (Spurenauswahl) · `metadata` (TMDB/TVmaze/Fanart.tv, `MetadataService`) · `disclabel` · `matching` (Titel → Episode) · `naming` (Jellyfin-Pfade) · `nfo` (NFO/Artwork) · `archive` (Speicherplatz, Manifest, Prüfsummen) · `queue` (Warteschlange) · `report` · `settings`.
+`process` (externe Programme, inkl. Umgebungsvariablen) · `ffmpeg` (Suche/Fähigkeiten) · `source` (Quellen, Titel, Heuristik, CSS-Retry) · `dvd` (libdvdcss-Methoden, Fähigkeits-/DLL-Erkennung) · `drives` (Laufwerke, Kopierschutz-Erkennung) · `export` (Remux, Staging, `.part`-Schreiben, Fortschritt) · `encode` (Profile, HW-Encoder) · `tracks` (Spurenauswahl) · `metadata` (TMDB/TVmaze/Fanart.tv, `MetadataService`) · `disclabel` · `matching` (Titel → Episode) · `naming` (Jellyfin-Pfade) · `nfo` (NFO/Artwork) · `archive` (Speicherplatz, Manifest, Prüfsummen) · `queue` (Warteschlange) · `report` · `settings`.
 
 Tauri-Schicht: `src-tauri/src/lib.rs` (Quellen, Export/Plan, Encoder), `meta.rs` (Einstellungen, Metadaten), `queue_cmds.rs` (Warteschlange, Benachrichtigungen, Auto-Auswerfen).
 

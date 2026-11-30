@@ -5,6 +5,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::{AudioTrack, Chapter, SourceError, SubtitleTrack, TitleInput, VideoInfo};
+use crate::dvd::{self, CssMethod};
 use crate::process::CommandSpec;
 
 /// Parsed facts about one title or file.
@@ -18,7 +19,16 @@ pub struct ProbeResult {
 }
 
 pub fn probe_command(ffprobe: &Path, input: &TitleInput) -> CommandSpec {
-    CommandSpec::new(ffprobe)
+    probe_command_css(ffprobe, input, None)
+}
+
+/// Like [`probe_command`], but with an explicit libdvdcss method for CSS discs.
+pub fn probe_command_css(
+    ffprobe: &Path,
+    input: &TitleInput,
+    css: Option<CssMethod>,
+) -> CommandSpec {
+    let mut command = CommandSpec::new(ffprobe)
         .args([
             "-v",
             "error",
@@ -28,7 +38,14 @@ pub fn probe_command(ffprobe: &Path, input: &TitleInput) -> CommandSpec {
             "-show_format",
             "-show_chapters",
         ])
-        .args(input.input_args(false))
+        .args(input.input_args(false));
+    if matches!(input, TitleInput::DvdTitle { .. }) {
+        command = dvd::with_dll_path(command);
+        if let Some(method) = css {
+            command = command.envs([dvd::env_for(method)]);
+        }
+    }
+    command
 }
 
 /// ISO 639-1/639-2T codes → ISO 639-2/B as used by Matroska; empty → `und`.

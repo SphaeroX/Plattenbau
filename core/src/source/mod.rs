@@ -13,7 +13,7 @@ use thiserror::Error;
 use crate::process::{CancelToken, ProcessError, ProcessRunner};
 
 pub use flags::{FlagRules, flag_titles};
-pub use probe::{ProbeResult, normalize_lang, parse_probe, probe_command};
+pub use probe::{ProbeResult, normalize_lang, parse_probe, probe_command, probe_command_css};
 
 /// Highest title number a DVD can have.
 pub const MAX_DVD_TITLES: u32 = 99;
@@ -29,7 +29,9 @@ pub enum SourceError {
     InvalidIfo(String),
     #[error("Titel {title} konnte nicht gelesen werden: {message}")]
     Probe { title: u32, message: String },
-    #[error("Diese Disc ist kopiergeschützt und kann nicht verarbeitet werden.")]
+    #[error(
+        "Diese Disc ist kopiergeschützt, die Entschlüsselung ist fehlgeschlagen. Versuchen Sie ein anderes Laufwerk oder legen Sie die Disc als ISO ein."
+    )]
     CopyProtected,
     #[error("Unerwartete Antwort von ffprobe: {0}")]
     Json(String),
@@ -158,6 +160,9 @@ pub struct Title {
     /// Chosen audio/subtitle tracks; `None` = keep everything (Task_11).
     #[serde(default)]
     pub tracks: Option<crate::tracks::TrackSelection>,
+    /// libdvdcss method that succeeded for this title (`None` = default).
+    #[serde(default)]
+    pub css_method: Option<crate::dvd::CssMethod>,
 }
 
 impl Title {
@@ -173,6 +178,7 @@ impl Title {
             flags: Vec::new(),
             selected: true,
             tracks: None,
+            css_method: None,
         }
     }
 
@@ -188,6 +194,7 @@ impl Title {
             flags: Vec::new(),
             selected: true,
             tracks: None,
+            css_method: None,
         }
     }
 }
@@ -278,30 +285,52 @@ fn looks_copy_protected(stderr: &str) -> bool {
     crate::drives::classify_read_error(stderr) == crate::drives::ReadIssue::CopyProtected
 }
 
+/// Probe one title; CSS discs are retried with libdvdcss fallback methods.
 fn probe_title(
     runner: &dyn ProcessRunner,
     ffprobe: &Path,
     number: u32,
     input: TitleInput,
 ) -> Result<Title, SourceError> {
-    let out = runner.run(&probe_command(ffprobe, &input))?;
-    if !out.success() {
-        if looks_copy_protected(&out.stderr) {
-            return Err(SourceError::CopyProtected);
+    let is_dvd = matches!(input, TitleInput::DvdTitle { .. });
+    let methods: Vec<Option<crate::dvd::CssMethod>> = if is_dvd {
+        std::iter::once(None)
+            .chain(crate::dvd::CssMethod::fallbacks().map(Some))
+            .collect()
+    } else {
+        vec![None]
+    };
+    let mut protected = false;
+    for method in methods {
+        let out = runner.run(&probe_command_css(ffprobe, &input, method))?;
+        if out.success() {
+            let mut title = Title::from_probe(number, input, parse_probe(&out.stdout)?);
+            title.css_method = method;
+            return Ok(title);
         }
-        let message = out
-            .stderr
-            .lines()
-            .rev()
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or("")
-            .trim();
-        return Err(SourceError::Probe {
-            title: number,
-            message: message.to_string(),
-        });
+        if !looks_copy_protected(&out.stderr) {
+            let message = out
+                .stderr
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("")
+                .trim();
+            return Err(SourceError::Probe {
+                title: number,
+                message: message.to_string(),
+            });
+        }
+        protected = true;
     }
-    Ok(Title::from_probe(number, input, parse_probe(&out.stdout)?))
+    if protected {
+        Err(SourceError::CopyProtected)
+    } else {
+        Err(SourceError::Probe {
+            title: number,
+            message: String::new(),
+        })
+    }
 }
 
 fn display_name(path: &Path) -> String {
@@ -342,6 +371,7 @@ pub fn analyze_source_with_rules(
     let kind = detect_source(path)?;
     let mut titles = Vec::new();
     let mut warnings = Vec::new();
+    let mut protected_failures = 0u32;
     let check = |c: &CancelToken| {
         if c.is_cancelled() {
             Err(SourceError::Cancelled)
@@ -362,7 +392,12 @@ pub fn analyze_source_with_rules(
                 };
                 match probe_title(runner, ffprobe, t, input) {
                     Ok(title) => titles.push(title),
-                    Err(SourceError::CopyProtected) => return Err(SourceError::CopyProtected),
+                    Err(SourceError::CopyProtected) => {
+                        protected_failures += 1;
+                        warnings.push(format!(
+                            "Titel {t} ist kopiergeschützt und konnte nicht entschlüsselt werden."
+                        ));
+                    }
                     Err(e) => warnings.push(e.to_string()),
                 }
                 progress(t, count);
@@ -378,7 +413,12 @@ pub fn analyze_source_with_rules(
                 };
                 match probe_title(runner, ffprobe, t, input) {
                     Ok(title) => titles.push(title),
-                    Err(SourceError::CopyProtected) => return Err(SourceError::CopyProtected),
+                    Err(SourceError::CopyProtected) => {
+                        protected_failures += 1;
+                        warnings.push(format!(
+                            "Titel {t} ist kopiergeschützt und konnte nicht entschlüsselt werden."
+                        ));
+                    }
                     Err(_) => break,
                 }
                 progress(t, 0);
@@ -406,7 +446,11 @@ pub fn analyze_source_with_rules(
     };
 
     if titles.is_empty() {
-        return Err(SourceError::Unsupported(path.display().to_string()));
+        return Err(if protected_failures > 0 {
+            SourceError::CopyProtected
+        } else {
+            SourceError::Unsupported(path.display().to_string())
+        });
     }
     flag_titles(&mut titles, rules);
     Ok(SourceAnalysis {

@@ -16,11 +16,13 @@ use std::time::Duration;
 
 use thiserror::Error;
 
-/// Program plus arguments to execute.
+/// Program plus arguments and environment overrides to execute.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandSpec {
     pub program: PathBuf,
     pub args: Vec<OsString>,
+    /// Extra environment variables for the child process (e.g. libdvdcss options).
+    pub env: Vec<(OsString, OsString)>,
 }
 
 impl CommandSpec {
@@ -28,6 +30,7 @@ impl CommandSpec {
         Self {
             program: program.into(),
             args: Vec::new(),
+            env: Vec::new(),
         }
     }
 
@@ -42,6 +45,31 @@ impl CommandSpec {
         S: Into<OsString>,
     {
         self.args.extend(args.into_iter().map(Into::into));
+        self
+    }
+
+    /// Add one environment variable for the child process.
+    pub fn env(mut self, key: impl Into<OsString>, value: impl Into<OsString>) -> Self {
+        self.env.push((key.into(), value.into()));
+        self
+    }
+
+    /// Add several environment variables.
+    pub fn envs<I, K, V>(mut self, vars: I) -> Self
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: Into<OsString>,
+        V: Into<OsString>,
+    {
+        self.env
+            .extend(vars.into_iter().map(|(k, v)| (k.into(), v.into())));
+        self
+    }
+
+    /// Append another spec's arguments and environment variables.
+    pub fn merge(mut self, other: CommandSpec) -> Self {
+        self.args.extend(other.args);
+        self.env.extend(other.env);
         self
     }
 
@@ -126,6 +154,7 @@ pub struct SystemRunner;
 fn build_command(spec: &CommandSpec) -> Command {
     let mut cmd = Command::new(&spec.program);
     cmd.args(&spec.args)
+        .envs(spec.env.iter().map(|(k, v)| (k.as_os_str(), v.as_os_str())))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

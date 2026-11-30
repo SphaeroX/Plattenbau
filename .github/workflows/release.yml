@@ -65,7 +65,7 @@ jobs:
 
             **Installation:** `Plattenbau_*_x64-setup.exe` herunterladen und ausführen. Windows SmartScreen kann warnen, weil der Installer nicht signiert ist: „Weitere Informationen → Trotzdem ausführen“.
 
-            Enthält FFmpeg (gyan.dev, GPL v3). Plattenbau umgeht keinen Kopierschutz. This product uses the TMDB API but is not endorsed or certified by TMDB.
+            Enthält FFmpeg (gyan.dev, GPL v3) und libdvdcss (GPL v2+, mitgelieferte DLL). CSS-geschützte DVDs werden entschlüsselt. This product uses the TMDB API but is not endorsed or certified by TMDB.
           releaseDraft: false
           prerelease: false
 

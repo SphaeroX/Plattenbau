@@ -34,6 +34,8 @@ const text = [
   "Plattenbau selbst steht unter der MIT-Lizenz (PLATTENBAU-LICENSE.txt).",
   "FFmpeg (gyan.dev release-full build) steht unter der GPL v3 (FFMPEG-LICENSE.txt);",
   "Quellcode: https://github.com/FFmpeg/FFmpeg – Build-Informationen in FFMPEG-README.txt.",
+  "libdvdcss (CSS-Entschlüsselung, aus dem VLC-Archiv) steht unter der GPL v2 oder später",
+  "(DVDCSS-LICENSE.txt); Quellcode: https://code.videolan.org/videolan/libdvdcss.",
   "Schriften (Inter, Space Grotesk, JetBrains Mono) stehen unter der SIL Open Font License 1.1.",
   "Metadaten: TMDB (This product uses the TMDB API but is not endorsed or certified by TMDB),",
   "TVmaze (CC BY-SA 4.0), Fanart.tv.",

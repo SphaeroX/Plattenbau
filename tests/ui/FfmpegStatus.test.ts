@@ -10,20 +10,43 @@ describe("FfmpegStatus", () => {
         found: true,
         version: "9.1-full_build-www.gyan.dev",
         dvdVideo: true,
+        css: true,
         hardwareEncoders: ["hevc_nvenc"],
         error: null,
       },
     });
     expect(screen.getByText("9.1-full_build-www.gyan.dev")).toBeTruthy();
     expect(screen.getByText("DVD-Lesen verfügbar: ja")).toBeTruthy();
+    expect(screen.getByText("CSS-Entschlüsselung: ja")).toBeTruthy();
     expect(screen.getByText(/hevc_nvenc/)).toBeTruthy();
   });
 
   it("meldet fehlende DVD-Unterstützung", () => {
     render(FfmpegStatus, {
-      status: { found: true, version: "7.0", dvdVideo: false, hardwareEncoders: [], error: null },
+      status: {
+        found: true,
+        version: "7.0",
+        dvdVideo: false,
+        css: false,
+        hardwareEncoders: [],
+        error: null,
+      },
     });
     expect(screen.getByText("DVD-Lesen verfügbar: nein")).toBeTruthy();
+  });
+
+  it("warnt, wenn der FFmpeg-Build keine geschützten DVDs entschlüsseln kann", () => {
+    render(FfmpegStatus, {
+      status: {
+        found: true,
+        version: "7.0",
+        dvdVideo: true,
+        css: false,
+        hardwareEncoders: [],
+        error: null,
+      },
+    });
+    expect(screen.getByRole("alert").textContent).toContain("libdvdcss");
   });
 
   it("zeigt eine verständliche Meldung, wenn FFmpeg fehlt", () => {
@@ -32,6 +55,7 @@ describe("FfmpegStatus", () => {
         found: false,
         version: null,
         dvdVideo: false,
+        css: false,
         hardwareEncoders: [],
         error: "FFmpeg wurde nicht gefunden. Gesucht in: C:\\x",
       },

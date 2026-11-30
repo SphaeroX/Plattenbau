@@ -152,6 +152,8 @@ pub struct Capabilities {
     pub version: String,
     /// The `dvdvideo` demuxer (libdvdread/libdvdnav) is available.
     pub dvd_video: bool,
+    /// CSS decryption (libdvdcss) is available.
+    pub css: bool,
     pub encoders: BTreeSet<String>,
     pub hwaccels: Vec<String>,
 }
@@ -169,6 +171,7 @@ impl Capabilities {
         Ok(Self {
             version,
             dvd_video: parse_demuxers(demuxers).contains("dvdvideo"),
+            css: false,
             encoders: parse_encoders(encoders),
             hwaccels: parse_hwaccels(hwaccels),
         })
@@ -199,7 +202,9 @@ pub fn probe_capabilities(
     let demuxers = run_ok(runner, &q("-demuxers"))?;
     let encoders = run_ok(runner, &q("-encoders"))?;
     let hwaccels = run_ok(runner, &q("-hwaccels"))?;
-    Capabilities::from_outputs(&version, &demuxers, &encoders, &hwaccels)
+    let mut caps = Capabilities::from_outputs(&version, &demuxers, &encoders, &hwaccels)?;
+    caps.css = crate::dvd::has_css_support(&paths.ffmpeg);
+    Ok(caps)
 }
 
 /// Serializable summary for the UI status page.
@@ -209,6 +214,7 @@ pub struct FfmpegStatus {
     pub found: bool,
     pub version: Option<String>,
     pub dvd_video: bool,
+    pub css: bool,
     pub hardware_encoders: Vec<String>,
     pub error: Option<String>,
 }
@@ -230,6 +236,7 @@ pub fn status(runner: &dyn ProcessRunner, cfg: &LocateConfig) -> FfmpegStatus {
             found: true,
             version: Some(caps.version.clone()),
             dvd_video: caps.dvd_video,
+            css: caps.css,
             hardware_encoders: HW_ENCODERS
                 .iter()
                 .filter(|e| caps.has_encoder(e))
@@ -241,6 +248,7 @@ pub fn status(runner: &dyn ProcessRunner, cfg: &LocateConfig) -> FfmpegStatus {
             found: false,
             version: None,
             dvd_video: false,
+            css: false,
             hardware_encoders: Vec::new(),
             error: Some(e.to_string()),
         },

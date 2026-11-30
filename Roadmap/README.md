@@ -11,14 +11,14 @@ Plattenbau ist ein Windows-Desktopprogramm (Rust + Tauri), mit dem eine private 
 **Zielgruppe:** Ein einzelner Privatnutzer unter Windows ohne Fachkenntnisse zu Video-Codecs, der seine eigene DVD-Sammlung digitalisieren möchte. Die Oberfläche muss deshalb verständliche Standardwerte und klare Meldungen bieten.
 
 **Nicht-Ziele:**
-- Umgehung von Kopierschutz (CSS o. ä.) – wird weder eingebaut noch integriert (§ 95a UrhG). Geschützte Discs werden erkannt und mit klarer Meldung übersprungen.
+- ~~Umgehung von Kopierschutz~~ – CSS-geschützte DVDs werden mit libdvdcss entschlüsselt (§ 95a UrhG). Blu-ray bleibt außen vor.
 - Blu-ray, ISO-Abbilder als *Ausgabe*, Untertitel-OCR (DVD-Bilduntertitel bleiben Bilduntertitel).
 - Kostenpflichtige Metadatenquellen (z. B. TheTVDB mit Abo) – die Provider-Architektur soll sie aber später ermöglichen.
 - macOS/Linux, eigener Mediaplayer, Mediaserver-Funktionen.
 
 ## Aktueller Status
 
-Stand: 2026-11-27 – **Roadmap abgeschlossen**: alle 16 Tasks erledigt. Offene manuelle Prüfungen siehe „Auffälligkeiten & Details“.
+Stand: 2026-11-30 – **Roadmap abgeschlossen**: alle 17 Tasks erledigt (Task_17 als Nachtrag: CSS-Entschlüsselung). Offene manuelle Prüfungen siehe „Auffälligkeiten & Details“.
 
 | Task | Titel | Status |
 |---|---|---|
@@ -38,6 +38,7 @@ Stand: 2026-11-27 – **Roadmap abgeschlossen**: alle 16 Tasks erledigt. Offene 
 | 14 | Archiv-Sicherheit | erledigt |
 | 15 | Einstellungen & Abschluss-Komfort | erledigt |
 | 16 | Windows-Installer | erledigt |
+| 17 | Kopierschutz (CSS) entschlüsseln | erledigt |
 
 Status ist `offen`, `läuft` (Datei trägt das Präfix `RUN_`) oder `erledigt` (Datei liegt in `Archiv/`). Die Tabelle wird beim Archivieren eines Tasks aktualisiert.
 
@@ -48,7 +49,7 @@ Globale Informationen, Architekturentscheidungen und Wissen, das für das gesamt
 **Im Interview festgelegt (vor Task_01):**
 - **Plattform:** nur Windows (10/11, x64).
 - **Stack:** Rust-Kern + Tauri (v2) als Desktop-Hülle; Frontend Svelte + TypeScript (Annahme, in Task_01 bestätigen).
-- **Video-Werkzeug:** FFmpeg/ffprobe werden als externe Prozesse angesteuert und mitgeliefert (Tauri-Sidecar). Bevorzugt FFmpeg ≥ 7.1 mit `dvdvideo`-Demuxer (libdvdnav/libdvdread) zum Lesen von DVD-Strukturen; ohne libdvdcss.
+- **Video-Werkzeug:** FFmpeg/ffprobe werden als externe Prozesse angesteuert und mitgeliefert (Tauri-Sidecar). Bevorzugt FFmpeg ≥ 7.1 mit `dvdvideo`-Demuxer (libdvdnav/libdvdread) zum Lesen von DVD-Strukturen; CSS-Entschlüsselung über libdvdcss (statisch bzw. mitgelieferte DLL, Task_17).
 - **Metadaten:** TMDB (Hauptquelle, kostenloser API-Schlüssel), TVmaze (kostenlos, ohne Schlüssel, Fallback/Abgleich, nur Englisch), Fanart.tv (optional, kostenloser Personal-Key). Datenquellen hinter einer austauschbaren Schnittstelle (Provider-Trait).
 - **Sprache der Metadaten:** Deutsch, Fallback Englisch; in den Einstellungen änderbar.
 - **Spuren:** Sprachfilter, Standard Deutsch + Englisch für Ton und Untertitel; vor dem Start änderbar.
@@ -75,7 +76,7 @@ Globale Informationen, Architekturentscheidungen und Wissen, das für das gesamt
 - E2E-Prüfung in der echten App: Testdaten unter `tests/fixtures/generated/e2e/` ablegen (ignoriert), App mit `npm run tauri dev` starten.
 
 **Aus Task_04:**
-- Laufwerke über `plattenbau_core::drives` (`SystemDrives`, `diff_drives`, `classify_read_error`). Kopierschutz-Erkennung zentral in `classify_read_error` – nie Entschlüsselung einbauen.
+- Laufwerke über `plattenbau_core::drives` (`SystemDrives`, `diff_drives`, `classify_read_error`). Kopierschutz-Erkennung zentral in `classify_read_error`; CSS-Entschlüsselung und Retry-Methoden in `plattenbau_core::dvd` (Task_17).
 
 **Aus Task_05:**
 - Metadaten über `plattenbau_core::metadata` (Trait `MetadataProvider`, `HttpClient` mit Cache/Ratenlimit/Retry, `TmdbProvider`). Offline-Tests mit `tests/common/http.rs::TestServer`.
@@ -125,7 +126,7 @@ Globale Informationen, Architekturentscheidungen und Wissen, das für das gesamt
 
 Dinge, die global noch zu beachten sind: Besonderheiten, bekannte Einschränkungen, kleinere Details. Wird laufend ergänzt.
 
-- **Kopierschutz:** Kommerzielle DVDs (auch Doctor Who) sind meist CSS-geschützt. Plattenbau entschlüsselt nicht; es verarbeitet nur, was lesbar ist, und meldet geschützte Discs verständlich. Keine Bibliotheken oder Anleitungen zur Umgehung einbinden oder verlinken.
+- **Kopierschutz:** Kommerzielle DVDs (auch Doctor Who) sind meist CSS-geschützt. Plattenbau entschlüsselt sie mit libdvdcss: Standardverfahren, bei Fehlschlag automatisch `DVDCSS_METHOD=key` und dann `title`; ein einzelner unlesbarer Titel bricht die Analyse nicht ab. Bleibt alles unlesbar, kommt eine verständliche Meldung. libdvdcss steckt statisch im ausgelieferten FFmpeg und liegt zusätzlich als `libdvdcss-2.dll` bei.
 - **DVD-Reihenfolge ≠ Ausstrahlungsreihenfolge:** Episoden können auf Discs anders sortiert, mehrfach in einem Titel oder über Discs verteilt sein. Doctor Who ist der Härtetest: klassische Serie (1963) und neue Serie (2005) sind getrennte Einträge, viele mehrteilige Geschichten.
 - **Gute Testfälle:** Doctor Who (2005), Doctor Who (1963), mindestens ein Film.
 - **MP4 + DVD-Untertitel:** MP4 kann keine VobSub-Bilduntertitel aufnehmen – bei MP4-Ausgabe muss die GUI das klar anzeigen.
