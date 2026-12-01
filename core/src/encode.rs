@@ -358,14 +358,7 @@ pub fn run_encode(
     cancel: CancelToken,
 ) -> Result<(), ExportError> {
     let cmd = encode_command(ffmpeg, &job.title, &job.output, job.range, profile, encoder);
-    run_ffmpeg_with_progress(
-        runner,
-        &cmd,
-        &job.output,
-        job.duration_secs(),
-        on_progress,
-        cancel,
-    )
+    run_ffmpeg_with_progress(runner, &cmd, job, on_progress, cancel)
 }
 
 impl Default for OutputProfile {

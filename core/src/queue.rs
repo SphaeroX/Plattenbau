@@ -4,11 +4,13 @@
 //! into a work folder first, so the disc is free for the next one while encoding runs.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::applog::EventLog;
 use crate::encode::OutputProfile;
 use crate::export::{ExportJob, ProgressSink};
 use crate::metadata::{Movie, Season, Series};
@@ -151,6 +153,54 @@ impl Job {
         self.from_drive && self.profile.is_none()
     }
 
+    /// Estimated size in MB of `items` with `profile`; an item that is only a part of
+    /// its title (several episodes in one title) counts with that share.
+    fn estimate_mb(items: &[JobItem], profile: Option<&OutputProfile>) -> f64 {
+        items
+            .iter()
+            .map(|i| {
+                let full = crate::encode::estimate_size_mb(&i.title, profile);
+                match i.range {
+                    Some((s, e)) => full * (e - s).max(0.0) / i.title.duration_secs.max(1.0),
+                    None => full,
+                }
+            })
+            .sum()
+    }
+
+    /// Space the archive files still to be written will need on the target drive.
+    pub fn remaining_output_mb(&self) -> f64 {
+        let open = &self.items[self.encode_next.min(self.items.len())..];
+        Self::estimate_mb(open, self.profile.as_ref())
+    }
+
+    /// Space the titles still to be read will need in the work folder (lossless copies);
+    /// zero for jobs that are not staged.
+    pub fn remaining_staging_mb(&self) -> f64 {
+        if !self.needs_staging() {
+            return 0.0;
+        }
+        let open = &self.items[self.read_next.min(self.items.len())..];
+        Self::estimate_mb(open, None)
+    }
+
+    /// Does this job take its video from `source` (a drive root, folder or file)?
+    pub fn uses_source(&self, source: &Path) -> bool {
+        let key = |p: &Path| {
+            p.to_string_lossy()
+                .replace('\\', "/")
+                .trim_end_matches('/')
+                .to_lowercase()
+        };
+        let wanted = key(source);
+        let below = format!("{wanted}/");
+        self.items.iter().any(|i| {
+            let (TitleInput::DvdTitle { path, .. } | TitleInput::File { path }) = &i.title.input;
+            let path = key(path);
+            path == wanted || path.starts_with(&below)
+        })
+    }
+
     pub fn percent(&self) -> f64 {
         let n = self.items.len().max(1) as f64;
         let cur = self.item_percent / 100.0;
@@ -182,6 +232,14 @@ impl Job {
 pub enum Action {
     StartRead(u64),
     StartEncode(u64),
+}
+
+impl Action {
+    pub fn job_id(self) -> u64 {
+        match self {
+            Action::StartRead(id) | Action::StartEncode(id) => id,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -229,6 +287,17 @@ impl Queue {
             },
             None => false,
         }
+    }
+
+    /// Is a running job reading from `source` (a drive root or folder) right now?
+    /// A second reader on the same disc makes the drive seek back and forth until
+    /// both crawl, so analysis and quick export have to wait.
+    pub fn reads_from(&self, source: &Path) -> bool {
+        self.jobs.iter().any(|j| {
+            (j.status == JobStatus::Reading
+                || (j.status == JobStatus::Encoding && j.encodes_from_drive()))
+                && j.uses_source(source)
+        })
     }
 
     pub fn overall_percent(&self) -> f64 {
@@ -281,6 +350,28 @@ pub fn schedule(q: &Queue, max_encodes: usize) -> Vec<Action> {
     actions
 }
 
+/// [`schedule`] and mark the chosen jobs as running right away, so the next call does not
+/// start them a second time. Jobs for which `busy` is true are left alone: their previous
+/// run has not ended yet (e.g. "cancel" immediately followed by "retry").
+pub fn claim(q: &mut Queue, max_encodes: usize, busy: &dyn Fn(u64) -> bool) -> Vec<Action> {
+    let mut actions = schedule(q, max_encodes);
+    actions.retain(|a| !busy(a.job_id()));
+    for a in &actions {
+        let event = match a {
+            Action::StartRead(_) => Event::StartRead,
+            Action::StartEncode(_) => Event::StartEncode,
+        };
+        if let Some(j) = q.job_mut(a.job_id())
+            && let Ok(s) = transition(j.status, event)
+        {
+            j.status = s;
+            j.item_percent = 0.0;
+            j.eta_secs = None;
+        }
+    }
+    actions
+}
+
 #[derive(Debug, Error)]
 pub enum StoreError {
     #[error("Warteschlange konnte nicht gelesen werden: {0}")]
@@ -292,11 +383,16 @@ pub enum StoreError {
 /// JSON persistence in the app data folder.
 pub struct QueueStore {
     path: PathBuf,
+    /// What [`QueueStore::save_if_changed`] wrote last.
+    last_saved: Mutex<Option<String>>,
 }
 
 impl QueueStore {
     pub fn new(path: PathBuf) -> Self {
-        Self { path }
+        Self {
+            path,
+            last_saved: Mutex::new(None),
+        }
     }
 
     /// Load and normalize: interrupted work restarts its current item.
@@ -322,14 +418,72 @@ impl QueueStore {
     }
 
     pub fn save(&self, q: &Queue) -> Result<(), StoreError> {
+        let text = serde_json::to_string_pretty(q).map_err(|e| StoreError::Write(e.to_string()))?;
+        self.write(&text)
+    }
+
+    /// Save unless nothing lasting changed since the last call; returns whether it wrote.
+    /// Progress and remaining time are left out: they change twice a second while a job
+    /// runs and are reset by [`QueueStore::load`] anyway.
+    pub fn save_if_changed(&self, q: &Queue) -> Result<bool, StoreError> {
+        let mut lasting = q.clone();
+        for j in &mut lasting.jobs {
+            j.item_percent = 0.0;
+            j.eta_secs = None;
+        }
+        let text =
+            serde_json::to_string_pretty(&lasting).map_err(|e| StoreError::Write(e.to_string()))?;
+        let mut last = self.last_saved.lock().unwrap_or_else(|e| e.into_inner());
+        if last.as_deref() == Some(text.as_str()) {
+            return Ok(false);
+        }
+        self.write(&text)?;
+        *last = Some(text);
+        Ok(true)
+    }
+
+    fn write(&self, text: &str) -> Result<(), StoreError> {
         if let Some(d) = self.path.parent() {
             std::fs::create_dir_all(d).map_err(|e| StoreError::Write(e.to_string()))?;
         }
-        let text = serde_json::to_string_pretty(q).map_err(|e| StoreError::Write(e.to_string()))?;
         let tmp = self.path.with_extension("json.tmp");
         std::fs::write(&tmp, text).map_err(|e| StoreError::Write(e.to_string()))?;
         std::fs::rename(&tmp, &self.path).map_err(|e| StoreError::Write(e.to_string()))
     }
+
+    /// Copy a queue file that could not be read next to it (`queue.broken.json`), so the
+    /// next save does not destroy it. Returns the copy, `None` if there was nothing to copy.
+    pub fn backup_broken(&self) -> Option<PathBuf> {
+        let copy = self.path.with_extension("broken.json");
+        std::fs::copy(&self.path, &copy).ok().map(|_| copy)
+    }
+}
+
+/// Work folder of one job below the work root (staged titles of a disc).
+pub fn job_work_dir(work_root: &Path, id: u64) -> PathBuf {
+    work_root.join(format!("job-{id}"))
+}
+
+/// Delete `job-<id>` folders below `work_root` whose job is not in `keep` (cancelled and
+/// removed jobs would otherwise leave gigabytes of staged video behind). Returns the count.
+pub fn remove_stale_work_dirs(work_root: &Path, keep: &[u64]) -> usize {
+    let Ok(entries) = std::fs::read_dir(work_root) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|e| {
+            let id = e
+                .file_name()
+                .to_str()
+                .and_then(|n| n.strip_prefix("job-"))
+                .and_then(|n| n.parse::<u64>().ok());
+            let path = e.path();
+            matches!(id, Some(id) if !keep.contains(&id))
+                && path.is_dir()
+                && std::fs::remove_dir_all(&path).is_ok()
+        })
+        .count()
 }
 
 /// Does the actual work for queue actions (real: FFmpeg; tests: fakes).
@@ -355,8 +509,14 @@ pub trait JobExecutor: Send + Sync {
     fn finish(&self, job: &Job) -> Vec<String>;
 }
 
+/// Lock the queue even if a thread panicked while holding it: a poisoned lock must not
+/// freeze every other job (and the display) for good.
+pub fn lock(q: &Mutex<Queue>) -> std::sync::MutexGuard<'_, Queue> {
+    q.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn apply(q: &Mutex<Queue>, id: u64, f: impl FnOnce(&mut Job)) -> Option<Job> {
-    let mut g = q.lock().ok()?;
+    let mut g = lock(q);
     let j = g.job_mut(id)?;
     f(j);
     Some(j.clone())
@@ -378,6 +538,10 @@ fn progress_sink(
 
 /// Run one scheduled action to completion. `q` must live for the whole program
 /// (the Tauri app keeps it in a `static`/leaked box; tests leak it too).
+///
+/// The job may already be marked as running (see [`claim`]). A run only ever touches a
+/// job that is still in *its* running state: once the job was cancelled, retried or
+/// otherwise taken away, the run ends without changing the status again.
 pub fn execute_action(
     q: &'static Mutex<Queue>,
     action: Action,
@@ -399,18 +563,15 @@ pub fn execute_action(
     };
     notify();
     let is_read = matches!(action, Action::StartRead(_));
-    let first = if is_read {
-        job.read_next
+    let (first, running) = if is_read {
+        (job.read_next, JobStatus::Reading)
     } else {
-        job.encode_next
+        (job.encode_next, JobStatus::Encoding)
     };
     for idx in first..job.items.len() {
-        let current = q
-            .lock()
-            .ok()
-            .and_then(|g| g.jobs.iter().find(|j| j.id == id).cloned());
+        let current = lock(q).jobs.iter().find(|j| j.id == id).cloned();
         let Some(current) = current else { return };
-        if current.status == JobStatus::Cancelled || cancel.is_cancelled() {
+        if current.status != running || cancel.is_cancelled() {
             return;
         }
         let sink = progress_sink(q, id, notify.clone());
@@ -450,10 +611,14 @@ pub fn execute_action(
             Err(e) => {
                 apply(q, id, |j| {
                     j.log.push(format!("  Fehler: {e}"));
+                    // Not ours any more (e.g. cancelled and already retried): hands off.
+                    if j.status != running {
+                        return;
+                    }
                     if cancel.is_cancelled() {
                         j.status = JobStatus::Cancelled;
-                    } else if let Ok(s) = transition(j.status, Event::Fail) {
-                        j.status = s;
+                    } else {
+                        j.status = JobStatus::Failed;
                         j.error = Some(e);
                     }
                 });
@@ -463,17 +628,19 @@ pub fn execute_action(
         }
         notify();
     }
+    let snapshot = lock(q).jobs.iter().find(|j| j.id == id).cloned();
+    let Some(snapshot) = snapshot.filter(|j| j.status == running) else {
+        return;
+    };
     let warnings = if is_read {
         Vec::new()
     } else {
-        let snapshot = q
-            .lock()
-            .ok()
-            .and_then(|g| g.jobs.iter().find(|j| j.id == id).cloned());
-        snapshot.map(|j| exec.finish(&j)).unwrap_or_default()
+        exec.finish(&snapshot)
     };
     apply(q, id, |j| {
-        if let Ok(s) = transition(j.status, done) {
+        if j.status == running
+            && let Ok(s) = transition(j.status, done)
+        {
             j.status = s;
         }
         j.item_percent = 0.0;
@@ -486,10 +653,7 @@ pub fn execute_action(
 /// Run everything sequentially until nothing is left to do (tests, CLI).
 pub fn run_until_idle(q: &'static Mutex<Queue>, exec: &dyn JobExecutor, max_encodes: usize) {
     loop {
-        let actions = match q.lock() {
-            Ok(g) => schedule(&g, max_encodes),
-            Err(_) => return,
-        };
+        let actions = schedule(&lock(q), max_encodes);
         if actions.is_empty() {
             return;
         }
@@ -511,7 +675,96 @@ pub struct FfmpegExecutor {
 
 impl FfmpegExecutor {
     fn work_dir(&self, job: &Job) -> PathBuf {
-        self.work_root.join(format!("job-{}", job.id))
+        job_work_dir(&self.work_root, job.id)
+    }
+}
+
+/// Decorator that writes every step of a job to the persistent log.
+pub struct LoggingExecutor<E> {
+    pub inner: E,
+    pub log: Arc<dyn EventLog>,
+}
+
+impl<E> LoggingExecutor<E> {
+    fn start(&self, verb: &str, job: &Job, idx: usize) {
+        let item = &job.items[idx];
+        let range = item
+            .range
+            .map(|(s, e)| format!(" range {s:.0}-{e:.0} s"))
+            .unwrap_or_default();
+        self.log.log(&format!(
+            "job {} \"{}\": {verb} item {}/{} title {}{range} -> {}",
+            job.id,
+            job.label,
+            idx + 1,
+            job.items.len(),
+            item.title.number,
+            item.output.display()
+        ));
+    }
+
+    fn end<T>(
+        &self,
+        job: &Job,
+        idx: usize,
+        started: Instant,
+        result: &Result<T, String>,
+        extra: &str,
+    ) {
+        let secs = started.elapsed().as_secs();
+        let what = format!("job {} item {}/{}", job.id, idx + 1, job.items.len());
+        match result {
+            Ok(_) => self.log.log(&format!("{what} ok after {secs} s{extra}")),
+            Err(e) => self.log.log(&format!("{what} FAILED after {secs} s: {e}")),
+        }
+    }
+}
+
+impl<E: JobExecutor> JobExecutor for LoggingExecutor<E> {
+    fn read_item(
+        &self,
+        job: &Job,
+        idx: usize,
+        sink: ProgressSink,
+        cancel: &CancelToken,
+    ) -> Result<PathBuf, String> {
+        self.start("read", job, idx);
+        let started = Instant::now();
+        let result = self.inner.read_item(job, idx, sink, cancel);
+        let staged = result
+            .as_ref()
+            .map(|p| format!(", staged as {}", p.display()))
+            .unwrap_or_default();
+        self.end(job, idx, started, &result, &staged);
+        result
+    }
+
+    fn encode_item(
+        &self,
+        job: &Job,
+        idx: usize,
+        input: Option<&Path>,
+        sink: ProgressSink,
+        cancel: &CancelToken,
+    ) -> Result<(), String> {
+        self.start("write", job, idx);
+        let started = Instant::now();
+        let result = self.inner.encode_item(job, idx, input, sink, cancel);
+        self.end(job, idx, started, &result, "");
+        result
+    }
+
+    fn finish(&self, job: &Job) -> Vec<String> {
+        let warnings = self.inner.finish(job);
+        self.log.log(&format!(
+            "job {} finished, {} warning(s)",
+            job.id,
+            warnings.len()
+        ));
+        for w in &warnings {
+            self.log.log(&format!("job {} warning: {w}", job.id));
+        }
+        warnings
     }
 }
 

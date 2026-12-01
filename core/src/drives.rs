@@ -1,7 +1,8 @@
 //! Optical drives: enumeration, change detection, eject and read-error classification.
 //!
 //! Platform calls live behind [`DriveProvider`] so the logic is testable without hardware.
-//! Nothing here decrypts or bypasses copy protection – protected discs are only recognized.
+//! Decryption of CSS discs lives in [`crate::dvd`]; this module only recognizes when reading
+//! failed because of copy protection.
 
 use std::path::PathBuf;
 

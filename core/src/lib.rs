@@ -2,6 +2,7 @@
 //!
 //! See `docs/architecture.md` for the layering rules.
 
+pub mod applog;
 pub mod archive;
 pub mod disclabel;
 pub mod drives;

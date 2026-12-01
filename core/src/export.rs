@@ -1,6 +1,10 @@
 //! Lossless export (remux) of one title or a time range of it to Matroska.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use thiserror::Error;
@@ -16,6 +20,10 @@ pub enum ExportError {
     Target(String),
     #[error("FFmpeg meldet einen Fehler: {0}")]
     Ffmpeg(String),
+    #[error(
+        "FFmpeg hat {minutes} Minute(n) lang keinen Fortschritt gemeldet und wurde beendet. Mögliche Ursachen: Disc verkratzt oder verschmutzt, Laufwerk reagiert nicht, Kopierschutz. Einzelheiten stehen in der Protokolldatei."
+    )]
+    Stalled { minutes: u64 },
     #[error(transparent)]
     Process(#[from] ProcessError),
 }
@@ -258,15 +266,155 @@ pub fn default_file_name(source_name: &str, title_number: u32) -> String {
 /// Callback receiving progress updates.
 pub type ProgressSink = Box<dyn FnMut(ProgressUpdate) + Send>;
 
+/// How long FFmpeg may report no progress before it is stopped. Generous on purpose:
+/// the key search on protected discs and re-reads of bad sectors take their time.
+pub const STALL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+/// How patient the watchdog is with an FFmpeg that reports no progress.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Patience {
+    /// Longest time without progress.
+    pub stall: Duration,
+    /// Added to `stall` until the first output appears.
+    pub start_grace: Duration,
+}
+
+impl Patience {
+    /// Default limits for an export of `range` (start, end in seconds) of a title. A part
+    /// that begins later gets its start position as allowance: an FFmpeg that cannot seek
+    /// on a disc reads everything before it first, in the worst case at playback speed.
+    pub fn for_range(range: Option<(f64, f64)>) -> Self {
+        // At most a day: also keeps nonsense values from overflowing the duration.
+        let start = range.map_or(0.0, |(s, _)| s.clamp(0.0, 86_400.0));
+        Self {
+            stall: STALL_TIMEOUT,
+            start_grace: Duration::from_secs_f64(start),
+        }
+    }
+}
+
+/// Watches a running FFmpeg: forwards the user's cancel and cancels on its own when the
+/// output position has not moved for too long.
+struct StallGuard {
+    /// Token handed to the process (user cancel or stall).
+    token: CancelToken,
+    /// Milliseconds without progress; reset by the progress callback.
+    idle_ms: Arc<AtomicU64>,
+    /// Set by the progress callback once the output position has moved.
+    started: Arc<AtomicBool>,
+    stalled: Arc<AtomicBool>,
+    done: Arc<AtomicBool>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl StallGuard {
+    const TICK: Duration = Duration::from_millis(50);
+    /// A longer gap between two ticks means the computer was asleep, not FFmpeg.
+    const SUSPEND_GAP: Duration = Duration::from_secs(10);
+
+    fn start(user: CancelToken, patience: Option<Patience>) -> Self {
+        let token = CancelToken::new();
+        let idle_ms = Arc::new(AtomicU64::new(0));
+        let started = Arc::new(AtomicBool::new(false));
+        let stalled = Arc::new(AtomicBool::new(false));
+        let done = Arc::new(AtomicBool::new(false));
+        let thread = {
+            let (token, idle_ms, started, stalled, done) = (
+                token.clone(),
+                idle_ms.clone(),
+                started.clone(),
+                stalled.clone(),
+                done.clone(),
+            );
+            thread::spawn(move || {
+                let mut last = Instant::now();
+                while !done.load(Ordering::SeqCst) {
+                    thread::sleep(Self::TICK);
+                    let now = Instant::now();
+                    let step = now.duration_since(last);
+                    last = now;
+                    if user.is_cancelled() {
+                        token.cancel();
+                        return;
+                    }
+                    let Some(patience) = patience else { continue };
+                    let limit = if started.load(Ordering::SeqCst) {
+                        patience.stall
+                    } else {
+                        patience.stall + patience.start_grace
+                    };
+                    if step > Self::SUSPEND_GAP {
+                        idle_ms.store(0, Ordering::SeqCst);
+                        continue;
+                    }
+                    let step_ms = step.as_millis() as u64;
+                    let idle = idle_ms.fetch_add(step_ms, Ordering::SeqCst) + step_ms;
+                    if u128::from(idle) >= limit.as_millis() {
+                        stalled.store(true, Ordering::SeqCst);
+                        token.cancel();
+                        return;
+                    }
+                }
+            })
+        };
+        Self {
+            token,
+            idle_ms,
+            started,
+            stalled,
+            done,
+            thread: Some(thread),
+        }
+    }
+
+    /// Stop watching; true if the process was cancelled because it stalled.
+    fn finish(mut self) -> bool {
+        self.done.store(true, Ordering::SeqCst);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+        self.stalled.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for StallGuard {
+    /// Lets the watcher thread end even if the run unwinds without `finish`.
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::SeqCst);
+    }
+}
+
 /// Run a prepared FFmpeg command with progress. FFmpeg writes to `<output>.part`, which is
 /// renamed to `output` only on success and deleted on failure/cancel (Task_14).
 pub(crate) fn run_ffmpeg_with_progress(
+    runner: &dyn ProcessRunner,
+    cmd: &CommandSpec,
+    job: &ExportJob,
+    on_progress: ProgressSink,
+    cancel: CancelToken,
+) -> Result<(), ExportError> {
+    run_command_with_progress(
+        runner,
+        cmd,
+        &job.output,
+        job.duration_secs(),
+        on_progress,
+        cancel,
+        Some(Patience::for_range(job.range)),
+    )
+}
+
+/// Like the exports above for an arbitrary FFmpeg command whose last argument is `output`.
+/// With `patience`, an FFmpeg that reports no progress for longer than allowed is stopped
+/// and [`ExportError::Stalled`] is returned (`None` = wait forever).
+pub fn run_command_with_progress(
     runner: &dyn ProcessRunner,
     cmd: &CommandSpec,
     output: &Path,
     total_secs: f64,
     mut on_progress: ProgressSink,
     cancel: CancelToken,
+    patience: Option<Patience>,
 ) -> Result<(), ExportError> {
     match output.parent() {
         Some(dir) if !dir.as_os_str().is_empty() && !dir.is_dir() => {
@@ -281,15 +429,24 @@ pub(crate) fn run_ffmpeg_with_progress(
         _ => cmd.args.push(part.as_os_str().to_owned()),
     }
     let mut parser = ProgressParser::new(total_secs);
+    let guard = StallGuard::start(cancel.clone(), patience);
+    let (idle_ms, started) = (guard.idle_ms.clone(), guard.started.clone());
+    let mut reached = 0.0_f64;
     let result = runner.spawn(
         &cmd,
         Box::new(move |line| {
             if let Some(u) = parser.feed(line) {
+                if u.done || u.out_secs > reached {
+                    reached = u.out_secs;
+                    started.store(true, Ordering::SeqCst);
+                    idle_ms.store(0, Ordering::SeqCst);
+                }
                 on_progress(u);
             }
         }),
-        cancel,
+        guard.token.clone(),
     );
+    let stalled = guard.finish();
     let cleanup = || {
         let _ = std::fs::remove_file(&part);
     };
@@ -309,7 +466,12 @@ pub(crate) fn run_ffmpeg_with_progress(
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        return Err(ExportError::Cancelled);
+        return Err(match patience {
+            Some(p) if stalled && !cancel.is_cancelled() => ExportError::Stalled {
+                minutes: p.stall.as_secs().div_ceil(60).max(1),
+            },
+            _ => ExportError::Cancelled,
+        });
     }
     if !out.success() {
         cleanup();
@@ -337,14 +499,7 @@ pub fn run_export(
     cancel: CancelToken,
 ) -> Result<(), ExportError> {
     let cmd = remux_command(ffmpeg, &job.title, &job.output, job.range);
-    run_ffmpeg_with_progress(
-        runner,
-        &cmd,
-        &job.output,
-        job.duration_secs(),
-        on_progress,
-        cancel,
-    )
+    run_ffmpeg_with_progress(runner, &cmd, job, on_progress, cancel)
 }
 
 /// Lossless copy of *all* streams in their original order (`-map 0`) – used to read a
@@ -380,12 +535,5 @@ pub fn run_stage(
     cancel: CancelToken,
 ) -> Result<(), ExportError> {
     let cmd = stage_command(ffmpeg, &job.title, &job.output, job.range);
-    run_ffmpeg_with_progress(
-        runner,
-        &cmd,
-        &job.output,
-        job.duration_secs(),
-        on_progress,
-        cancel,
-    )
+    run_ffmpeg_with_progress(runner, &cmd, job, on_progress, cancel)
 }
