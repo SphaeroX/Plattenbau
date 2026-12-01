@@ -13,7 +13,7 @@
 
 - Neue Fachlogik gehört in den Core, nie in `src-tauri/` oder ins Frontend.
 - Jede Metadatenquelle ist eine eigene Implementierung des Provider-Traits; neue Quellen ergänzen, bestehende nicht umbauen.
-- Externe Programme (FFmpeg) nur über die Prozess-Abstraktion aufrufen.
+- Externe Programme (FFmpeg) nur über die Prozess-Abstraktion aufrufen; in der Tauri-Schicht immer über `crate::runner(app)`, damit der Aufruf in der Protokolldatei landet.
 
 ## Best Practices (projektspezifisch)
 
@@ -21,7 +21,9 @@
 - **Archivdateien:** nie direkt unter dem Endnamen schreiben (Temp-Datei + Umbenennen); bestehende Archivdateien nie ohne Nachfrage überschreiben.
 - **Secrets:** API-Schlüssel nie loggen, nie committen.
 - **Externe APIs:** Ratenlimits einhalten, Antworten cachen, TMDB-Attribution in der App zeigen.
-- **Fehlermeldungen** für den Nutzer verständlich auf Deutsch; technische Details ins Job-Protokoll.
+- **Fehlermeldungen** für den Nutzer verständlich auf Deutsch; technische Details ins Job-Protokoll und in die Protokolldatei (`crate::log(app, …)`, Englisch, nie API-Schlüssel).
+- **Laufwerk:** nie zwei Leser gleichzeitig auf dieselbe Disc lassen (siehe „Ein Leser pro Disc“ in `docs/architecture.md`).
+- **Warteschlange:** Jobs nur über `queue::claim` starten und den Status eines Jobs nie von einem Lauf aus ändern, dem der Job nicht mehr gehört (Abbrechen + Erneut).
 
 ## Git
 

@@ -18,7 +18,7 @@ Plattenbau ist ein Windows-Desktopprogramm (Rust + Tauri), mit dem eine private 
 
 ## Aktueller Status
 
-Stand: 2026-12-01 – **Roadmap abgeschlossen**: alle 19 Tasks erledigt (Nachträge: Task_17 CSS-Entschlüsselung, Task_18 nicht lesbare Titel & manuelle Benennung, Task_19 deutsche Titel über Wikidata). Offene manuelle Prüfungen siehe „Auffälligkeiten & Details“.
+Stand: 2026-12-01 – **Roadmap abgeschlossen**: alle 20 Tasks erledigt (Nachträge: Task_17 CSS-Entschlüsselung, Task_18 nicht lesbare Titel & manuelle Benennung, Task_19 deutsche Titel über Wikidata, Task_20 Hänger beim Einlesen & Protokolldatei). Offene manuelle Prüfungen siehe „Auffälligkeiten & Details“.
 
 | Task | Titel | Status |
 |---|---|---|
@@ -41,6 +41,7 @@ Stand: 2026-12-01 – **Roadmap abgeschlossen**: alle 19 Tasks erledigt (Nachtr�
 | 17 | Kopierschutz (CSS) entschlüsseln | erledigt |
 | 18 | Nicht lesbare Titel & manuelle Benennung | erledigt |
 | 19 | Lokalisierte Titel ohne API-Schlüssel (Wikidata) | erledigt |
+| 20 | Hänger beim Einlesen & Protokolldatei | erledigt |
 
 Status ist `offen`, `läuft` (Datei trägt das Präfix `RUN_`) oder `erledigt` (Datei liegt in `Archiv/`). Die Tabelle wird beim Archivieren eines Tasks aktualisiert.
 
@@ -121,7 +122,16 @@ Globale Informationen, Architekturentscheidungen und Wissen, das für das gesamt
 **Aus Task_19:**
 - `metadata::WikidataLocalizer` (SPARQL, ohne Schlüssel) übersetzt englische TVmaze-Titel in die Metadatensprache; `MetadataService::with_localizer`. Zuordnung über den englischen Titel, weil Wikidata Staffeln teils anders zählt (Doctor Who 2005 = Staffel 27 ff.). Beschreibungen bleiben ohne TMDB Englisch. Episoden mit übersetztem Titel tragen `source` `…+wikidata`.
 
+**Aus Task_20:**
+- Protokolldatei `%LOCALAPPDATA%\de.plattenbau.app\logs\plattenbau.log` (`applog::FileLog`): jeder FFmpeg-/ffprobe-Aufruf mit Befehlszeile, stderr, Fortschritt pro Minute und Ergebnis. In der Tauri-Schicht Programme nur über `crate::runner(app)` starten und Ereignisse mit `crate::log(app, …)` festhalten (Englisch, nie API-Schlüssel).
+- FFmpeg-Kindprozesse hängen an einem Windows-Job-Objekt und enden mit der App. Nie zwei Leser auf dieselbe Disc (`Queue::reads_from`, `DirectUse`).
+- Wächter: 15 min ohne Fortschritt → Job schlägt mit `ExportError::Stalled` fehl (`export::Patience`).
+- Nur eine App-Instanz (`tauri-plugin-single-instance`).
+- Jobs nur über `queue::claim` starten; ein Lauf ändert den Status nur, solange der Job in seinem Laufzustand ist.
+
 ## Auffälligkeiten & Details
+
+- **Offen (manuell):** Task_20 auf dem Windows-Rechner mit echter DVD prüfen: App während des Einlesens schließen → im Task-Manager läuft kein `ffmpeg` mehr; Protokolldatei enthält den Lauf; Schnell-Export während des Einlesens wird abgelehnt.
 
 - **Offen (manuell):** Installer auf frischem System (VM/zweiter Rechner) installieren und deinstallieren.
 - **Offen (manuell):** Windows-Benachrichtigung und Auto-Auswerfen im echten Betrieb beobachten.

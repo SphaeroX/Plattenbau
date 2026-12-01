@@ -23,6 +23,12 @@ Beim Deinstallieren bleiben Archiv, Einstellungen und Warteschlange erhalten.
 3. **Ausgabe** – Format (Verlustfrei · H.265 · H.264/MP4), Qualität, Ton- und Untertitelspuren → **In Warteschlange**.
 4. **Warteschlange** – läuft im Hintergrund weiter; während kodiert wird, kann die nächste Disc eingelesen werden.
 
+## Wenn etwas scheitert oder hängt
+
+Plattenbau schreibt mit, was es tut und was FFmpeg meldet: `%LOCALAPPDATA%\de.plattenbau.app\logs\plattenbau.log` (Vorgänger `plattenbau.log.1`). Der Pfad steht unten auf der Seite **Warteschlange**, dort öffnet **Protokollordner öffnen** den Ordner; „Bericht speichern“ nennt ihn ebenfalls. In der Datei stehen jeder FFmpeg-Aufruf mit vollständiger Befehlszeile, seine Fehlermeldungen, einmal pro Minute der Fortschritt und das Ergebnis. API-Schlüssel stehen nie darin.
+
+Meldet FFmpeg 15 Minuten lang keinen Fortschritt (verkratzte Disc, Laufwerk reagiert nicht, Kopierschutz), beendet Plattenbau den Job mit einer Fehlermeldung, statt die Warteschlange zu blockieren. „Erneut“ macht beim unterbrochenen Titel weiter; bereits fertige Titel bleiben erhalten.
+
 ## Entwicklung
 
 Voraussetzungen: Rust (rustup, `rust-toolchain.toml`), Node ≥ 26, MSVC Build Tools, WebView2.
