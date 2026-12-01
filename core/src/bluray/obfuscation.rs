@@ -125,31 +125,73 @@ pub fn read_disc_inf(root: &Path) -> DiscInf {
         .unwrap_or_default()
 }
 
-/// Extract `PlayPL` (0x51) playlist numbers from the movie object table.
+/// Playlists that the HDMV movie objects of the disc start directly.
 ///
-/// Best effort: every problem yields an empty list instead of an error.
+/// Best effort: every problem yields what was read so far instead of an error.
 pub fn bdj_hints(root: &Path) -> Vec<u32> {
-    let Ok(bytes) = std::fs::read(root.join(super::BDMV_DIR).join("MovieObject.bdmv")) else {
-        return Vec::new();
-    };
-    if !bytes.starts_with(b"MOBJ") || bytes.get(4..8) != Some(b"0200") {
-        return Vec::new();
-    }
+    std::fs::read(root.join(super::BDMV_DIR).join("MovieObject.bdmv"))
+        .map(|bytes| movie_object_playlists(&bytes))
+        .unwrap_or_default()
+}
+
+/// Targets of `PlayPL`, `PlayPL_PI` and `PlayPL_PM` commands with an
+/// immediate playlist number, in file order without repeats.
+///
+/// Layout as in libbluray (`mobj_parse.c`): 40-byte header, table length (4),
+/// reserved (4), object count (2); per object a flag word and the command
+/// count; per command 12 bytes. Byte 0 holds operand count (3 bits), command
+/// group (2) and sub-group (3); byte 1 the two immediate flags, two reserved
+/// bits and the branch option (4). The playlist is the destination operand.
+pub fn movie_object_playlists(bytes: &[u8]) -> Vec<u32> {
+    const HEADER: usize = 40;
+    const COMMAND: usize = 12;
+    const GROUP_BRANCH: u8 = 0;
+    const BRANCH_PLAY: u8 = 2;
+    /// PlayPL = 0, PlayPL_PI = 1, PlayPL_PM = 2; above that: terminate, link.
+    const LAST_PLAY_PL: u8 = 2;
+
     let mut hints = Vec::new();
-    for window in bytes[8..].windows(4) {
-        if window[0] != 0x51 {
-            continue;
-        }
-        let raw = (u32::from(window[1]) << 16) | (u32::from(window[2]) << 8) | u32::from(window[3]);
-        // `disc.inf`-style files store a leading zero; real tables put the
-        // playlist first and padding behind it.
-        let playlist = if raw > u32::from(u16::MAX) {
-            raw >> 8
-        } else {
-            raw
+    let known_version = [b"0100", b"0200", b"0300"]
+        .iter()
+        .any(|v| bytes.get(4..8) == Some(&v[..]));
+    if !bytes.starts_with(b"MOBJ") || !known_version {
+        return hints;
+    }
+    let word = |at: usize| {
+        bytes
+            .get(at..at + 2)
+            .map(|b| u16::from_be_bytes([b[0], b[1]]))
+    };
+    let Some(objects) = word(HEADER + 8) else {
+        return hints;
+    };
+    let mut at = HEADER + 10;
+    for _ in 0..objects {
+        let Some(commands) = word(at + 2) else {
+            break;
         };
-        if playlist > 0 && !hints.contains(&playlist) {
-            hints.push(playlist);
+        at += 4;
+        for _ in 0..commands {
+            let Some(c) = bytes.get(at..at + COMMAND) else {
+                return hints;
+            };
+            at += COMMAND;
+            let group = (c[0] >> 3) & 0x03;
+            let sub_group = c[0] & 0x07;
+            let immediate = c[1] & 0x80 != 0;
+            let option = c[1] & 0x0F;
+            if group != GROUP_BRANCH
+                || sub_group != BRANCH_PLAY
+                || option > LAST_PLAY_PL
+                || !immediate
+            {
+                continue;
+            }
+            let playlist = u32::from_be_bytes([c[4], c[5], c[6], c[7]]);
+            // Playlist files are named with five digits.
+            if (1..=99_999).contains(&playlist) && !hints.contains(&playlist) {
+                hints.push(playlist);
+            }
         }
     }
     hints
@@ -189,12 +231,8 @@ fn similar(a: &Title, b: &Title) -> bool {
 /// Group playlists that share duration and segments; only groups of five or more.
 pub fn group_playlists(titles: &[Title]) -> Vec<PlaylistGroup> {
     // A pair is always worth scoring (two cuts), but only five or more equal
-    // playlists count as suspicious.
-    let minimum = if titles.len() <= 2 {
-        titles.len()
-    } else {
-        MIN_GROUP
-    };
+    // playlists count as suspicious. One playlist alone is never a group.
+    let minimum = if titles.len() <= 2 { 2 } else { MIN_GROUP };
     let usable = |t: &Title| !segments(t).is_empty();
     let mut used = vec![false; titles.len()];
     let mut groups = Vec::new();
@@ -256,7 +294,11 @@ pub fn score(titles: &[Title], group: &PlaylistGroup, index: usize) -> i32 {
     score
 }
 
-/// Choose a playlist: override > `disc.inf` > BD-J hint > heuristic.
+/// Choose a playlist: override > `disc.inf` > play command > heuristic.
+///
+/// A play command from the movie objects only counts when it names a
+/// playlist of a suspicious group: menu code also starts logos and trailers,
+/// and those say nothing about which of the look-alikes is the real one.
 pub fn resolve(
     titles: &[Title],
     disc_inf: &[u32],
@@ -275,14 +317,17 @@ pub fn resolve(
     {
         return Some(Verdict::DiscInf(p));
     }
-    if let Some(&p) = hints
-        .iter()
-        .find(|p| titles.iter().any(|t| t.number == **p))
-        .or_else(|| hints.first())
-    {
+    let groups = group_playlists(titles);
+    let suspicious = |playlist: u32| {
+        groups
+            .iter()
+            .flat_map(|g| &g.indexes)
+            .any(|&i| titles[i].number == playlist)
+    };
+    if let Some(&p) = hints.iter().find(|p| suspicious(**p)) {
         return Some(Verdict::BdjHint(p));
     }
-    let best = group_playlists(titles)
+    let best = groups
         .into_iter()
         .flat_map(|g| {
             g.indexes

@@ -24,6 +24,8 @@ struct Fake {
     silent_failure: bool,
     /// Report success without writing a title.
     no_file: bool,
+    /// Cancelled as soon as the rip is done, i.e. while FFmpeg cuts.
+    cancel_after_rip: Option<CancelToken>,
     calls: Mutex<Vec<Vec<String>>>,
     cancel: CancelToken,
 }
@@ -36,7 +38,7 @@ impl ProcessRunner for Fake {
         &self,
         spec: &CommandSpec,
         mut on_line: LineSink,
-        _: CancelToken,
+        token: CancelToken,
     ) -> Result<ProcessOutput, ProcessError> {
         let a = spec.args_lossy();
         self.calls.lock().unwrap().push(a.clone());
@@ -55,7 +57,14 @@ impl ProcessRunner for Fake {
         }
         let out = PathBuf::from(a.last().unwrap());
         if a.get(2).map(String::as_str) != Some("mkv") {
-            // FFmpeg (cut after the rip) writes the file it is given.
+            // FFmpeg (cut after the rip) stops when its token is cancelled,
+            // otherwise it writes the file it is given.
+            if token.is_cancelled() {
+                return Ok(ProcessOutput {
+                    cancelled: true,
+                    ..Default::default()
+                });
+            }
             std::fs::write(&out, b"cut").unwrap();
             return Ok(ProcessOutput {
                 exit_code: Some(0),
@@ -86,6 +95,9 @@ impl ProcessRunner for Fake {
         if self.lines.is_empty() {
             on_line("PRGV:50,0,100");
             on_line("PRGV:100,100,100");
+        }
+        if let Some(t) = &self.cancel_after_rip {
+            t.cancel();
         }
         Ok(ProcessOutput {
             exit_code: Some(0),
@@ -362,4 +374,60 @@ fn a_silent_failure_reports_the_last_robot_message() {
     .to_string();
     assert!(err.contains("Evaluation period has expired"), "{err}");
     assert!(!part(&j.output).exists());
+}
+
+fn files_beside(output: &Path) -> Vec<String> {
+    std::fs::read_dir(output.parent().unwrap())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+#[test]
+fn a_cut_title_leaves_only_the_final_file() {
+    let f = Fake::default();
+    let mut j = job(&tool(), 3);
+    j.range = Some((10.0, 20.0));
+    run_export(
+        &f,
+        Path::new("ffmpeg"),
+        &j,
+        Box::new(|_| {}),
+        CancelToken::new(),
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(&j.output).unwrap(), b"cut");
+    assert_eq!(files_beside(&j.output), vec!["Film_t01.mkv".to_string()]);
+}
+
+/// The uncut rip must never sit under the final name: a cancelled cut would
+/// leave a complete title where only a part of it was asked for.
+#[test]
+fn cancelling_during_the_cut_stops_ffmpeg_and_leaves_nothing_behind() {
+    let tok = CancelToken::new();
+    let f = Fake {
+        cancel_after_rip: Some(tok.clone()),
+        ..Default::default()
+    };
+    let mut j = job(&tool(), 3);
+    j.range = Some((10.0, 20.0));
+    let err = run_export(&f, Path::new("ffmpeg"), &j, Box::new(|_| {}), tok).unwrap_err();
+    assert!(matches!(err, ExportError::Cancelled), "{err:?}");
+    assert!(!j.output.exists());
+    assert_eq!(files_beside(&j.output), Vec::<String>::new());
+}
+
+#[test]
+fn cancelling_during_the_cut_also_stops_the_staging_step() {
+    let tok = CancelToken::new();
+    let f = Fake {
+        cancel_after_rip: Some(tok.clone()),
+        ..Default::default()
+    };
+    let mut j = job(&tool(), 3);
+    j.range = Some((10.0, 20.0));
+    let err = run_stage(&f, Path::new("ffmpeg"), &j, Box::new(|_| {}), tok).unwrap_err();
+    assert!(matches!(err, ExportError::Cancelled), "{err:?}");
+    assert_eq!(files_beside(&j.output), Vec::<String>::new());
 }

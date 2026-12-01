@@ -174,6 +174,31 @@ pub fn collect(input: &DiagnosticInput) -> Diagnostics {
     }
 }
 
+/// Replace `name` where it is a whole path component (after a separator,
+/// not followed by a letter or digit). A short profile name would otherwise
+/// eat into ordinary words of the report.
+fn replace_path_component(text: &str, name: &str, with: &str) -> String {
+    if name.is_empty() {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(name) {
+        let after = &rest[at + name.len()..];
+        let starts_component = matches!(rest[..at].chars().next_back(), Some('\\' | '/'));
+        let ends_component = after.chars().next().is_none_or(|c| !c.is_alphanumeric());
+        out.push_str(&rest[..at]);
+        out.push_str(if starts_component && ends_component {
+            with
+        } else {
+            name
+        });
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
 fn yes(b: bool) -> &'static str {
     if b { "ja" } else { "nein" }
 }
@@ -321,7 +346,7 @@ impl Diagnostics {
         if let Some(profile) = &self.user_profile {
             t = t.replace(&profile.display().to_string(), "%USER%");
             if let Some(name) = profile.file_name().and_then(|n| n.to_str()) {
-                t = t.replace(name, "%USER%");
+                t = replace_path_component(&t, name, "%USER%");
             }
         }
         if let Some(base) = self.common_base() {

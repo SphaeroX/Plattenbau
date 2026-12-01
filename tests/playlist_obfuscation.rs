@@ -85,14 +85,65 @@ fn bdj_hints_read_playpl_commands() {
     let d = common::scratch_dir("bdj-hints");
     let bdmv = d.join("BDMV");
     fs::create_dir_all(&bdmv).unwrap();
-    let mut movie = b"MOBJ0200".to_vec();
-    movie.extend_from_slice(&[0u8; 32]);
-    // PlayPL 0x51 with the playlist as big-endian u16.
-    movie.extend_from_slice(&[0x51, 0x00, 0x03, 0x12]);
-    movie.extend_from_slice(&[0x00, 0x00, 0x00, 0x00]);
-    movie.extend_from_slice(&[0x51, 0x00, 0x03, 0x13]);
-    fs::write(bdmv.join("MovieObject.bdmv"), &movie).unwrap();
+    // Two movie objects in the real layout (libbluray `mobj_parse.c`).
+    let first = [
+        // SetStream-like command whose operand happens to contain 0x51.
+        cmd(0x50, 0x40, 0x51, 0x0000_0312),
+        play_pl(0x312),
+        // Operand taken from a register (no immediate): not a playlist number.
+        cmd(0x22, 0x00, 0x00, 0x0000_0004),
+    ];
+    // PlayPL at a play item (two operands) and a repeated target.
+    let second = [
+        cmd(0x42, 0xC1, 0x00, 0x0000_0313),
+        play_pl(0x312),
+        // JumpTitle: a branch, but not a play command.
+        cmd(0x21, 0x81, 0x00, 0x0000_0001),
+    ];
+    fs::write(
+        bdmv.join("MovieObject.bdmv"),
+        movie_objects(&[&first, &second]),
+    )
+    .unwrap();
     assert_eq!(bdj_hints(&d), vec![0x312, 0x313]);
+}
+
+/// One 12-byte navigation command: instruction bytes, then destination and
+/// source operand. Byte 0 = operand count (3 bits), group (2), sub-group (3);
+/// byte 1 = immediate flags (2 bits), reserved (2), branch option (4).
+fn cmd(b0: u8, b1: u8, b2: u8, dst: u32) -> [u8; 12] {
+    let mut c = [0u8; 12];
+    c[0] = b0;
+    c[1] = b1;
+    c[2] = b2;
+    c[4..8].copy_from_slice(&dst.to_be_bytes());
+    c
+}
+
+/// `PlayPL <playlist>`: one operand, group BRANCH, sub-group PLAY, immediate.
+fn play_pl(playlist: u32) -> [u8; 12] {
+    cmd(0x21 + 1, 0x80, 0x00, playlist)
+}
+
+/// `MovieObject.bdmv`: 40-byte header, table length, reserved, object count,
+/// then per object a flag word, the command count and the commands.
+fn movie_objects(objects: &[&[[u8; 12]]]) -> Vec<u8> {
+    let mut table = Vec::new();
+    table.extend_from_slice(&0u32.to_be_bytes()); // reserved
+    table.extend_from_slice(&(objects.len() as u16).to_be_bytes());
+    for commands in objects {
+        table.extend_from_slice(&0x8000u16.to_be_bytes()); // resume intention
+        table.extend_from_slice(&(commands.len() as u16).to_be_bytes());
+        for c in *commands {
+            table.extend_from_slice(c);
+        }
+    }
+    let mut out = b"MOBJ0200".to_vec();
+    out.extend_from_slice(&0u32.to_be_bytes()); // extension data
+    out.extend_from_slice(&[0u8; 28]); // reserved
+    out.extend_from_slice(&(table.len() as u32).to_be_bytes());
+    out.extend_from_slice(&table);
+    out
 }
 
 #[test]
@@ -108,6 +159,21 @@ fn bdj_hints_never_fail() {
     // A command with playlist 0 is no hint.
     fs::write(bdmv.join("MovieObject.bdmv"), [0x51, 0x00, 0x00, 0x00]).unwrap();
     assert_eq!(bdj_hints(&d), Vec::<u32>::new());
+
+    // A table that announces more commands than the file holds.
+    let mut cut = movie_objects(&[&[play_pl(800), play_pl(801)]]);
+    cut.truncate(cut.len() - 6);
+    assert_eq!(bdj_hints(&d_with(&bdmv, &cut)), vec![800]);
+
+    // Random bytes with a valid signature are no commands.
+    let mut noise = b"MOBJ0200".to_vec();
+    noise.extend_from_slice(&[0x51; 64]);
+    assert_eq!(bdj_hints(&d_with(&bdmv, &noise)), Vec::<u32>::new());
+}
+
+fn d_with(bdmv: &Path, bytes: &[u8]) -> std::path::PathBuf {
+    fs::write(bdmv.join("MovieObject.bdmv"), bytes).unwrap();
+    bdmv.parent().unwrap().to_path_buf()
 }
 
 #[test]
@@ -174,8 +240,34 @@ fn resolve_priority_is_override_disc_inf_then_bdj() {
         Some(Verdict::DiscInf(977)),
         "unknown override falls through"
     );
-    let v = resolve(&titles, &[], &[0x312], None);
-    assert_eq!(v, Some(Verdict::BdjHint(0x312)));
+    let v = resolve(&titles, &[], &[0x312, 805], None);
+    assert_eq!(
+        v,
+        Some(Verdict::BdjHint(805)),
+        "first hint that names a playlist of the suspicious group"
+    );
+}
+
+/// Menu code plays logos and trailers too. A play command for a playlist
+/// outside the suspicious group says nothing about the group and must not
+/// switch the heuristic off.
+#[test]
+fn hints_outside_the_suspicious_group_do_not_count() {
+    let titles = screen_pass();
+    let verdict = resolve(&titles, &[], &[0x312], None).expect("heuristic");
+    assert!(matches!(verdict, Verdict::Heuristic(_, _)), "{verdict:?}");
+
+    // Without a suspicious group a play command confirms nothing.
+    let a = title(800, 3600.0, &[("00001", 0, 45_000)], 1);
+    let b = title(801, 3780.0, &[("00002", 0, 45_000)], 1);
+    assert_eq!(resolve(&[a, b], &[], &[800], None), None);
+}
+
+#[test]
+fn a_single_playlist_is_never_suspicious() {
+    let only = title(800, 3600.0, &[("00001", 0, 45_000)], 1);
+    assert!(group_playlists(std::slice::from_ref(&only)).is_empty());
+    assert_eq!(resolve(&[only], &[], &[], None), None);
 }
 
 #[test]

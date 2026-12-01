@@ -202,3 +202,22 @@ fn keydb_summary_used_by_diagnostics_never_exposes_keys() {
     assert_eq!(s.entries, 1);
     assert_eq!(s.with_vuk, 1);
 }
+
+/// A short profile name must not eat into ordinary words ("Li" in "Lizenz").
+#[test]
+fn anonymizing_replaces_the_user_name_only_as_a_path_component() {
+    let root = setup("diag-anon-name", 1);
+    let dlls = keys(&root);
+    let notes = vec![
+        "Lizenz abgelaufen".to_string(),
+        "Kopie unter X:\\Sicherung\\Li\\aacs".to_string(),
+        "Ordner X:\\Sicherung\\Li".to_string(),
+    ];
+    let mut i = input(&root, &dlls, &notes);
+    i.user_profile = Some(root.join("Li"));
+    let text = collect(&i).to_text(true);
+    assert!(text.contains("Hinweis: Lizenz abgelaufen"), "{text}");
+    assert!(text.contains("| Lizenz: Registered"), "{text}");
+    assert!(text.contains("X:\\Sicherung\\%USER%\\aacs"), "{text}");
+    assert!(text.contains("Ordner X:\\Sicherung\\%USER%\n"), "{text}");
+}

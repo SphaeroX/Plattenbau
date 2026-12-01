@@ -247,6 +247,7 @@ Globale Informationen, Architekturentscheidungen und Wissen, das für das gesamt
 ## Auffälligkeiten & Details
 
 - **Offen (manuell):** Installer auf frischem System (VM/zweiter Rechner) installieren und deinstallieren.
+- **Offen (manuell):** Blu-ray-Weg mit einer echten Disc prüfen (Ordner/Laufwerk und ISO): Titel, Kapitel, Sprachen, Export. Playlist-Parser, MKB-/UHD-Erkennung, ISO-Titelliste und Kapitel-Export sind seit 0.3.0 gegen das echte Dateiformat bzw. das libbluray/FFmpeg im Sidecar getestet, aber noch nie gegen eine gekaufte Disc. MakeMKV-Export (Zielordner, Fortschritt, Fehlertexte) ist ohne installiertes MakeMKV nur gegen dessen dokumentiertes Verhalten getestet.
 - **Offen (manuell):** Windows-Benachrichtigung und Auto-Auswerfen im echten Betrieb beobachten.
 - **Offen (manuell):** Qualitätsstufen mit einer echten DVD-Episode prüfen (CRF/CQ-Startwerte ggf. anpassen).
 - **Offen (manuell):** Noch kein echter TMDB-API-Schlüssel – Live-Test der Metadaten ausstehend (`PLATTENBAU_TMDB_KEY` setzen).

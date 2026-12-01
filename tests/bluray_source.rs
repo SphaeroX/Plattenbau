@@ -41,6 +41,27 @@ impl ProcessRunner for EchoProbe {
             .find_map(|a| a.strip_prefix("bluray:"))
             .map(std::path::PathBuf::from)
             .unwrap();
+        if root.is_file() {
+            // An image has no playlist files to echo: FFmpeg lists its
+            // playlists first, then each one is probed.
+            if !args.iter().any(|a| a == "-playlist") {
+                return Ok(ProcessOutput {
+                    exit_code: Some(1),
+                    stderr: "[bluray @ 1] playlist 00800.mpls (0:05:00)\n".into(),
+                    ..Default::default()
+                });
+            }
+            return Ok(ProcessOutput {
+                exit_code: Some(0),
+                stdout: serde_json::json!({
+                    "streams": [],
+                    "format": {"duration": "300.0"},
+                    "chapters": []
+                })
+                .to_string(),
+                ..Default::default()
+            });
+        }
         let bytes = fs::read(
             root.join("BDMV/PLAYLIST")
                 .join(format!("{playlist:05}.mpls")),
@@ -347,6 +368,8 @@ fn analyzing_a_bluray_iso_does_not_inspect_a_file_as_folder() {
         "{:?}",
         a.warnings
     );
+    let numbers: Vec<u32> = a.titles.iter().map(|t| t.number).collect();
+    assert_eq!(numbers, vec![800], "playlists of an image are listed");
 }
 
 #[test]

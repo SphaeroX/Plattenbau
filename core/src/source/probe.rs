@@ -119,6 +119,28 @@ fn non_unknown(v: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
+/// `(stream index, PID)` of every stream that reports an id (`"id": "0x1100"`),
+/// as transport streams do. Empty for unparsable input.
+pub fn stream_pids(json: &str) -> Vec<(u32, u16)> {
+    let Ok(root) = serde_json::from_str::<Value>(json) else {
+        return Vec::new();
+    };
+    root["streams"]
+        .as_array()
+        .map(|streams| {
+            streams
+                .iter()
+                .filter_map(|s| {
+                    let index = s["index"].as_u64()? as u32;
+                    let id = s["id"].as_str()?;
+                    let hex = id.strip_prefix("0x").or_else(|| id.strip_prefix("0X"))?;
+                    Some((index, u16::from_str_radix(hex, 16).ok()?))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 pub fn parse_probe(json: &str) -> Result<ProbeResult, SourceError> {
     let root: Value = serde_json::from_str(json).map_err(|e| SourceError::Json(e.to_string()))?;
     let streams = root["streams"].as_array().cloned().unwrap_or_default();

@@ -91,7 +91,10 @@ fehlende Schlüssel kein Fehler von Plattenbau sind.
 - Lädt libaacs und libbdplus zur Laufzeit per `dlopen`/`LoadLibrary`.
 - FFmpeg-Optionen: `-playlist N`, `-angle N`, `-chapter N`; Eingabe
   `bluray:<Laufwerk|Ordner|ISO>`. Ohne `-playlist` wird die längste Playlist
-  gewählt.
+  gewählt; dabei listet FFmpeg im Log alle Playlists ab drei Minuten als
+  `playlist 00800.mpls (1:23:45)` auf.
+- Hinter `bluray:` sieht FFmpeg einen nackten Transportstrom: **keine
+  Kapitel, keine Sprach-Tags**. Beides steht nur in der Playlist.
 - libbluray führt **keine** BD-J-Menüs aus, wenn kein Java vorhanden ist. Für
   das Rippen ist das unkritisch, für die Playlist-Wahl aber ein Nachteil.
 
@@ -228,7 +231,10 @@ und löscht den Ordner; Abbruch und Fehler löschen ihn ebenfalls, liegen
 gebliebene Arbeitsordner räumt `archive::cleanup_parts` weg. Der Fortschritt
 kommt aus `PRGV:aktuell,gesamt,max` (Gesamtbalken gegen `max`), Fehlertexte aus
 der letzten `MSG`-Zeile, weil makemkvcon im Robot-Modus nichts auf stderr
-schreibt. Komprimierte Profile lesen die gerippte Datei wie
+schreibt. Wird nur ein Teilbereich gebraucht, landet der ungeschnittene Rip
+in `<ziel>.rip.part` und erst der FFmpeg-Schnitt unter dem Zielnamen; ein
+Abbruch beim Schneiden hinterlässt so keine vollständige Datei unter falschem
+Namen. Komprimierte Profile lesen die gerippte Datei wie
 jede andere Quelldatei, ein zusätzliches `backup --decrypt` gibt es noch nicht.
 MakeMKV ist Shareware (Blu-ray-Entschlüsselung kostenpflichtig, Trial zeitweise
 frei, Lizenzstand sichtbar in Statuskarte und Diagnose); es kontaktiert eigene
@@ -345,6 +351,24 @@ KEYDB-Abruf samt Sicherung ein; Task_23 prüft vor der Analyse den Schlüssel
 (Disc-ID, KEYDB, libaacs), probt mit `bluray:` und `-playlist` und meldet fehlende
 Schlüssel als `BlurayProtected` mit Handlungsweg statt als DVD-Fehler.
 
+**Abbilder (ISO):** Ein Abbild lässt sich nicht wie ein Ordner lesen. Die
+Analyse öffnet es einmal ohne `-playlist`, liest die Playlists aus FFmpegs
+Auflistung (`source::parse_bluray_listing`) und prüft jede einzeln. Grenzen:
+nur Playlists ab drei Minuten (so filtert libbluray), keine Disc-ID, keine
+Kapitel und keine Sprachen. Scheitert schon das Öffnen, entscheidet FFmpegs
+Meldung über den Grund (`libaacs can't decrypt` → Schlüssel fehlt,
+`install and configure libaacs` → DLL fehlt, sonst `BlurayImage`).
+
+**Kapitel und Sprachen:** Beim Ordner/Laufwerk bleiben die Kapitel der
+Playlist nach dem Probe erhalten, und Spuren ohne Sprache bekommen die Sprache
+aus der STN-Tabelle über ihre PID (`probe::stream_pids`, als Matroska-Code).
+Die Laufzeit bleibt die gemessene. Beim Export gehen die Kapitel als
+FFMETADATA-Datei `<ziel>.chapters.part` in FFmpeg (`-f ffmetadata -i …`,
+`-map_chapters 1`), bei einem Teilbereich auf dessen Anfang verschoben und
+auf dessen Länge gekürzt; die Eingabe steht vor `-t`, sonst würde `-t` die
+Metadaten statt der Ausgabe begrenzen. Die Datei existiert nur während des
+Laufs.
+
 **Hintergrund-Entschlüsseler (Task_31):** `bluray::decrypter` erkennt AnyDVD,
 Passkey, Xreveal und DVDFab über `tasklist`; `BlurayStatus.decrypters` und ein
 Hinweis zeigen den Zustand, `DiscStatus.disc_inf` markiert eine fremde
@@ -388,9 +412,15 @@ kann Klötzchen liefern – die Warnung ist deshalb Pflicht.
 **Verschleierung (Task_25):** `bluray::obfuscation` gruppiert Playlists mit
 Laufzeit ±1 s und mindestens 50 % gegenseitiger Segmentüberlappung; ab fünf
 Playlists gilt eine Gruppe als verdächtig. Quellen in dieser Reihenfolge:
-manuelle Wahl (Override), `disc.inf` (`playlists=`), `PlayPL`-Sprünge aus
+manuelle Wahl (Override), `disc.inf` (`playlists=`), `PlayPL`-Befehle aus
 `MovieObject.bdmv`, zuletzt eine Heuristik auf monotone Clip-Reihenfolge, wenige
-Wiederholungen, viele unterschiedliche Clips und Audiospuren. Bestätigte Quellen
+Wiederholungen, viele unterschiedliche Clips und Audiospuren. Die Befehle
+werden im echten HDMV-Aufbau gelesen (12 Byte je Befehl: Gruppe BRANCH,
+Untergruppe PLAY, Option PlayPL/PlayPL_PI/PlayPL_PM, Playlist als
+Immediate-Operand; wie libbluray `mobj_parse.c`). Ein Befehl zählt nur, wenn er
+auf eine Playlist der verdächtigen Gruppe zeigt: Menücode startet auch Logos
+und Trailer, das sagt nichts über die richtige Fassung. Eine einzelne Playlist
+ist nie eine Gruppe. Bestätigte Quellen
 markieren den Treffer `confirmed`, die Heuristik `suspected` **mit** Warnung
 „bitte prüfen“; alle Alternativen bleiben sichtbar, aber abgewählt und
 `alternative`. Overrides liegen als `{disc_id: playlist}` in

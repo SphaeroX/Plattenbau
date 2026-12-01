@@ -51,11 +51,97 @@ pub(crate) fn base_args() -> [&'static str; 8] {
     ]
 }
 
+/// Escape a value for an FFMETADATA file (`=`, `;`, `#`, `\` and line breaks).
+fn ffmetadata_escape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        if matches!(c, '=' | ';' | '#' | '\\' | '\n') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The title's chapters as an FFMETADATA file, relative to `range` when only
+/// a part is exported (shifted to its start, clipped to its length). `None`
+/// when no chapter is left.
+pub fn chapter_metadata(title: &Title, range: Option<(f64, f64)>) -> Option<String> {
+    let (from, to) = range.unwrap_or((0.0, f64::INFINITY));
+    let mut text = String::from(";FFMETADATA1\n");
+    let mut count = 0;
+    for c in &title.chapters {
+        let start = c.start_secs.max(from);
+        let end = c.end_secs.min(to);
+        if end <= start {
+            continue;
+        }
+        count += 1;
+        let ms = |secs: f64| ((secs - from) * 1000.0).round() as u64;
+        text.push_str(&format!(
+            "[CHAPTER]\nTIMEBASE=1/1000\nSTART={}\nEND={}\n",
+            ms(start),
+            ms(end)
+        ));
+        if let Some(name) = c.title.as_deref().filter(|n| !n.is_empty()) {
+            text.push_str(&format!("title={}\n", ffmetadata_escape(name)));
+        }
+    }
+    (count > 0).then_some(text)
+}
+
+/// Where the chapters of an export wait for FFmpeg: `<output>.chapters.part`.
+/// It ends in `.part`, so a crash leaves nothing that looks like a result.
+fn chapter_file(output: &Path) -> PathBuf {
+    let mut s = output.as_os_str().to_owned();
+    s.push(".chapters");
+    crate::archive::part_path(Path::new(&s))
+}
+
+/// The chapter file a command for this title reads, if it needs one.
+///
+/// FFmpeg reads a disc through `bluray:` as a bare transport stream without
+/// chapters; they are known from the playlist only. Every other source brings
+/// its own chapters.
+pub(crate) fn chapter_input(
+    title: &Title,
+    range: Option<(f64, f64)>,
+    output: &Path,
+) -> Option<PathBuf> {
+    (matches!(title.input, TitleInput::BlurayTitle { .. })
+        && chapter_metadata(title, range).is_some())
+    .then(|| chapter_file(output))
+}
+
+/// `-map_chapters` source: the metadata input when there is one, else the title.
+pub(crate) fn chapter_source(chapters: Option<&Path>) -> &'static str {
+    if chapters.is_some() { "1" } else { "0" }
+}
+
+/// Write the chapter file the command for `job` reads, run `f`, remove it.
+pub(crate) fn with_chapter_file<T>(
+    job: &ExportJob,
+    f: impl FnOnce() -> Result<T, ExportError>,
+) -> Result<T, ExportError> {
+    let Some(path) = chapter_input(&job.title, job.range, &job.output) else {
+        return f();
+    };
+    let text = chapter_metadata(&job.title, job.range).unwrap_or_default();
+    std::fs::write(&path, text)
+        .map_err(|e| ExportError::Target(format!("{}: {e}", path.display())))?;
+    let result = f();
+    let _ = std::fs::remove_file(&path);
+    result
+}
+
 /// Input arguments including an optional seek range (input-side `-ss` for speed).
+/// `chapters` adds the metadata input right behind the title, i.e. before the
+/// duration limit: `-t` only limits the output when it follows the last input.
 pub(crate) fn input_with_range(
     title: &Title,
     range: Option<(f64, f64)>,
     ffmpeg: &Path,
+    chapters: Option<&Path>,
 ) -> CommandSpec {
     let mut c = CommandSpec::new("");
     if matches!(title.input, TitleInput::DvdTitle { .. }) {
@@ -77,11 +163,20 @@ pub(crate) fn input_with_range(
         c = c.args(input[..i_pos].iter().cloned());
         c = c.args(["-ss".to_string(), format!("{start:.3}")]);
         c = c.args(input[i_pos..].iter().cloned());
+        c = chapter_input_args(c, chapters);
         c = c.args(["-t".to_string(), format!("{:.3}", (end - start).max(0.0))]);
     } else {
         c = c.args(title.input.input_args(true));
+        c = chapter_input_args(c, chapters);
     }
     c
+}
+
+fn chapter_input_args(c: CommandSpec, chapters: Option<&Path>) -> CommandSpec {
+    match chapters {
+        Some(file) => c.args(["-f", "ffmetadata", "-i"]).arg(file.as_os_str()),
+        None => c,
+    }
 }
 
 /// Lossless copy of video, all audio and subtitles plus chapters into MKV.
@@ -91,11 +186,19 @@ pub fn remux_command(
     output: &Path,
     range: Option<(f64, f64)>,
 ) -> CommandSpec {
+    let chapters = chapter_input(title, range, output);
     CommandSpec::new(ffmpeg)
         .args(base_args())
-        .merge(input_with_range(title, range, ffmpeg))
+        .merge(input_with_range(title, range, ffmpeg, chapters.as_deref()))
         .args(stream_args(title))
-        .args(["-map_chapters", "0", "-c", "copy", "-f", "matroska"])
+        .args([
+            "-map_chapters",
+            chapter_source(chapters.as_deref()),
+            "-c",
+            "copy",
+            "-f",
+            "matroska",
+        ])
         .arg(output.as_os_str())
 }
 
@@ -377,13 +480,14 @@ fn ripped_file(dir: &Path) -> Option<PathBuf> {
         .max_by_key(|p| p.metadata().map(|m| m.len()).unwrap_or(0))
 }
 
-/// Rip one title through MakeMKV, rename on success.
+/// Rip one title through MakeMKV into `target`, rename on success.
 ///
 /// `makemkvcon mkv` takes a destination folder, not a file: the work folder is
-/// `<output>.part`, and the single title written there becomes `output`.
+/// `<target>.part`, and the single title written there becomes `target`.
 fn rip_with_makemkv(
     runner: &dyn ProcessRunner,
     job: &ExportJob,
+    target: &Path,
     mut on_progress: ProgressSink,
     cancel: CancelToken,
 ) -> Result<(), ExportError> {
@@ -395,13 +499,13 @@ fn rip_with_makemkv(
     else {
         return Ok(());
     };
-    if let Some(dir) = job.output.parent()
+    if let Some(dir) = target.parent()
         && !dir.as_os_str().is_empty()
         && !dir.is_dir()
     {
         return Err(ExportError::Target(dir.display().to_string()));
     }
-    let part = crate::archive::part_path(&job.output);
+    let part = crate::archive::part_path(target);
     remove_part(&part);
     std::fs::create_dir_all(&part)
         .map_err(|e| ExportError::Target(format!("{}: {e}", part.display())))?;
@@ -462,13 +566,57 @@ fn rip_with_makemkv(
             "MakeMKV hat keine Datei erzeugt.".into(),
         ));
     };
-    if job.output.exists() {
-        let _ = std::fs::remove_file(&job.output);
+    if target.exists() {
+        let _ = std::fs::remove_file(target);
     }
-    let renamed = std::fs::rename(&ripped, &job.output)
-        .map_err(|e| ExportError::Target(format!("{}: {e}", job.output.display())));
+    let renamed = std::fs::rename(&ripped, target)
+        .map_err(|e| ExportError::Target(format!("{}: {e}", target.display())));
     remove_part(&part);
     renamed
+}
+
+/// Where the uncut rip waits for FFmpeg. It ends in `.part`, so a crash
+/// leaves nothing that looks like a finished title.
+fn raw_rip_path(output: &Path) -> PathBuf {
+    let mut s = output.as_os_str().to_owned();
+    s.push(".rip");
+    crate::archive::part_path(Path::new(&s))
+}
+
+/// Builds the FFmpeg call for one title: binary, title, output, range.
+type TitleCommand = fn(&Path, &Title, &Path, Option<(f64, f64)>) -> CommandSpec;
+
+/// Export a MakeMKV title: rip it, and cut it with FFmpeg when only a range
+/// is wanted. `command` builds that FFmpeg call (remux or staging).
+fn export_makemkv(
+    runner: &dyn ProcessRunner,
+    ffmpeg: &Path,
+    job: &ExportJob,
+    on_progress: ProgressSink,
+    cancel: CancelToken,
+    command: TitleCommand,
+) -> Result<(), ExportError> {
+    let sink = std::sync::Arc::new(std::sync::Mutex::new(on_progress));
+    if job.range.is_none() {
+        return rip_with_makemkv(runner, job, &job.output, shared_sink(sink), cancel);
+    }
+    // The uncut rip never gets the final name: a failed or cancelled cut
+    // would leave a whole title where only a part of it was asked for.
+    let raw = raw_rip_path(&job.output);
+    rip_with_makemkv(runner, job, &raw, shared_sink(sink.clone()), cancel.clone())?;
+    let mut title = job.title.clone();
+    title.input = TitleInput::File { path: raw.clone() };
+    let cmd = command(ffmpeg, &title, &job.output, job.range);
+    let result = run_ffmpeg_with_progress(
+        runner,
+        &cmd,
+        &job.output,
+        job.duration_secs(),
+        shared_sink(sink),
+        cancel,
+    );
+    remove_part(&raw);
+    result
 }
 
 /// Lossless export of one job.
@@ -480,34 +628,19 @@ pub fn run_export(
     cancel: CancelToken,
 ) -> Result<(), ExportError> {
     if matches!(job.title.input, TitleInput::MakeMkvTitle { .. }) {
-        let sink = std::sync::Arc::new(std::sync::Mutex::new(on_progress));
-        rip_with_makemkv(runner, job, shared_sink(sink.clone()), cancel)?;
-        if job.range.is_none() {
-            return Ok(());
-        }
-        let mut title = job.title.clone();
-        title.input = TitleInput::File {
-            path: job.output.clone(),
-        };
-        let cmd = remux_command(ffmpeg, &title, &job.output, job.range);
-        return run_ffmpeg_with_progress(
+        return export_makemkv(runner, ffmpeg, job, on_progress, cancel, remux_command);
+    }
+    let cmd = remux_command(ffmpeg, &job.title, &job.output, job.range);
+    with_chapter_file(job, || {
+        run_ffmpeg_with_progress(
             runner,
             &cmd,
             &job.output,
             job.duration_secs(),
-            shared_sink(sink),
-            CancelToken::new(),
-        );
-    }
-    let cmd = remux_command(ffmpeg, &job.title, &job.output, job.range);
-    run_ffmpeg_with_progress(
-        runner,
-        &cmd,
-        &job.output,
-        job.duration_secs(),
-        on_progress,
-        cancel,
-    )
+            on_progress,
+            cancel,
+        )
+    })
 }
 
 /// Lossless copy of *all* streams in their original order (`-map 0`) – used to read a
@@ -518,14 +651,15 @@ pub fn stage_command(
     output: &Path,
     range: Option<(f64, f64)>,
 ) -> CommandSpec {
+    let chapters = chapter_input(title, range, output);
     CommandSpec::new(ffmpeg)
         .args(base_args())
-        .merge(input_with_range(title, range, ffmpeg))
+        .merge(input_with_range(title, range, ffmpeg, chapters.as_deref()))
         .args([
             "-map",
             "0",
             "-map_chapters",
-            "0",
+            chapter_source(chapters.as_deref()),
             "-c",
             "copy",
             "-f",
@@ -543,32 +677,17 @@ pub fn run_stage(
     cancel: CancelToken,
 ) -> Result<(), ExportError> {
     if matches!(job.title.input, TitleInput::MakeMkvTitle { .. }) {
-        let sink = std::sync::Arc::new(std::sync::Mutex::new(on_progress));
-        rip_with_makemkv(runner, job, shared_sink(sink.clone()), cancel)?;
-        if job.range.is_none() {
-            return Ok(());
-        }
-        let mut title = job.title.clone();
-        title.input = TitleInput::File {
-            path: job.output.clone(),
-        };
-        let cmd = stage_command(ffmpeg, &title, &job.output, job.range);
-        return run_ffmpeg_with_progress(
+        return export_makemkv(runner, ffmpeg, job, on_progress, cancel, stage_command);
+    }
+    let cmd = stage_command(ffmpeg, &job.title, &job.output, job.range);
+    with_chapter_file(job, || {
+        run_ffmpeg_with_progress(
             runner,
             &cmd,
             &job.output,
             job.duration_secs(),
-            shared_sink(sink),
-            CancelToken::new(),
-        );
-    }
-    let cmd = stage_command(ffmpeg, &job.title, &job.output, job.range);
-    run_ffmpeg_with_progress(
-        runner,
-        &cmd,
-        &job.output,
-        job.duration_secs(),
-        on_progress,
-        cancel,
-    )
+            on_progress,
+            cancel,
+        )
+    })
 }

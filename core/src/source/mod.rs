@@ -14,7 +14,8 @@ use crate::process::{CancelToken, ProcessError, ProcessRunner};
 
 pub use flags::{FlagRules, flag_titles};
 pub use probe::{
-    ProbeResult, normalize_lang, parse_probe, probe_command, probe_command_css, probe_command_retry,
+    ProbeResult, normalize_lang, parse_probe, probe_command, probe_command_css,
+    probe_command_retry, stream_pids,
 };
 
 /// Highest title number a DVD can have.
@@ -51,6 +52,8 @@ pub enum SourceError {
     },
     #[error("MakeMKV: {0}")]
     Makemkv(String),
+    #[error("Das Blu-ray-Abbild konnte nicht geöffnet werden: {0}")]
+    BlurayImage(String),
     #[error(transparent)]
     Process(#[from] ProcessError),
     #[error("Dateifehler: {0}")]
@@ -620,6 +623,12 @@ fn protection_reason(stderr: &str) -> BlurayProtectionReason {
     let s = stderr.to_lowercase();
     if s.contains("revoked") || s.contains("host cert") {
         BlurayProtectionReason::HostCertRevoked
+    } else if s.contains("install and configure libaacs") {
+        // FFmpeg's own wording when libbluray could not load libaacs.
+        BlurayProtectionReason::AacsUnavailable
+    } else if s.contains("libaacs can't decrypt") {
+        // libaacs is there but has no key for this disc.
+        BlurayProtectionReason::MissingKey
     } else if s.contains("bus encryption") || s.contains("bus_encryption") {
         BlurayProtectionReason::BusEncryption
     } else if s.contains("bd+") || s.contains("bdplus") || s.contains("bdsvm") {
@@ -629,11 +638,20 @@ fn protection_reason(stderr: &str) -> BlurayProtectionReason {
     }
 }
 
+/// Language per PID from the playlist's stream table.
+type PlaylistLangs = Vec<(u16, String)>;
+
 /// Probe one Blu-ray playlist; AACS errors are retried exactly once.
+///
+/// FFmpeg sees a bare transport stream behind `bluray:`: no chapters and no
+/// language tags. The chapters of the playlist are kept, and streams without
+/// a language get the one the playlist names for their PID. The length stays
+/// the probed one: a playlist can claim more than its streams hold.
 fn probe_bluray_title(
     runner: &dyn ProcessRunner,
     ffprobe: &Path,
     base: Title,
+    langs: &[(u16, String)],
 ) -> Result<Title, (u32, SourceError, BlurayProtectionReason)> {
     let number = base.number;
     let input = base.input.clone();
@@ -655,6 +673,25 @@ fn probe_bluray_title(
             let p = parse_probe(&out.stdout)
                 .map_err(|e| (number, e, BlurayProtectionReason::Generic))?;
             let mut title = Title::from_probe(number, input, p);
+            if title.chapters.is_empty() {
+                title.chapters = base.chapters;
+            }
+            let pids = stream_pids(&out.stdout);
+            let playlist_lang = |index: u32| {
+                let (_, pid) = pids.iter().find(|(i, _)| *i == index)?;
+                let (_, lang) = langs.iter().find(|(p, _)| p == pid)?;
+                Some(normalize_lang(Some(lang))).filter(|l| l != "und")
+            };
+            for a in title.audio.iter_mut().filter(|a| a.lang == "und") {
+                if let Some(lang) = playlist_lang(a.stream_index) {
+                    a.lang = lang;
+                }
+            }
+            for sub in title.subtitles.iter_mut().filter(|s| s.lang == "und") {
+                if let Some(lang) = playlist_lang(sub.stream_index) {
+                    sub.lang = lang;
+                }
+            }
             title.bluray = base.bluray;
             title.needs_key = false;
             title.bdplus_risk = base.bdplus_risk;
@@ -933,6 +970,9 @@ fn display_name(path: &Path) -> String {
 }
 
 /// Enumerate `BDMV/PLAYLIST/*.mpls` into titles, without any decryption.
+///
+/// Returns the stream languages of each playlist (by playlist number), which
+/// the probe cannot see.
 fn read_bluray_titles(
     root: &Path,
     titles: &mut Vec<Title>,
@@ -940,13 +980,14 @@ fn read_bluray_titles(
     unreadable: &mut Vec<UnreadableTitle>,
     progress: &mut dyn FnMut(u32, u32),
     cancel: &CancelToken,
-) -> Result<(), SourceError> {
+) -> Result<std::collections::HashMap<u32, PlaylistLangs>, SourceError> {
     use crate::bluray::mpls::Mpls;
 
+    let mut langs = std::collections::HashMap::new();
     let dir = root.join(crate::bluray::PLAYLIST_DIR);
     if !dir.is_dir() {
         warnings.push("Keine Playlist-Daten gefunden – Titel folgen nach dem Öffnen.".into());
-        return Ok(());
+        return Ok(langs);
     }
     let mut files: Vec<(u32, PathBuf)> = std::fs::read_dir(&dir)?
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -982,11 +1023,140 @@ fn read_bluray_titles(
                     reason: format!("Playlist nicht lesbar: {reason}"),
                 });
             }
-            Ok(p) => titles.push(bluray_title(*number, root, p)),
+            Ok(p) => {
+                // Every playitem repeats the table; the first one names the streams.
+                let table: PlaylistLangs = p
+                    .playitems
+                    .first()
+                    .map(|item| {
+                        item.streams
+                            .iter()
+                            .map(|s| (s.pid, s.lang.clone()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                langs.insert(*number, table);
+                titles.push(bluray_title(*number, root, p));
+            }
         }
         progress(i as u32 + 1, total);
     }
-    Ok(())
+    Ok(langs)
+}
+
+/// Playlists FFmpeg lists when it opens a disc without `-playlist`, as
+/// `(number, seconds)` in listing order. The lines look like
+/// `[bluray @ 0x…] playlist 00800.mpls (1:23:45)`; libbluray only reports
+/// playlists of three minutes and more and skips repeats.
+pub fn parse_bluray_listing(stderr: &str) -> Vec<(u32, f64)> {
+    let mut listed: Vec<(u32, f64)> = Vec::new();
+    for line in stderr.lines() {
+        let Some((_, rest)) = line.split_once("] playlist ") else {
+            continue;
+        };
+        let Some((name, time)) = rest.split_once(".mpls (") else {
+            continue;
+        };
+        let Ok(number) = name.trim().parse::<u32>() else {
+            continue;
+        };
+        let parts: Vec<&str> = time.trim_end().trim_end_matches(')').split(':').collect();
+        let [h, m, sec] = parts.as_slice() else {
+            continue;
+        };
+        let (Ok(h), Ok(m), Ok(sec)) = (h.parse::<f64>(), m.parse::<f64>(), sec.parse::<f64>())
+        else {
+            continue;
+        };
+        if !listed.iter().any(|(n, _)| *n == number) {
+            listed.push((number, h * 3600.0 + m * 60.0 + sec));
+        }
+    }
+    listed
+}
+
+/// What an image yielded: readable titles, titles that failed, notes on them.
+struct ImageTitles {
+    titles: Vec<Title>,
+    unreadable: Vec<UnreadableTitle>,
+    warnings: Vec<String>,
+}
+
+/// Titles of a Blu-ray image. The image cannot be read like a folder, so the
+/// playlists come from FFmpeg's listing and every one is probed.
+fn read_bluray_image(
+    runner: &dyn ProcessRunner,
+    ffprobe: &Path,
+    image: &Path,
+    progress: &mut dyn FnMut(u32, u32),
+    cancel: &CancelToken,
+) -> Result<ImageTitles, SourceError> {
+    let mut titles = Vec::new();
+    let mut unreadable = Vec::new();
+    let mut warnings = Vec::new();
+    let mut url = OsString::from("bluray:");
+    url.push(image);
+    let command = crate::bluray::aacs::with_support(
+        crate::process::CommandSpec::new(ffprobe)
+            .args(["-hide_banner", "-v", "info"])
+            .arg(url),
+        ffprobe,
+    );
+    // Opening ends with an error when no stream is asked for; only the log counts.
+    let out = runner.run(&command)?;
+    let listed = parse_bluray_listing(&out.stderr);
+    if listed.is_empty() {
+        return Err(if looks_copy_protected(&out.stderr) {
+            SourceError::BlurayProtected {
+                disc_id: None,
+                reason: protection_reason(&out.stderr),
+            }
+        } else {
+            SourceError::BlurayImage(crate::bluray::aacs::last_error(&out.stderr))
+        });
+    }
+    let total = listed.len() as u32;
+    let mut first_reason = None;
+    for (i, (playlist, duration)) in listed.into_iter().enumerate() {
+        if cancel.is_cancelled() {
+            return Err(SourceError::Cancelled);
+        }
+        let mut base = Title::empty(
+            playlist,
+            TitleInput::BlurayTitle {
+                path: image.to_path_buf(),
+                playlist,
+            },
+        );
+        base.duration_secs = duration;
+        match probe_bluray_title(runner, ffprobe, base, &[]) {
+            Ok(t) => titles.push(t),
+            Err((number, e, reason)) => {
+                first_reason.get_or_insert(reason);
+                warnings.push(format!(
+                    "Titel {number}: {}",
+                    bluray_protected_message(None, &reason)
+                ));
+                unreadable.push(UnreadableTitle {
+                    number,
+                    name: format!("Playlist {number:05}"),
+                    reason: unreadable_reason(&e),
+                });
+            }
+        }
+        progress(i as u32 + 1, total);
+    }
+    if titles.is_empty() {
+        return Err(SourceError::BlurayProtected {
+            disc_id: None,
+            reason: first_reason.unwrap_or(BlurayProtectionReason::Generic),
+        });
+    }
+    Ok(ImageTitles {
+        titles,
+        unreadable,
+        warnings,
+    })
 }
 
 fn bluray_title(number: u32, root: &Path, p: crate::bluray::mpls::Mpls) -> Title {
@@ -1174,7 +1344,18 @@ pub fn analyze_source_options(
         if matches!(kind, SourceKind::BlurayIso { .. }) {
             warnings
                 .push("ISO: AACS/BD+ lassen sich erst beim Öffnen des Images feststellen.".into());
-            warnings.push("ISO: Titel erscheinen nach dem ersten Öffnen über FFmpeg.".into());
+            warnings.push(
+                "ISO: Aufgelistet werden nur Playlists ab drei Minuten Laufzeit; Kapitel und Sprachen kennt nur der Disc-Ordner."
+                    .into(),
+            );
+            let image = read_bluray_image(runner, ffprobe, root, progress, cancel)?;
+            titles = image.titles;
+            unreadable = image.unreadable;
+            warnings.extend(image.warnings);
+            flag_titles(&mut titles, rules);
+            for t in &titles {
+                warnings.extend(crate::encode::uhd_warnings(t));
+            }
         } else {
             let info = crate::bluray::inspect(root);
             mkb_version = info.mkb_version;
@@ -1216,7 +1397,7 @@ pub fn analyze_source_options(
                 }
                 uhd_info = Some(u);
             }
-            read_bluray_titles(
+            let playlist_langs = read_bluray_titles(
                 root,
                 &mut titles,
                 &mut warnings,
@@ -1289,7 +1470,11 @@ pub fn analyze_source_options(
                         reason: text,
                     });
                 } else {
-                    match probe_bluray_title(runner, ffprobe, title) {
+                    let langs = playlist_langs
+                        .get(&title.number)
+                        .map(Vec::as_slice)
+                        .unwrap_or_default();
+                    match probe_bluray_title(runner, ffprobe, title, langs) {
                         Ok(t) => titles.push(t),
                         Err((number, e, reason)) => {
                             first_reason.get_or_insert(reason);

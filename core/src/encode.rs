@@ -295,9 +295,10 @@ pub fn encode_command(
     adjusted.tracks = Some(sel);
     let mut maps = stream_args(&adjusted);
 
+    let chapters = crate::export::chapter_input(title, range, output);
     let mut c = CommandSpec::new(ffmpeg)
         .args(base_args())
-        .merge(input_with_range(title, range, ffmpeg));
+        .merge(input_with_range(title, range, ffmpeg, chapters.as_deref()));
     if let Some(b) = burn {
         let chain = if filters.is_empty() {
             String::new()
@@ -314,14 +315,20 @@ pub fn encode_command(
     } else if !filters.is_empty() {
         c = c.args(["-vf".to_string(), filters.join(",")]);
     }
-    c = c.args(maps).args(["-map_chapters", "0"]).args(video_params(
-        encoder,
-        profile.quality,
-        title
-            .video
-            .as_ref()
-            .is_some_and(|v| v.width >= 3840 && v.height >= 2160),
-    ));
+    c = c
+        .args(maps)
+        .args([
+            "-map_chapters",
+            crate::export::chapter_source(chapters.as_deref()),
+        ])
+        .args(video_params(
+            encoder,
+            profile.quality,
+            title
+                .video
+                .as_ref()
+                .is_some_and(|v| v.width >= 3840 && v.height >= 2160),
+        ));
     match profile.container {
         Container::Mkv => c.args(["-c:a", "copy", "-c:s", "copy", "-f", "matroska"]),
         Container::Mp4 => {
@@ -405,14 +412,16 @@ pub fn run_encode(
     cancel: CancelToken,
 ) -> Result<(), ExportError> {
     let cmd = encode_command(ffmpeg, &job.title, &job.output, job.range, profile, encoder);
-    run_ffmpeg_with_progress(
-        runner,
-        &cmd,
-        &job.output,
-        job.duration_secs(),
-        on_progress,
-        cancel,
-    )
+    crate::export::with_chapter_file(job, || {
+        run_ffmpeg_with_progress(
+            runner,
+            &cmd,
+            &job.output,
+            job.duration_secs(),
+            on_progress,
+            cancel,
+        )
+    })
 }
 
 impl Default for OutputProfile {
