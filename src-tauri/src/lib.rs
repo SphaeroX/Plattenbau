@@ -396,10 +396,11 @@ fn run_jobs(
     let count = jobs.len();
     let mut files = Vec::new();
     for (index, job) in jobs.into_iter().enumerate() {
-        if let Some(dir) = job.output.parent() {
-            std::fs::create_dir_all(dir)
-                .map_err(|e| format!("Ordner {} kann nicht angelegt werden: {e}", dir.display()))?;
-        }
+        let created = match job.output.parent() {
+            Some(dir) => archive::create_dirs(dir)
+                .map_err(|e| format!("Ordner {} kann nicht angelegt werden: {e}", dir.display()))?,
+            None => Vec::new(),
+        };
         let title_number = job.title.number;
         let app2 = app.clone();
         let sink: export::ProgressSink = Box::new(move |u| {
@@ -428,7 +429,11 @@ fn run_jobs(
             ),
             None => export::run_export(&SystemRunner, ffmpeg, &job, sink, token.clone()),
         }
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            // Nothing was archived: do not leave the empty folders behind.
+            archive::remove_empty_dirs(&created);
+            e.to_string()
+        })?;
         files.push(job.output.display().to_string());
     }
     Ok(ExportResult {
@@ -444,6 +449,7 @@ async fn export_titles(
     state: State<'_, AppState>,
     request: ExportRequest,
 ) -> Result<ExportResult, String> {
+    archive::require_target_root(Path::new(&request.target_dir)).map_err(|e| e.to_string())?;
     let paths = ffmpeg_paths()?;
     let token = new_token(&state.export_cancel)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -553,6 +559,7 @@ async fn export_plan(
     meta: State<'_, meta::MetaState>,
     request: PlanExportRequest,
 ) -> Result<ExportResult, String> {
+    archive::require_target_root(Path::new(&request.target_dir)).map_err(|e| e.to_string())?;
     let paths = ffmpeg_paths()?;
     let naming = meta.load_settings()?.naming;
     let http = meta.http();
@@ -652,6 +659,7 @@ fn queue_add(
 ) -> Result<u64, String> {
     let naming = meta.load_settings()?.naming;
     let r = request.export;
+    archive::require_target_root(Path::new(&r.target_dir)).map_err(|e| e.to_string())?;
     let targets = plan_targets(
         &r.plan,
         &r.target_dir,

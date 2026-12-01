@@ -219,3 +219,46 @@ fn finished_jobs_write_a_checksum_manifest_and_a_log() {
     assert!(plattenbau_core::archive::verify_archive(&root).is_empty());
     assert!(!plattenbau_core::archive::part_path(&out).exists());
 }
+
+/// A job that fails must not leave the empty folders it created behind.
+#[test]
+fn a_failed_job_leaves_no_empty_folders() {
+    let root = common::scratch_dir("queue-fail-folders");
+    let mut bad = title(common::VideoSpec::default());
+    bad.input = plattenbau_core::source::TitleInput::File {
+        path: root.join("gibt-es-nicht.mkv"),
+    };
+    let output = root
+        .join("Filme")
+        .join("TWO_AND_A_HALF_MEN_YR1_DISC1")
+        .join("film.mkv");
+    let q: &'static Mutex<Queue> = Box::leak(Box::new(Mutex::new(Queue {
+        jobs: vec![Job::new(
+            1,
+            "kaputt".into(),
+            false,
+            vec![JobItem {
+                title: bad,
+                range: None,
+                output,
+                episode: None,
+            }],
+            None,
+            None,
+        )],
+        paused: false,
+    })));
+    let exec = FfmpegExecutor {
+        runner: Box::new(SystemRunner),
+        ffmpeg: common::ffmpeg_paths().ffmpeg,
+        encoder: "libx265".into(),
+        work_root: root.join("work"),
+        http: None,
+    };
+    run_until_idle(q, &exec, 1);
+    assert_eq!(q.lock().unwrap().jobs[0].status, JobStatus::Failed);
+    assert!(
+        !root.join("Filme").exists(),
+        "empty folders were left behind"
+    );
+}

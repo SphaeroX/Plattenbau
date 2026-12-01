@@ -68,6 +68,54 @@ pub enum SpaceError {
     Unknown(String),
 }
 
+#[derive(Debug, Error, PartialEq)]
+pub enum TargetError {
+    #[error("Es ist kein Archiv-Ordner gewählt.")]
+    NotChosen,
+    #[error(
+        "Der Archiv-Ordner „{0}“ existiert nicht. Ist die richtige Festplatte angeschlossen? Bitte den Ordner unter „Neue Disc“ neu wählen."
+    )]
+    Missing(String),
+}
+
+/// The archive root has to exist already. It is remembered between sessions,
+/// and another drive can get the same letter: creating it silently would
+/// rebuild a path from the old drive on the new one.
+pub fn require_target_root(root: &Path) -> Result<(), TargetError> {
+    if root.as_os_str().is_empty() {
+        return Err(TargetError::NotChosen);
+    }
+    if root.is_dir() {
+        Ok(())
+    } else {
+        Err(TargetError::Missing(root.display().to_string()))
+    }
+}
+
+/// Create `dir` with its missing parents. Returns the folders that were new,
+/// outermost first, so a failed run can take them away again.
+pub fn create_dirs(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut created: Vec<PathBuf> = dir
+        .ancestors()
+        .take_while(|p| !p.as_os_str().is_empty() && !p.exists())
+        .map(Path::to_path_buf)
+        .collect();
+    created.reverse();
+    std::fs::create_dir_all(dir)?;
+    Ok(created)
+}
+
+/// Remove the folders of [`create_dirs`] that are still empty, innermost
+/// first. A folder that holds anything stays, and so do its parents.
+pub fn remove_empty_dirs(created: &[PathBuf]) {
+    for dir in created.iter().rev() {
+        // `remove_dir` refuses a folder that is not empty.
+        if std::fs::remove_dir(dir).is_err() {
+            break;
+        }
+    }
+}
+
 /// Ok if `needed_mb` plus reserve fit on the volume of `target`.
 pub fn check_space(disk: &dyn DiskSpace, target: &Path, needed_mb: f64) -> Result<(), SpaceError> {
     let free = disk

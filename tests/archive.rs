@@ -203,3 +203,64 @@ fn cleanup_removes_leftover_part_folders() {
     assert!(!work.exists());
     assert!(season.join("Fertig.mkv").is_file());
 }
+
+/// The archive folder is remembered between sessions. On another drive with
+/// the same letter it does not exist; the app must say so instead of
+/// recreating the whole path there.
+#[test]
+fn a_missing_archive_root_is_refused() {
+    use plattenbau_core::archive::{TargetError, require_target_root};
+
+    let d = common::scratch_dir("archive-root");
+    assert_eq!(require_target_root(&d), Ok(()));
+
+    let gone = d.join("Ripp DVD").join("Serie").join("Disc 9");
+    let err = require_target_root(&gone).unwrap_err();
+    assert!(matches!(err, TargetError::Missing(_)), "{err:?}");
+    let text = err.to_string();
+    assert!(text.contains("existiert nicht"), "{text}");
+    assert!(text.contains("Disc 9"), "{text}");
+    assert!(!gone.exists(), "checking must not create anything");
+
+    std::fs::write(d.join("datei.txt"), b"x").unwrap();
+    assert!(matches!(
+        require_target_root(&d.join("datei.txt")),
+        Err(TargetError::Missing(_))
+    ));
+    assert_eq!(
+        require_target_root(std::path::Path::new("")),
+        Err(TargetError::NotChosen)
+    );
+}
+
+#[test]
+fn new_folders_are_reported_and_removed_again_while_empty() {
+    use plattenbau_core::archive::{create_dirs, remove_empty_dirs};
+
+    let root = common::scratch_dir("archive-create-dirs");
+    std::fs::create_dir_all(root.join("Serien")).unwrap();
+    let season = root.join("Serien").join("Serie (2005)").join("Season 01");
+
+    let created = create_dirs(&season).unwrap();
+    assert_eq!(
+        created,
+        vec![root.join("Serien").join("Serie (2005)"), season.clone()],
+        "only folders that did not exist, outermost first"
+    );
+    assert_eq!(
+        create_dirs(&season).unwrap(),
+        Vec::<std::path::PathBuf>::new()
+    );
+
+    // Nothing was written: both go, the folder that was there before stays.
+    remove_empty_dirs(&created);
+    assert!(!root.join("Serien").join("Serie (2005)").exists());
+    assert!(root.join("Serien").is_dir());
+
+    // A folder that received a file is kept, together with its parents.
+    let created = create_dirs(&season).unwrap();
+    std::fs::write(root.join("Serien/Serie (2005)/tvshow.nfo"), b"x").unwrap();
+    remove_empty_dirs(&created);
+    assert!(!season.exists());
+    assert!(root.join("Serien/Serie (2005)/tvshow.nfo").is_file());
+}

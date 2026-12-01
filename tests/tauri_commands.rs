@@ -33,3 +33,25 @@ fn slow_commands_run_off_the_main_thread() {
         );
     }
 }
+
+/// Every command that writes into the archive checks first that the archive
+/// folder exists; nothing may recreate a remembered path on another drive.
+#[test]
+fn archive_commands_require_an_existing_target_folder() {
+    for name in ["export_titles", "export_plan", "queue_add"] {
+        assert!(
+            body_of(name).contains("require_target_root("),
+            "{name} prüft den Archiv-Ordner nicht"
+        );
+    }
+    // The direct export removes the empty folders of a failed run again.
+    let run_jobs = body_of("run_jobs");
+    assert!(
+        run_jobs.contains("create_dirs("),
+        "run_jobs legt Ordner unverfolgt an"
+    );
+    assert!(
+        run_jobs.contains("remove_empty_dirs("),
+        "run_jobs räumt leere Ordner nicht auf"
+    );
+}

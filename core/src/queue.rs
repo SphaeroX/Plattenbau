@@ -563,15 +563,18 @@ impl JobExecutor for FfmpegExecutor {
             }
             range = None;
         }
-        if let Some(dir) = item.output.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        }
+        let created = match item.output.parent() {
+            Some(dir) => {
+                crate::archive::create_dirs(dir).map_err(|e| format!("{}: {e}", dir.display()))?
+            }
+            None => Vec::new(),
+        };
         let export = ExportJob {
             title,
             output: item.output.clone(),
             range,
         };
-        match &job.profile {
+        let result = match &job.profile {
             Some(p) => crate::encode::run_encode(
                 self.runner.as_ref(),
                 &self.ffmpeg,
@@ -588,8 +591,12 @@ impl JobExecutor for FfmpegExecutor {
                 sink,
                 cancel.clone(),
             ),
+        };
+        if result.is_err() {
+            // Nothing was archived: do not leave the empty folders behind.
+            crate::archive::remove_empty_dirs(&created);
         }
-        .map_err(|e| e.to_string())
+        result.map_err(|e| e.to_string())
     }
 
     fn finish(&self, job: &Job) -> Vec<String> {

@@ -1,7 +1,7 @@
 name: Release
 
 # Neues Release: Version in src-tauri/tauri.conf.json anheben, dann
-#   git tag v0.3.0 && git push origin v0.3.0
+#   git tag v0.3.1 && git push origin v0.3.1
 on:
   push:
     tags: ["v*"]
