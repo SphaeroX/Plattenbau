@@ -33,15 +33,18 @@ impl Request {
 #[derive(Debug, Clone)]
 pub struct Response {
     pub status: u16,
-    pub body: String,
+    pub body: Vec<u8>,
     pub headers: Vec<(String, String)>,
 }
 
 impl Response {
     pub fn json(status: u16, body: impl Into<String>) -> Self {
+        Self::bytes(status, body.into().into_bytes())
+    }
+    pub fn bytes(status: u16, body: Vec<u8>) -> Self {
         Self {
             status,
-            body: body.into(),
+            body,
             headers: vec![],
         }
     }
@@ -124,8 +127,9 @@ impl TestServer {
                         out.push_str(&format!("{k}: {v}\r\n"));
                     }
                     out.push_str("\r\n");
-                    out.push_str(&res.body);
-                    let _ = stream.write_all(out.as_bytes());
+                    let mut bytes = out.into_bytes();
+                    bytes.extend_from_slice(&res.body);
+                    let _ = stream.write_all(&bytes);
                 });
             }
         });

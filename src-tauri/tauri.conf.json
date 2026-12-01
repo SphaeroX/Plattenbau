@@ -46,6 +46,10 @@
       "binaries/FFMPEG-README.txt": "licenses/FFMPEG-README.txt",
       "binaries/libdvdcss-2.dll": "libdvdcss-2.dll",
       "binaries/DVDCSS-LICENSE.txt": "licenses/DVDCSS-LICENSE.txt",
+      "binaries/libaacs.dll": "libaacs.dll",
+      "binaries/libbdplus.dll": "libbdplus.dll",
+      "binaries/AACS-LICENSE.txt": "licenses/AACS-LICENSE.txt",
+      "binaries/BDPLUS-LICENSE.txt": "licenses/BDPLUS-LICENSE.txt",
       "licenses/THIRD_PARTY_LICENSES.txt": "licenses/THIRD_PARTY_LICENSES.txt"
     },
     "windows": {

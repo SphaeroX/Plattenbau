@@ -43,6 +43,7 @@ fn dvd_title(interlaced: bool) -> Title {
         sample_aspect: Some("64:45".into()),
         fps: 25.0,
         interlaced: Some(interlaced),
+        hdr: None,
     });
     t.audio = vec![AudioTrack {
         stream_index: 1,

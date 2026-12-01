@@ -150,9 +150,7 @@ fn analyzes_dvd_folder_using_ifo_title_count_and_reports_progress() {
 
 #[test]
 fn analyzes_iso_by_probing_until_a_title_is_missing() {
-    let d = common::scratch_dir("analyze-iso");
-    let iso = d.join("DISC.iso");
-    std::fs::write(&iso, b"x").unwrap();
+    let iso = common::write_iso_blob("analyze-iso", &[b"VIDEO_TS"]);
     let runner = FakeProbe {
         durations: vec![100.0, 200.0],
         calls: Mutex::new(0),
@@ -171,9 +169,7 @@ fn analyzes_iso_by_probing_until_a_title_is_missing() {
 
 #[test]
 fn cancelled_analysis_stops() {
-    let d = common::scratch_dir("analyze-cancel");
-    let iso = d.join("DISC.iso");
-    std::fs::write(&iso, b"x").unwrap();
+    let iso = common::write_iso_blob("analyze-cancel", &[b"VIDEO_TS"]);
     let runner = FakeProbe {
         durations: vec![100.0; 10],
         calls: Mutex::new(0),

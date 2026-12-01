@@ -47,6 +47,41 @@ impl CssMethod {
     }
 }
 
+/// Extra input options that make libdvdread tolerate damaged sectors.
+pub const FAULT_TOLERANT_ARGS: [&str; 4] =
+    ["-err_detect", "ignore_err", "-fflags", "+discardcorrupt"];
+
+/// One read attempt for a DVD title. Structural damage is handled after the CSS
+/// fallbacks so decryption errors keep their own classification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DvdRetry {
+    Default,
+    Css(CssMethod),
+    FaultTolerant,
+}
+
+impl DvdRetry {
+    /// Attempts in order, after the plain default.
+    pub fn fallbacks() -> [DvdRetry; 3] {
+        [
+            DvdRetry::Css(CssMethod::Key),
+            DvdRetry::Css(CssMethod::Title),
+            DvdRetry::FaultTolerant,
+        ]
+    }
+
+    pub fn css_method(self) -> Option<CssMethod> {
+        match self {
+            DvdRetry::Css(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    pub fn is_fault_tolerant(self) -> bool {
+        self == DvdRetry::FaultTolerant
+    }
+}
+
 /// `DVDCSS_METHOD=<method>` for [`CommandSpec`].
 pub fn env_for(method: CssMethod) -> (OsString, OsString) {
     (METHOD_ENV.into(), method.as_str().into())

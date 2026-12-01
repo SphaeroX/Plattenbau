@@ -31,7 +31,9 @@ fn detects_video_ts_folder_itself() {
 fn detects_iso_file() {
     let d = common::scratch_dir("detect-iso");
     let iso = d.join("DOCTOR_WHO_S1_D1.iso");
-    fs::write(&iso, b"x").unwrap();
+    let mut bytes = vec![0u8; 4096];
+    bytes[100..108].copy_from_slice(b"VIDEO_TS");
+    fs::write(&iso, bytes).unwrap();
     assert_eq!(
         detect_source(&iso).unwrap(),
         SourceKind::DvdIso { path: iso }

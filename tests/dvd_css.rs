@@ -103,9 +103,7 @@ fn dvd_folder(name: &str, titles: u8) -> PathBuf {
 
 #[test]
 fn protected_title_is_retried_with_libdvdcss_fallback_methods() {
-    let d = common::scratch_dir("css-retry");
-    let iso = d.join("DISC.iso");
-    std::fs::write(&iso, b"x").unwrap();
+    let iso = common::write_iso_blob("css-retry", &[b"VIDEO_TS"]);
     let runner = CssProbe::new(vec![], vec![100.0]);
     let a = analyze_source(
         &runner,

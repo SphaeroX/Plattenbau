@@ -10,7 +10,9 @@ export interface FfmpegStatusData {
 }
 
 export type TitleInput =
-  { kind: "dvdTitle"; path: string; title: number } | { kind: "file"; path: string };
+  | { kind: "dvdTitle"; path: string; title: number }
+  | { kind: "blurayTitle"; path: string; playlist: number }
+  | { kind: "file"; path: string };
 
 export interface Chapter {
   startSecs: number;
@@ -61,6 +63,105 @@ export interface Title {
   tracks?: TrackSelection | null;
   /** libdvdcss method that succeeded for this title (`null` = default). */
   cssMethod?: "key" | "title" | null;
+  /** Playlist facts (Blu-ray only). */
+  bluray?: BlurayTitleInfo | null;
+  /** Key missing: no stream can be read yet. */
+  needsKey?: boolean;
+  /** BD+ without VM/tables: picture errors possible. */
+  bdplusRisk?: boolean;
+  /** Obfuscation role of this playlist. */
+  obfuscation?: "confirmed" | "suspected" | "alternative" | null;
+  /** DVD structural protection: gaps possible. */
+  structuralRisk?: boolean;
+  /** MakeMKV facts (optional backend). */
+  makemkv?: MakemkvTitleInfo | null;
+  /** Read via raw segments from a background decrypter. */
+  transparent?: boolean;
+}
+
+/** Mirrors `plattenbau_core::source::MakemkvTitleInfo`. */
+export interface MakemkvTitleInfo {
+  name: string | null;
+  sizeBytes: number;
+  source: string | null;
+}
+
+/** Mirrors `plattenbau_core::source::BlurayTitleInfo`. */
+export interface BlurayTitleInfo {
+  playlist: number;
+  angles: number;
+  playitems: number;
+  clips: string[];
+  obfuscated: boolean;
+  segments?: BluraySegment[];
+}
+
+export interface BluraySegment {
+  clip: string;
+  inTicks: number;
+  outTicks: number;
+}
+
+export type BlurayLevel = "none" | "metadataOnly" | "aacs" | "aacsBdPlus" | "full" | "uhd";
+export type BdPlusState = "none" | "neededButUnavailable" | "vmReady" | "tablesReady";
+export type BdPlusVmState = "missing" | "partial" | "ready";
+export type BdPlusTableState = "missing" | { ready: number };
+
+export interface KeydbSummary {
+  path: string | null;
+  exists: boolean;
+  entries: number;
+  withVuk: number;
+  withUnitKeys: number;
+  ageDays: number | null;
+}
+
+export interface DiscStatus {
+  discId: string | null;
+  needsKey: boolean;
+  reason: string | null;
+  discInf: boolean;
+}
+
+/** Mirrors `plattenbau_core::bluray::decrypter::Decrypter`. */
+export interface Decrypter {
+  kind: "anyDvd" | "passkey" | "xreveal" | "dvdfab";
+  process: string;
+}
+
+/** Mirrors `plattenbau_core::bluray::BlurayStatus`. */
+export interface BlurayStatus {
+  level: BlurayLevel;
+  libbluray: boolean;
+  aacsDll: string | null;
+  bdplusDll: string | null;
+  keydb: KeydbSummary;
+  bdplusVm: boolean;
+  bdplusTables: number;
+  bdplusVmState: BdPlusVmState;
+  bdplusTableState: BdPlusTableState;
+  hints: string[];
+  lastDisc: DiscStatus | null;
+  makemkv: string | null;
+  makemkvVersion: string | null;
+  makemkvLicense: "registered" | "trial" | "expired" | "unknown";
+  decrypters: Decrypter[];
+}
+
+/** Mirrors `plattenbau_core::bluray::bdplus::BdPlusMaterial`. */
+export interface BdPlusMaterial {
+  vm: BdPlusVmState;
+  tables: BdPlusTableState;
+}
+
+export type ObfuscationSource = "override" | "discInf" | "bdjHint" | "heuristic";
+
+/** Mirrors `plattenbau_core::bluray::obfuscation::ObfuscationReport`. */
+export interface ObfuscationReport {
+  groupSize: number;
+  source: ObfuscationSource;
+  playlist: number;
+  warning: string | null;
 }
 
 /** Mirrors `plattenbau_core::tracks::TrackSelection`. */
@@ -73,13 +174,31 @@ export interface TrackSelection {
 
 /** Mirrors `plattenbau_core::source::SourceAnalysis`. */
 export interface SourceAnalysis {
-  kind: "dvd" | "iso" | "files";
+  kind: "dvd" | "iso" | "bluray" | "files";
   name: string;
   path: string;
   titles: Title[];
   warnings: string[];
   /** Titles/files that could not be read (shown greyed out with the reason). */
   unreadable?: UnreadableTitle[];
+  discId?: string | null;
+  needsKey?: boolean;
+  bdplus?: BdPlusState | null;
+  obfuscation?: ObfuscationReport | null;
+  mkbVersion?: number | null;
+  /** DVD structural protection detected (ARccOS/PuppetLock/RipGuard). */
+  structuralProtection?: boolean;
+  /** UHD facts (only for UHD Blu-rays, experimental). */
+  uhd?: UhdInfo | null;
+}
+
+/** Mirrors `plattenbau_core::bluray::uhd::UhdInfo`. */
+export interface UhdInfo {
+  aacsVersion: number | null;
+  busEncryptionRisk: boolean;
+  unitKeysKnown: boolean;
+  libredrive: "available" | "unavailable" | "unknown";
+  hdr: "hdr10" | "hdr10Plus" | "dolbyVision" | "hlg" | null;
 }
 
 /** Mirrors `plattenbau_core::source::UnreadableTitle`. */
@@ -244,7 +363,18 @@ export interface Settings {
   defaultProfile: OutputProfile | null;
   notify: boolean;
   autoEject: boolean;
+  /** Explicit KEYDB path (empty = default locations). */
+  blurayKeydbPath: string;
+  blurayKeydbUrl: string;
+  blurayAutoUpdate: boolean;
+  /** Allow BD+ discs without VM/tables (possible picture errors). */
+  blurayAllowBdplusRisk: boolean;
+  /** One-time "own discs, legal copies" hint acknowledged. */
+  blurayLegalAck: boolean;
+  blurayBackend: BlurayBackend;
 }
+
+export type BlurayBackend = "auto" | "libbluray" | "makemkv";
 
 export interface NamingConfig {
   seriesTemplate: string;

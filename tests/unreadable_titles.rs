@@ -148,6 +148,55 @@ fn scratched_dvd_title_explains_a_read_error() {
     );
 }
 
+#[test]
+fn structurally_protected_title_is_listed_and_keeps_its_slot() {
+    let d = common::scratch_dir("unreadable-structural");
+    let disc = d.join("DISC");
+    std::fs::create_dir_all(disc.join("VIDEO_TS")).unwrap();
+    let mut ifo = include_bytes!("fixtures/dvd/vmg_7_titles.ifo").to_vec();
+    ifo[2049] = 3;
+    std::fs::write(disc.join("VIDEO_TS/VIDEO_TS.IFO"), ifo).unwrap();
+    let runner = BrokenProbe {
+        broken: vec!["2"],
+        stderr: "libdvdread: Arccos protection found\nbad sector at 4096\n\
+sector read error 4097\nmd5 mismatch at 4096\n",
+    };
+    let a = analyze_source(
+        &runner,
+        Path::new("ffprobe"),
+        &disc,
+        &mut |_, _| {},
+        &CancelToken::new(),
+    )
+    .unwrap();
+    let mut a = a;
+    a.titles[1].selected = true; // same duration as title 1, so it starts deselected
+    assert!(a.structural_protection);
+    assert_eq!(
+        a.titles.iter().map(|t| t.number).collect::<Vec<_>>(),
+        vec![1, 3]
+    );
+    let u = &a.unreadable[0];
+    assert_eq!(u.number, 2);
+    assert!(u.reason.contains("Strukturschutz"), "{}", u.reason);
+    assert!(u.reason.contains("Lücken"), "{}", u.reason);
+
+    // The gap keeps its episode slot; the following title stays on episode 3.
+    let plan = propose_series_with_unreadable(
+        &a.titles,
+        &a.unreadable,
+        &eps(13),
+        1,
+        1,
+        &MatchRules::default(),
+    );
+    assert!(matches!(
+        &plan.items[1].assignment,
+        Assignment::Unreadable { reason } if reason.contains("Strukturschutz")
+    ));
+    assert_eq!(numbers(&plan.items[2].assignment), vec![3]);
+}
+
 fn title(n: u32, secs: f64) -> Title {
     let mut t = Title::empty(
         n,

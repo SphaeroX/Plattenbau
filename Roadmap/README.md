@@ -4,21 +4,22 @@ Projektübergreifendes Gedächtnis. Agenten lesen diese Datei vor jedem Task und
 
 ## Projektziel
 
-Plattenbau ist ein Windows-Desktopprogramm (Rust + Tauri), mit dem eine private DVD-Sammlung (Serien wie Doctor Who sowie Filme) sauber benannt, mit Metadaten und Artwork versehen und Jellyfin/Kodi-kompatibel auf einer externen Festplatte archiviert wird. Das Programm soll performant sein und viele Discs hintereinander über eine Warteschlange abarbeiten können.
+Plattenbau ist ein Windows-Desktopprogramm (Rust + Tauri), mit dem eine private DVD- und Blu-ray-Sammlung (Serien wie Doctor Who sowie Filme) sauber benannt, mit Metadaten und Artwork versehen und Jellyfin/Kodi-kompatibel auf einer externen Festplatte archiviert wird. Das Programm soll performant sein und viele Discs hintereinander über eine Warteschlange abarbeiten können.
 
-**Was die Software tut:** Der Nutzer wählt eine Quelle (lesbares DVD-Laufwerk oder ein Ordner mit `VIDEO_TS`-Struktur, ISO oder MKV-Dateien) und einen Zielordner. Plattenbau analysiert die Titel (Laufzeit, Kapitel, Ton- und Untertitelspuren), sucht die Serie bzw. den Film in kostenlosen Online-Datenbanken (TMDB als Hauptquelle, TVmaze als Fallback, Wikidata für übersetzte Titel ohne Schlüssel, Fanart.tv optional für Artwork), schlägt eine Zuordnung DVD-Titel → Episode vor, die der Nutzer bestätigt oder korrigiert, und exportiert dann – wahlweise verlustfrei als MKV (Remux) oder komprimiert als H.265/H.264 in MKV/MP4 mit Qualitätsstufen und Hardware-Beschleunigung. Dateien werden nach Jellyfin-Schema benannt (`Doctor Who (2005)/Season 01/Doctor Who (2005) - S01E01 - Rose.mkv`), dazu kommen `.nfo`-Dateien, Poster, Fanart und Vorschaubilder. Eine GUI zeigt Auswahl, Zuordnung, Warteschlange und Fortschritt.
+**Was die Software tut:** Der Nutzer wählt eine Quelle (lesbares DVD-/Blu-ray-Laufwerk oder ein Ordner mit `VIDEO_TS`- bzw. `BDMV`-Struktur, ISO oder MKV-Dateien) und einen Zielordner. Plattenbau analysiert die Titel (Laufzeit, Kapitel, Ton- und Untertitelspuren), sucht die Serie bzw. den Film in kostenlosen Online-Datenbanken (TMDB als Hauptquelle, TVmaze als Fallback, Wikidata für übersetzte Titel ohne Schlüssel, Fanart.tv optional für Artwork), schlägt eine Zuordnung DVD-Titel → Episode vor, die der Nutzer bestätigt oder korrigiert, und exportiert dann – wahlweise verlustfrei als MKV (Remux) oder komprimiert als H.265/H.264 in MKV/MP4 mit Qualitätsstufen und Hardware-Beschleunigung. Dateien werden nach Jellyfin-Schema benannt (`Doctor Who (2005)/Season 01/Doctor Who (2005) - S01E01 - Rose.mkv`), dazu kommen `.nfo`-Dateien, Poster, Fanart und Vorschaubilder. Eine GUI zeigt Auswahl, Zuordnung, Warteschlange und Fortschritt.
 
-**Zielgruppe:** Ein einzelner Privatnutzer unter Windows ohne Fachkenntnisse zu Video-Codecs, der seine eigene DVD-Sammlung digitalisieren möchte. Die Oberfläche muss deshalb verständliche Standardwerte und klare Meldungen bieten.
+**Zielgruppe:** Ein einzelner Privatnutzer unter Windows ohne Fachkenntnisse zu Video-Codecs, der seine eigene DVD-/Blu-ray-Sammlung digitalisieren möchte. Die Oberfläche muss deshalb verständliche Standardwerte und klare Meldungen bieten.
 
 **Nicht-Ziele:**
-- ~~Umgehung von Kopierschutz~~ – CSS-geschützte DVDs werden mit libdvdcss entschlüsselt (§ 95a UrhG). Blu-ray bleibt außen vor.
-- Blu-ray, ISO-Abbilder als *Ausgabe*, Untertitel-OCR (DVD-Bilduntertitel bleiben Bilduntertitel).
+- ISO-Abbilder als *Ausgabe*, Untertitel-OCR (DVD-Bilduntertitel bleiben Bilduntertitel), BD-J-Menüs, Cinavia-Entfernung, eigener Filtertreiber.
 - Kostenpflichtige Metadatenquellen (z. B. TheTVDB mit Abo) – die Provider-Architektur soll sie aber später ermöglichen.
 - macOS/Linux, eigener Mediaplayer, Mediaserver-Funktionen.
 
+**Kopierschutz:** CSS-geschützte DVDs werden mit libdvdcss entschlüsselt. Blu-rays werden über libbluray/libaacs/libbdplus, die Community-Schlüsseldatenbank (KEYDB) und optionale Backends entschlüsselt; DVD-Strukturschutz wird mit Fehlertoleranz übersprungen und gemeldet. Plattenbau macht legale Privatkopien eigener Discs - wie DVDFab, nur offen. Grenzen und Quellen in [../docs/bluray.md](../docs/bluray.md), Abdeckung in [../docs/bluray-verification.md](../docs/bluray-verification.md).
+
 ## Aktueller Status
 
-Stand: 2026-12-01 – **Roadmap abgeschlossen**: alle 19 Tasks erledigt (Nachträge: Task_17 CSS-Entschlüsselung, Task_18 nicht lesbare Titel & manuelle Benennung, Task_19 deutsche Titel über Wikidata). Offene manuelle Prüfungen siehe „Auffälligkeiten & Details“.
+Stand: 2026-12-01 - **Phase 1 (DVD) abgeschlossen**: alle 19 Tasks erledigt (Nachträge: Task_17 CSS-Entschlüsselung, Task_18 nicht lesbare Titel & manuelle Benennung, Task_19 deutsche Titel über Wikidata). **Phase 2 (Blu-ray/UHD)** ist als Task_20-31 angelegt; Task_20 (Erkennung und Fähigkeitsstatus), Task_21 (Playlists lesen), Task_22 (Schlüsselbibliotheken, KEYDB-Abruf), Task_23 (AACS entschlüsseln), Task_24 (BD+), Task_25 (Verschleierung auflösen), Task_26 (Blu-ray-Oberfläche), Task_27 (DVD-Strukturschutz), Task_28 (Prüfmatrix, Diagnose, Kurzhinweis) und Task_29 (MakeMKV als optionales Backend) sowie Task_30 (UHD, experimentell) und Task_31 (Hintergrund-Entschlüsseler) sind erledigt; die Roadmap ist abgeschlossen. Grundlage ist die Recherche in [../docs/bluray.md](../docs/bluray.md). Offene manuelle Prüfungen siehe "Auffälligkeiten & Details".
 
 | Task | Titel | Status |
 |---|---|---|
@@ -41,6 +42,18 @@ Stand: 2026-12-01 – **Roadmap abgeschlossen**: alle 19 Tasks erledigt (Nachtr�
 | 17 | Kopierschutz (CSS) entschlüsseln | erledigt |
 | 18 | Nicht lesbare Titel & manuelle Benennung | erledigt |
 | 19 | Lokalisierte Titel ohne API-Schlüssel (Wikidata) | erledigt |
+| 20 | Blu-ray erkennen & Fähigkeiten modellieren | erledigt |
+| 21 | Blu-ray-Playlists lesen (MPLS) | erledigt |
+| 22 | libaacs/libbdplus/KEYDB einrichten | erledigt |
+| 23 | AACS entschlüsseln | erledigt |
+| 24 | BD+ unterstützen | erledigt |
+| 25 | Playlist-Verschleierung auflösen | erledigt |
+| 26 | Blu-ray-Oberfläche | erledigt |
+| 27 | DVD-Strukturschutz tolerieren | erledigt |
+| 28 | Prüfmatrix, Diagnose, Kurzhinweis | erledigt |
+| 29 | MakeMKV als optionales Backend | erledigt |
+| 30 | UHD (AACS 2.x, HDR) – experimentell | erledigt |
+| 31 | Hintergrund-Entschlüsseler erkennen | erledigt |
 
 Status ist `offen`, `läuft` (Datei trägt das Präfix `RUN_`) oder `erledigt` (Datei liegt in `Archiv/`). Die Tabelle wird beim Archivieren eines Tasks aktualisiert.
 
@@ -51,7 +64,7 @@ Globale Informationen, Architekturentscheidungen und Wissen, das für das gesamt
 **Im Interview festgelegt (vor Task_01):**
 - **Plattform:** nur Windows (10/11, x64).
 - **Stack:** Rust-Kern + Tauri (v2) als Desktop-Hülle; Frontend Svelte + TypeScript (Annahme, in Task_01 bestätigen).
-- **Video-Werkzeug:** FFmpeg/ffprobe werden als externe Prozesse angesteuert und mitgeliefert (Tauri-Sidecar). Bevorzugt FFmpeg ≥ 7.1 mit `dvdvideo`-Demuxer (libdvdnav/libdvdread) zum Lesen von DVD-Strukturen; CSS-Entschlüsselung über libdvdcss (statisch bzw. mitgelieferte DLL, Task_17).
+- **Video-Werkzeug:** FFmpeg/ffprobe werden als externe Prozesse angesteuert und mitgeliefert (Tauri-Sidecar). Bevorzugt FFmpeg ≥ 7.1 mit `dvdvideo`-Demuxer (libdvdnav/libdvdread) zum Lesen von DVD-Strukturen und `bluray`-Protokoll (libbluray) für Blu-ray; CSS-Entschlüsselung über libdvdcss (statisch bzw. mitgelieferte DLL, Task_17), Blu-ray über libaacs/libbdplus (Task_22 ff.).
 - **Metadaten:** TMDB (Hauptquelle, kostenloser API-Schlüssel), TVmaze (kostenlos, ohne Schlüssel, Fallback/Abgleich, nur Englisch), Fanart.tv (optional, kostenloser Personal-Key). Datenquellen hinter einer austauschbaren Schnittstelle (Provider-Trait).
 - **Sprache der Metadaten:** Deutsch, Fallback Englisch; in den Einstellungen änderbar.
 - **Spuren:** Sprachfilter, Standard Deutsch + Englisch für Ton und Untertitel; vor dem Start änderbar.
@@ -121,17 +134,138 @@ Globale Informationen, Architekturentscheidungen und Wissen, das für das gesamt
 **Aus Task_19:**
 - `metadata::WikidataLocalizer` (SPARQL, ohne Schlüssel) übersetzt englische TVmaze-Titel in die Metadatensprache; `MetadataService::with_localizer`. Zuordnung über den englischen Titel, weil Wikidata Staffeln teils anders zählt (Doctor Who 2005 = Staffel 27 ff.). Beschreibungen bleiben ohne TMDB Englisch. Episoden mit übersetztem Titel tragen `source` `…+wikidata`.
 
+**Aus Recherche 2026-12-01 (Blu-ray, Grundlage Task_20–31):**
+- Blu-ray ist **kein Nicht-Ziel** mehr. Verbindliche Recherche, Recht, Schutzsysteme, Machbarkeit und Stufenplan: `docs/bluray.md`. Architektur: `docs/architecture.md`, Abschnitt „Blu-ray“.
+- Der ausgelieferte FFmpeg-Build enthält libbluray und das `bluray:`-Protokoll (`-playlist`, `-angle`, `-chapter`); libaacs/libbdplus sind **nicht** enthalten. FFmpeg entschlüsselt ausschließlich über diese DLLs, nicht selbst.
+- DLLs: KnugiHK-Release `0.12.0-0.2.0-20260715` (x64, libgcrypt statisch, LGPL), per `scripts/fetch-bluray.ps1` mit SHA-256 nach `src-tauri/binaries/`; Lizenztexte beiliegen. Kein Bundling über `externalBin`, sondern Ressourcen neben die Exe.
+- KEYDB: `scripts/fetch-keydb.ps1` lädt `keydb_eng.zip` von FindVUK (`https://fvonline-db.bplaced.net/fv_download.php?lang=eng`, Fallback `lang=deu`, dann `https://bluray.beandog.org/findvuk`) atomar nach `%APPDATA%\aacs\KEYDB.cfg`. Vorhandene KEYDB wird übernommen. Keine Schlüssel im Repo/Log. Disc-ID = SHA-1 über `AACS/Unit_Key_RO.inf`.
+- libaacs sucht unter Windows nur `%APPDATA%\aacs` bzw. `%ProgramData%\aacs`; `AACS_HOME` wirkt in 0.12.0 unter Windows nicht. libbdplus nutzt `%APPDATA%\bdplus` (`vm0`, `convtab`).
+- Fähigkeitsstufen: `None`, `MetadataOnly`, `Aacs`, `AacsBdPlus`, `Full`; pro Disc zusätzlich Schlüssel-, BD+- und Verschleierungszustand. Stufe nie überschätzen; fehlender Schlüssel ist kein App-Fehler.
+- BD+ liefert ohne VM/Tabellen scheinbar erfolgreiche, aber fehlerhafte Bilder. Deshalb Warnung/Flag `bdplusRisk`, nicht stiller Erfolg.
+- Playlist-Verschleierung: `disc.inf` (AnyDVD/Xreveal, `[disc] playlists=…`) hat Vorrang, dann BD-J-Einstieg, dann Heuristik; manueller Override pro Disc-ID in `%APPDATA%\bluray\playlists.json`.
+- UHD (AACS 2.x) braucht Unit Keys oder LibreDrive, Bus Encryption ggf. RDK; kein öffentliches AACS2-Host-Zertifikat. AACS v82 ist nicht garantiert. UHD-Standard ist Remux (HDR/DV-Erhalt), nie ohne Speicherplatzprüfung.
+- MakeMKV (`makemkvcon --robot info/mkv/backup`) ist optionales Backend (Shareware, kein Bundling); laufende Hintergrund-Entschlüsseler (AnyDVD/Passkey/Xreveal) werden nur erkannt und als Rückfall genutzt.
+- Kein eigener Krypto-Code, kein Kernel-/UDF-Treiber, keine BD-J-Laufzeit.
+- Rechtlich: legale Privatkopie eigener Discs, gleiche Praxis wie DVDFab/MakeMKV. App und README sagen es kurz; keine Rechtsberatung.
+- Testdateien und Fixtures: `docs/testing.md`, Abschnitt Blu-ray. Nichts setzt Laufwerk, Internet, DLLs oder Schlüssel voraus.
+
+**Umsetzung Task_20 (Vorlagen für Folge-Tasks):**
+- `source::SourceKind` hat `BlurayFolder { root }` und `BlurayIso { path }`; `source::analyze_source` liefert für beide vorerst `kind = "bluray"`, leere Titelliste und Warnungen (Task_21 füllt Titel).
+- `core/src/bluray`: `is_bluray_folder`, `inspect` (AACS/BD+/MKB/Disc-ID), `disc_id`, `iso_markers` (max. 64 MiB, `VIDEO_TS` gewinnt), `find_dll`, `with_bluray_path`, `capability`/`capability_with`. `capability_with` erwartet den **Pfad zur FFmpeg-Exe**, nicht den Ordner.
+- `bluray::keydb`: `parse_keydb`, `summarize` (Cache nach Pfad/Größe/mtime), `lookup`, `resolve_keydb_path` (Override → `%APPDATA%` → `%ProgramData%`). Nur Flags, nie Schlüssel.
+- `ffmpeg::Capabilities` hat `bluray` (Protokoll `-protocols`) und `bluray_marker` (libbluray im Binary); `bluray_ready()` = beide. `FfmpegStatus.bluray` nutzt `bluray_ready()`.
+- Test-ISOs brauchen einen Marker (`common::write_iso_blob(&[…])`), sonst `Unsupported`. Fixture `tests/fixtures/ffmpeg/protocols.txt` gehört zu `-protocols`.
+- Neue Abhängigkeit `sha1` (Disc-ID) mit `tests/bundle_config.rs`-Wächter.
+
+**Umsetzung Task_21 (MPLS):**
+- `bluray::mpls::parse_mpls` liefert PlayItems (Clip-ID, Codec, Zeiten, Angles, STN-Spuren) und Marken; Fehler als `MplsError` (`Signature`, `Version`, `Empty`, `Limits`, `Truncated`, `Invalid`). Grenzen: 1000 PlayItems, 100 Streams.
+- `TitleInput::BlurayTitle { path, playlist }` → `-playlist N`, dann `bluray:<pfad>` (ffmpeg: `-i` davor). `Title.bluray: Option<BlurayTitleInfo>` (Playlist, Angles, PlayItems, Clips, `obfuscated`).
+- Analyse liest `BDMV/PLAYLIST/*.mpls` numerisch sortiert, meldet Fortschritt, macht kaputte Dateien zu `unreadable` mit Warnung. Ordner ohne Playlist-Verzeichnis bleiben erfolgreich-leer; leerer `PLAYLIST`-Ordner → `Unsupported`.
+- Kein ffprobe im Blu-ray-Zweig; STN-Spuren sind vorläufig, ffprobe ersetzt sie in Task_23.
+- Helfer: `common::mpls_blob`, `common::fake_bluray_with_playlists`.
+
+**Umsetzung Task_22 (Schlüssel, KEYDB):**
+- `scripts/fetch-bluray.ps1` pinnt Release + SHA-256 (`99d5711a…`), nimmt nur `winx64\`, prüft PE `0x8664`, legt DLLs und vollständige Lizenztexte ab und ruft `aacs_info.exe -v` als Ladeprüfung.
+- `scripts/fetch-keydb.ps1` nutzt HTTPS-first (eng, deu), `.part` + `Move-Item`, `.bak`, Retry, `-IfStaleDays`; `beandog` ist 12/2026 offline (HTTP 521) und nur dritter Versuch.
+- `bluray::setup` (`SetupPaths`, `keydb_path`, `target_keydb_path`, `ensure_dirs`, `is_stale`, `download_keydb`, `install_keydb`, `keydb_text`) setzt auf `keydb::resolve_keydb_path` auf; `zip` (nur deflate) entpackt, Limit 512 MiB, mindestens eine gültige Zeile. Status `Updated`/`Fresh`/`Failed`, alte Datei übersteht Fehler.
+- Command `bluray_keydb_update`; Einstellung `bluray_auto_update` (Standard `false`). `tests/common/http.rs` kann jetzt Binärkörper.
+- **Wichtig:** Das echte FindVUK-Format schreibt Disc-IDs als `0x<40 hex>`; `keydb::parse_keydb`/`lookup` akzeptieren mit und ohne Präfix (12/2026: 190.816 Einträge).
+- **Wichtig:** Schlüsselwerte stehen ebenfalls mit `0x`-Präfix in der Datei, Unit Keys zusätzlich als `<anzahl>-0x<key>`. Der Parser erkennt `V`- und `U`-Marker; `M`/`I`-Schlüssel sind weder VUK noch Unit Key (Tests in `tests/keydb.rs`).
+
+**Umsetzung Task_23 (AACS):**
+- `bluray::aacs::prepare`/`prepare_with` liefern `PreparedDisc { disc_id, state }` mit `DiscKeyState::{Unencrypted, KeyPresent{unit_keys}, KeyMissing, NoKeydb, AacsUnavailable, Corrupt}`. Geprüft werden `AACS/Unit_Key_RO.inf`, die Disc-ID, `libaacs.dll` neben FFmpeg und die KEYDB; Schlüssel werden nie ausgegeben.
+- Nullte `Unit_Key_RO.inf` (Disc-ID `ec6afe5df8a1325068b95313f82bd72c09d4f963`) gilt als unverschlüsselt. `Corrupt` nur bei unlesbarer Datei.
+- `with_support` setzt den FFmpeg-Ordner über `with_bluray_path` vor `PATH`; `export::input_with_range` nimmt dafür jetzt `ffmpeg` entgegen, gilt für Remux, Staging und Encode/Queue. Blu-ray setzt kein `DVDCSS_METHOD`.
+- `probe_bluray_title` wiederholt einen AACS-Fehler genau einmal; `SourceError::BlurayProtected { disc_id, reason }` mit `BlurayProtectionReason` (Texte in `bluray_protected_message`). Ohne lesbaren Titel und mit Playlists endet die Analyse mit diesem Fehler, sonst bleiben unlesbare Titel als Warnung.
+- `SourceAnalysis.disc_id`/`needs_key`, `Title.needs_key`, `AnalyzeOptions { keydb }`, `analyze_source_options`; `bluray_status` liefert `last_disc` (`DiscStatus`), gesetzt vom Analyse-Command.
+- `drives::classify_read_error`: AACS-/BD+-Marker, „No media“ hat Vorrang (libbluray hängt AACS-Text oft an einen Leerfehler).
+- Tests: `tests/bluray_aacs.rs` (10), `tests/keydb.rs` erweitert, `tests/drives.rs`, `tests/bluray_input.rs`; alles ohne Disc/DLL-Inhalt.
+
+**Umsetzung Task_24 (BD+):**
+- `bluray::bdplus` erkennt `BDSVM/*.svm` (nur nichtleer), bewertet `vm0` (`Missing`/`Partial`/`Ready`, `Ready` nur mit `BUDA.xml` + nichtleerer `.svm`) und `convtab/*.bin` (`Missing`/`Ready(n)`).
+- `state(root, bdplus_dir, dll_present)` → `None`/`NeededButUnavailable`/`VmReady`/`TablesReady`; VM hat Vorrang. `BdPlusMaterial`/`source()` für den Status, `with_support` = `aacs::with_support`.
+- `AnalyzeOptions { bdplus_dir, allow_bdplus_risk }` (Default `true`), `Title.bdplus_risk`, `SourceAnalysis.bdplus`. Ohne Material: Warnung + Risiko-Flag; mit `allow_bdplus_risk=false` → `BlurayProtected(BdPlusMissing)`. `MissingKey` gewinnt immer.
+- Einstellung `bluray_allow_bdplus_risk` (serde-Default `true`), Command `bluray_bdplus_state`, Statusfelder `bdplusVmState`/`bdplusTableState`.
+- `scripts/fetch-bdplus.ps1` (-VmArchive/-TableArchive, SHA-256 optional, `BUDA.xml`/`*.svm`-Prüfung, atomar in Temp, ergänzt ohne Löschen), `tests/bdplus.rs` (11), `tests/bundle_config.rs`.
+- **Wichtig:** BD+ ohne Material sieht bei FFmpeg erfolgreich aus, kann aber Bildfehler liefern; das Risiko-Flag muss in GUI/Queue sichtbar bleiben.
+- **Wichtig:** `BdPlusState`/`VmState`/`TableState` sind serialisierbar (SourceAnalysis braucht `Deserialize`); Erweiterungen daran ziehen diese Typen mit.
+
+**Umsetzung Task_25 (Verschleierung):**
+- `bluray::obfuscation`: `parse_disc_inf`/`read_disc_inf` (tolerant, 1–5 Ziffern), `bdj_hints` (`PlayPL` 0x51 aus `MovieObject.bdmv`, Best effort), `group_playlists` (Laufzeit ±1 s, gegenseitige Überlappung ≥ 50 %, ab 5 verdächtig), `score`, `resolve` (Override > `disc.inf` > BD-J > Heuristik), `apply_verdict`, Overrides in `%APPDATA%\bluray\playlists.json` (atomar, tolerant).
+- `Title.obfuscation` (`confirmed`/`suspected`/`alternative`), `Title.bluray.segments`, `SourceAnalysis.obfuscation`, `AnalyzeOptions.overrides_path`, Command `bluray_set_playlist`. Heuristik warnt, bestätigte Quellen nicht; Alternativen bleiben sichtbar und abgewählt.
+- MPLS speichert zusätzlich `in_ticks`/`out_ticks`; Segmente landen im Titelmodell. **Wichtig:** Playlist-Overrides hängen an der Disc-ID (SHA-1), nicht am Laufwerksbuchstaben.
+- **Wichtig:** `group_playlists` liefert bei genau zwei Titeln auch ein Paar (Schnittfassungs-Vergleich), ab drei Titeln erst ab fünf.
+- Tests: `tests/playlist_obfuscation.rs` (14), `tests/bluray_source.rs` (Report/Warnung/`disc.inf`).
+
+**Umsetzung Task_26 (Oberfläche):**
+- `types.ts`/`api.ts` spiegeln `BlurayStatus`, `BdPlusState`/`BdPlusMaterial`, KEYDB-Zusammenfassung, `DiscStatus`, `ObfuscationReport`, `Title.bluray`/`obfuscation`/`bdplusRisk`/`needsKey`, `discId`, `mkbVersion`; Wrapper `blurayStatus`, `blurayKeydbUpdate`, `blurayBdplusState`, `bluraySetPlaylist`.
+- `BlurayStatus.svelte`: Stufen-Chip, DLL-/KEYDB-/BD+-Zustand, Fremddatei-Kennzeichnung, letzte Disc, Hinweise, Update-Knopf mit Fehleranzeige, Einstellungs-Link. In der Einstellungsseite unter der Blu-ray-Karte eingebunden.
+- `NewDisc.svelte`: Blu-ray-Kopf (Art, MKB, BD+, Stufe, Disc-ID), Warnungen, KEYDB-/Einstellungs-Knöpfe; Export gesperrt bei Stufe `none` oder allen Titeln ohne Schlüssel. `SourceAnalysis.mkbVersion` liefert die MKB aus `inspect`.
+- `TitleTable.svelte`: Playlist/Segmente/Verdikt, „Merken“ ruft `bluraySetPlaylist` (Feedback „Gemerkt“, Fehler als `alert`), BD+-Risiko mit Tooltip.
+- `SettingsForm.svelte`: KEYDB-Pfad/-URL, Auto-Update, Schalter `blurayAllowBdplusRisk`.
+- `docs/design.md` um die Zustände ergänzt. Tests: `tests/ui/BlurayStatus.test.ts` (12), `NewDiscBluray.test.ts` (7), `TitleTableBluray.test.ts` (4), `SettingsBluray.test.ts` (4).
+
+**Umsetzung Task_27 (DVD-Strukturschutz):**
+- `drives::ReadIssue::StructuralProtection`; Marker ARccOS/PuppetLock/RipGuard, `md5 mismatch` allein oder drei Treffer, `NoMedia`/`CopyProtected` behalten Vorrang. `has_structural_markers` liefert das Signal getrennt von der Einordnung.
+- `dvd::DvdRetry::{Default,Css,FaultTolerant}` + `FAULT_TOLERANT_ARGS` (`-err_detect ignore_err -fflags +discardcorrupt`); die fehlertolerante Stufe kommt nach `key`/`title`.
+- `Title.structural_risk`, `SourceAnalysis.structural_protection`, `SourceError::StructuralProtection`; Warnung pro betroffenem Titel, komplett unlesbar → Fehler mit Strukturschutztext. Export/Staging/Encoding setzen die Toleranz nur bei `structural_risk` und stets vor `-i` (auch vor `-ss`).
+- GUI: Kopfzeile zeigt „Strukturschutz“ samt Lücken-Hinweis. Tests: `tests/dvd_structural.rs` (6), `tests/drives.rs` (+4), `tests/unreadable_titles.rs` (+1), `tests/ui/NewDiscBluray.test.ts` (+1).
+- **Wichtig:** Fehlertoleranz kann Bildfehler schreiben; nie pauschal setzen, sonst leidet die normale Ausgabe. Einzelne Kratzer bleiben `Unreadable`.
+
+**Umsetzung Task_28 (Prüfmatrix, Diagnose, Kurzhinweis):**
+- `bluray::diagnostics` (`DiagnosticInput` mit eigenen Pfaden, `collect`, `Diagnostics::to_text`) liefert Versionen, DLL-SHA-256/Größe, KEYDB-Zähler/Alter, BD+-Material, Laufwerk, Disc-Fakten und Strukturschutz. `anonymize` ersetzt `%APPDATA%`, `%USER%` und den gemeinsamen Pfadanfang durch `%ROOT%`; Disc-IDs bleiben.
+- Command `bluray_diagnostics(anonymize)` schreibt zusätzlich `%APPDATA%\diagnostics.txt`; Knopf „Diagnose kopieren“ mit Anonymisieren-Schalter in `BlurayStatus`.
+- `scripts/bluray-diagnostics.ps1` sammelt dieselben Fakten für startunfähige Fälle; `tests/bundle_config.rs` prüft die Marker.
+- Einmaliger, wegklickbarer Kopier-Hinweis in `NewDisc` (`bluray_legal_ack`, „Verstanden“ speichert); in den Einstellungen per „Kopier-Hinweis erneut zeigen“ zurücksetzbar.
+- Vorlage `docs/bluray-verification.md` (20 Discs, Sichtprüfung 2 Minuten, Abnahmekriterien). Tests: `tests/bluray_diagnostics.rs` (9), `tests/settings.rs` (+1), `tests/bundle_config.rs` (+2), `tests/ui/BlurayStatus.test.ts` (+2), `tests/ui/NewDiscBluray.test.ts` (+2).
+- **Wichtig:** Bericht enthält bewusst keine Schlüssel; 32-Hex-Test in `tests/bluray_diagnostics.rs` schützt davor. Neue Felder in `DiagnosticInput` immer ohne Schlüssel ergänzen.
+
+**Umsetzung Task_29 (MakeMKV optional):**
+- `bluray::makemkv`: `find`/`find_from_env`, `version`, `license_state`, toleranter `--robot`-Parser (`DRV`/`TINFO`/`CINFO`/`PRGV`/`MSG`, `"`-Escaping, `,`/`;`), `drive_index`, `parse_duration`, `parse_size`, `titles`; Info-Command `--robot --messages=… info disc:<n>`.
+- `TitleInput::MakeMkvTitle { exe, disc_index, title_id }` (serialisierbar, damit Queue-Neustarts funktionieren); `MakemkvTitleInfo` (Name, Größe, Quelle) im Titel. MakeMKV legt Titel über `mkv disc:<n> <t> <ziel.part>` an, Fortschritt aus `PRGV`/`max`.
+- Backend `bluray_backend` (`auto`/`libbluray`/`makemkv`); `auto` nutzt MakeMKV nur bei fehlendem Schlüssel/BD+-Material oder komplett unlesbarer Disc und warnt mit Grund. ISO bleibt beim freien Weg.
+- `.part`-Handling wie FFmpeg (Umbenennen bei Erfolg, Löschen bei Fehler/Abbruch); Range wird nach dem Rippen per FFmpeg geschnitten. Lizenz, Pfad und Version in Statuskarte und Diagnose.
+- Tests: `tests/makemkv.rs` (11), `tests/makemkv_export.rs` (7), `tests/ui/SettingsBluray.test.ts` (+1), `tests/bluray_diagnostics.rs` (+2). Keine Move-Funktion im Modul: `disc:`-Index wird immer über den Laufwerksbuchstaben aufgelöst.
+- **Wichtig:** MakeMKV ist nicht installiert auf dem Entwicklungsrechner - Handprotokoll steht aus. `backup --decrypt` gibt es noch nicht; komprimierte Profile rippen erst und kodieren dann aus der Datei.
+
+**Umsetzung Task_30 (UHD, experimentell):**
+- `bluray::uhd`: `is_uhd` (BDMV + `Content000.cer` oder nichtleeres `Unit_Key_RO.inf` mit 64-Byte-Sätzen oder MKB ≥ `0x40`; genulltes File allein zählt nicht), `inspect_with`, `hdr_of` (ffprobe `color_transfer`/`side_data_list`), `libredrive_state` aus `MSG`, `v82_hint`.
+- `UhdInfo { aacs_version, bus_encryption_risk, unit_keys_known, libredrive, hdr }` in `SourceAnalysis.uhd`; `BlurayLevel::Uhd` nur mit LibreDrive oder Unit Key (`level_with`), `VideoInfo.hdr`.
+- `auto` nimmt bei UHD MakeMKV, sobald vorhanden; sonst Unit Keys über libbluray; ohne beides `BlurayProtected(BusEncryption)`. ISO bleibt beim freien Weg (MakeMKV öffnet keine Images).
+- Encode mit HEVC und ≥ 3840×2160 setzt `p010le`, `main10`, BT.2020/smpte2084; `uhd_warnings` warnt bei Dolby Vision/HDR10+; Remux-Schätzung 2,2-fach (Queue prüft `check_space`).
+- Tests: `tests/uhd.rs` (9), `tests/uhd_encode.rs` (6), `tests/bluray_capability.rs` (+1), `tests/ui/NewDiscBluray.test.ts` (+1).
+- **Wichtig:** `fake_bluray_dir` trägt jetzt MKB `0x30`, damit einfache BD-Fixtures nicht versehentlich als UHD gelten. UHD braucht immer einen echten Marker, nie nur eine Dateigröße.
+
+**Umsetzung Task_31 (Hintergrund-Entschlüsseler):**
+- `bluray::decrypter`: `parse_tasklist` (CSV, case-insensitiv, exakt `anydvd.exe`, Präfixe `passkey`/`xreveal`/`dvdfab`), `running` über `tasklist /fo csv /nh`, Fehler → leer, `DecrypterKind::label`.
+- `BlurayStatus.decrypters` + Hinweis (`with_decrypters`), `DiscStatus.disc_inf`; `bluray_status` und Analyse-Command füllen beides, die Statuskarte zeigt die Programme, die Titeltabelle einen Chip „Transparent“.
+- `TitleInput::BluraySegments` erzeugt `concat:`; bei `|` im Pfad eine `plattenbau.concat.txt` im Segmentordner mit `-f concat -safe 0 -i`.
+- Rückfall nur bei aktivem Entschlüsseler, `MissingKey`, lesbarem ersten Segment und vollständig lesbaren Segmenten; Kapitel entfallen mit Warnung, `Title.transparent` markiert es. Ein defektes Segment verwirft den Rückfall.
+- Tests: `tests/decrypter.rs` (9), `tests/bluray_transparent.rs` (7), `tests/ui/BlurayStatus.test.ts` (+2), `tests/ui/NewDiscBluray.test.ts` (+2), `tests/ui/TitleTableBluray.test.ts` (+1).
+- **Wichtig:** Windows erlaubt kein `|` im Dateinamen; der Listendatei-Weg ist trotzdem getestet und bleibt für andere Pfade bereit. Der Rückfall hilft nicht gegen UHD-Bus Encryption.
+
 ## Auffälligkeiten & Details
 
 - **Offen (manuell):** Installer auf frischem System (VM/zweiter Rechner) installieren und deinstallieren.
 - **Offen (manuell):** Windows-Benachrichtigung und Auto-Auswerfen im echten Betrieb beobachten.
 - **Offen (manuell):** Qualitätsstufen mit einer echten DVD-Episode prüfen (CRF/CQ-Startwerte ggf. anpassen).
 - **Offen (manuell):** Noch kein echter TMDB-API-Schlüssel – Live-Test der Metadaten ausstehend (`PLATTENBAU_TMDB_KEY` setzen).
-- **Offen (manuell):** Der Entwicklungsrechner hat kein DVD-Laufwerk – Laufwerksfunktionen (Task_04) mit USB-Laufwerk prüfen. Test mit einem echten, ungeschützten `VIDEO_TS`-Ordner bzw. einer echten DVD steht aus – es gibt kein Testmaterial; automatische DVD-Tests nutzen nachgebaute IFO-/ffprobe-Daten.
+- **Offen (manuell):** Der Entwicklungsrechner hat kein optisches Laufwerk – Laufwerksfunktionen (Task_04, Blu-ray) mit USB-Laufwerk prüfen. Test mit einem echten, ungeschützten `VIDEO_TS`-Ordner bzw. einer echten DVD steht aus – es gibt kein Testmaterial; automatische DVD-Tests nutzen nachgebaute IFO-/ffprobe-Daten.
+
+- **Offen (manuell):** Blu-ray-Prüfmatrix (Task_28, Vorlage in `docs/bluray-verification.md`) mit mindestens 20 eigenen Discs, davon BD+ und verschleierte; der Entwicklungsrechner hat **kein optisches Laufwerk**.
+- **Offen (manuell):** UHD mit LibreDrive-fähigem Laufwerk, Firmware-Flash/`SDF.bin`, HDR-Gerät; AACS-v82-Discs gezielt testen.
+- **Offen (manuell):** BD+-VM-Dateien und Konvertierungstabellen beschaffen und Lizenzlage prüfen; ohne Material bleibt BD+ eine Warnung.
+- **Offen (manuell):** MakeMKV-Handprotokoll (Task_29): installieren, Lizenz-/Trial-Zustand, `auto`-Ausweichweg, erzwungenes Backend, Ripp-Abbruch, Deinstallation; MakeMKV ist auf dem Entwicklungsrechner nicht installiert.
+- **Offen (manuell):** UHD-Handprotokoll (Task_30): LibreDrive-Laufwerk/Firmware/SDF, Bus-Encryption-Disc, Unit-Key-ISO, AACS-v82-Disc, HDR-Wiedergabe, Platzabbruch, Nicht-LibreDrive-Laufwerk; ohne Laufwerk nur vorbereitet.
+- **Offen (manuell):** Entschlüsseler-Handprotokoll (Task_31): Xreveal/Passkey starten, Disc ohne KEYDB, Hinweis und transparenter Export, Kapitel/Laufzeit prüfen, Prozess beenden; kein solches Programm auf dem Entwicklungsrechner.
 
 Dinge, die global noch zu beachten sind: Besonderheiten, bekannte Einschränkungen, kleinere Details. Wird laufend ergänzt.
 
-- **Kopierschutz:** Kommerzielle DVDs (auch Doctor Who) sind meist CSS-geschützt. Plattenbau entschlüsselt sie mit libdvdcss: Standardverfahren, bei Fehlschlag automatisch `DVDCSS_METHOD=key` und dann `title`; ein einzelner unlesbarer Titel bricht die Analyse nicht ab. Bleibt alles unlesbar, kommt eine verständliche Meldung. libdvdcss steckt statisch im ausgelieferten FFmpeg und liegt zusätzlich als `libdvdcss-2.dll` bei.
+- **Kopierschutz:** Kommerzielle DVDs (auch Doctor Who) sind meist CSS-geschützt. Plattenbau entschlüsselt sie mit libdvdcss: Standardverfahren, bei Fehlschlag automatisch `DVDCSS_METHOD=key` und dann `title`; ein einzelner unlesbarer Titel bricht die Analyse nicht ab. Bleibt alles unlesbar, kommt eine verständliche Meldung. libdvdcss steckt statisch im ausgelieferten FFmpeg und liegt zusätzlich als `libdvdcss-2.dll` bei. Blu-ray: AACS über KEYDB-VUK, BD+ über VM/Tabellen; fehlende Schlüssel/Material werden erklärt. Legale Privatkopien eigener Discs, wie DVDFab - siehe `docs/bluray.md`. DVD-Strukturschutz läuft erst nach `key`/`title` fehlertolerant und markiert den Titel.
+- **Blu-ray-Abdeckung:** KEYDB hatte Mitte 2025 rund 164.000 Einträge, nicht alle mit VUK; neue Discs können fehlen. Ohne VUK hilft nur ein ungesperrtes Host-Zertifikat mit passendem Laufwerk, KEYDB-Nachzug oder ein anderes Backend. Kein Anspruch auf Vollständigkeit.
+- **UHD:** kein öffentliches AACS2-Host-Zertifikat; Bus Encryption braucht LibreDrive oder RDK. „Offizielle“ Laufwerke müssen oft geflasht werden (MT1959, z. B. BU40N 1.03MK, `SDF.bin`). AACS v82 ist nicht garantiert; UHD bleibt experimentell.
+- **Cinavia, BD-J, Region:** Cinavia ist ein Audio-Wasserzeichen und wird nicht entfernt (Jellyfin/Kodi unberührt). BD-J-Menüs werden nicht ausgeführt. Regionscodes prüfen libaacs/libdvdcss beim Rippen nicht.
+- **Blu-ray-Größen:** 25–100 GB je Titel; ohne Staging und Speicherplatzprüfung (Faktor ≥ 2,2) nicht komprimieren.
 - **DVD-Reihenfolge ≠ Ausstrahlungsreihenfolge:** Episoden können auf Discs anders sortiert, mehrfach in einem Titel oder über Discs verteilt sein. Doctor Who ist der Härtetest: klassische Serie (1963) und neue Serie (2005) sind getrennte Einträge, viele mehrteilige Geschichten.
 - **Gute Testfälle:** Doctor Who (2005), Doctor Who (1963), mindestens ein Film.
 - **MP4 + DVD-Untertitel:** MP4 kann keine VobSub-Bilduntertitel aufnehmen – bei MP4-Ausgabe muss die GUI das klar anzeigen.

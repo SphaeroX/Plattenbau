@@ -16,6 +16,30 @@
 
 Gemeinsam: linke Seitenleiste (Logo, Navigation, Ziel-Laufwerk mit Füllstand, Hell/Dunkel-Umschalter, Quellen-Attribution); Schrittanzeige 1–3 oben rechts.
 
+## Blu-ray-Zustände (Task_26)
+
+Blu-ray nutzt dieselben Screens, ergänzt aber einen sichtbaren Fähigkeitskopf statt einer Modal-Flut:
+
+- Statuskarte in den Einstellungen unter der FFmpeg-Karte: Stufen-Chip („keine“, „nur Metadaten“, „AACS“, „AACS+BD+“, „vollständig“), KEYDB-Pfad/-Alter/„Aktualisieren“, BD+-Zustand, fehlende DLLs mit Beschaffungshinweis.
+- Im Analyse-Kopf: Disc-Art, MKB, Disc-ID, BD+- und Verschleierungszustand; Warnungen als `role="alert"`, drei Ebenen (Info, Warnung, Blockade).
+- Titeltabelle: Playlistnummer, Segmentzahl, Verdikt „bestätigt“/„verdächtig“/„Alternative“, Aktion „Als richtige Playlist merken“; `bdplusRisk` mit Warnsymbol und Tooltip.
+- Export wird nur gesperrt, wenn er sicher scheitert (Stufe `None` oder alle Titel ohne Schlüssel) – nicht bei bloßen Warnungen.
+- Einstellungen: Karte „Blu-ray“ mit KEYDB-Pfad, Quell-URL, Auto-Update und Schalter „BD+ ohne VM/Tabellen zulassen“; Statuskarte darunter, darunter die FFmpeg-Karte.
+- „Merken“ an einer Zeile wechselt die Beschriftung auf „Gemerkt“ und lässt die übrige Tabelle unverändert; Fehler stehen als `alert` unter der Tabelle.
+- Neue Zustände nutzen ausschließlich vorhandene Tokens (`--err-soft`, `--warn-soft`, `--info-soft`, `--ok-soft`).
+
+## UHD- und Hintergrund-Zustände (Task_30/31)
+
+- Statuskarte: UHD-Stufe `uhd`, Zeile „Hintergrund“ mit erkannten Entschlüsselern
+  („kein Entschlüsseler aktiv“ sonst), Chip `disc.inf` an der letzten Disc.
+- Analyse-Kopf: UHD-Chip plus HDR-Format (Dolby Vision, HDR10+, HDR), bei
+  fremder `disc.inf` ein Chip mit Tooltip; bei aktivem Entschlüsseler ein
+  `role="status"`-Hinweis mit Knopf „Transparent lesen“, der die Analyse erneut
+  startet.
+- Titeltabelle: `MKV`/Quelle bleiben; transparent gelesene Titel tragen den Chip
+  „Transparent“ mit Tooltip auf die fehlenden Kapitel und verhalten sich sonst
+  wie normale Titel, die fehlenden Kapitel stehen als Warnung im Kopf.
+
 ## Verbindlich
 
 - **Theme:** Dunkel ist Standard, Hell per Umschalter; umgesetzt als CSS-Variablen auf dem Wurzelelement (`.pb` / `.pb.light`). Keine hartkodierten Farben in Komponenten.

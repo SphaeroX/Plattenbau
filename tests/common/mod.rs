@@ -279,3 +279,89 @@ pub fn duration_secs(probe: &serde_json::Value) -> f64 {
         .parse()
         .unwrap()
 }
+
+/// Fake Blu-ray tree with `BDMV/index.bdmv` and an optional `AACS` marker.
+pub fn fake_bluray_dir(name: &str, aacs: bool) -> PathBuf {
+    let d = scratch_dir(name);
+    fs::create_dir_all(d.join("BDMV")).unwrap();
+    fs::write(d.join("BDMV/index.bdmv"), b"x").unwrap();
+    if aacs {
+        fs::create_dir_all(d.join("AACS")).unwrap();
+        fs::write(d.join("AACS/Unit_Key_RO.inf"), b"abc").unwrap();
+        fs::write(d.join("AACS/MKB_RO.inf"), [0u8, 0, 0, 0x30]).unwrap();
+    }
+    d
+}
+
+/// ISO-like blob containing the given ASCII markers.
+pub fn write_iso_blob(name: &str, markers: &[&[u8]]) -> PathBuf {
+    let d = scratch_dir(name);
+    let p = d.join("image.iso");
+    let mut bytes = vec![0u8; 8192];
+    for (i, m) in markers.iter().enumerate() {
+        let off = 100 + i * 256;
+        bytes[off..off + m.len()].copy_from_slice(m);
+    }
+    fs::write(&p, bytes).unwrap();
+    p
+}
+
+/// Minimal valid MPLS with one `length_secs` playitem and chapter marks.
+pub fn mpls_blob(length_secs: u32, chapters: &[u32]) -> Vec<u8> {
+    let in_ticks = 0u32;
+    let out_ticks = length_secs * 45_000;
+
+    let mut playitem = Vec::new();
+    playitem.extend_from_slice(b"00001");
+    playitem.extend_from_slice(b"M2TS");
+    playitem.extend_from_slice(&0u16.to_be_bytes());
+    playitem.push(0);
+    playitem.extend_from_slice(&in_ticks.to_be_bytes());
+    playitem.extend_from_slice(&out_ticks.to_be_bytes());
+    playitem.extend_from_slice(&0u64.to_be_bytes());
+    playitem.extend_from_slice(&[0, 0, 0, 0]);
+    playitem.extend_from_slice(&6u16.to_be_bytes()); // empty STN
+    playitem.extend_from_slice(&[0u8; 6]);
+
+    let mut playlist = Vec::new();
+    playlist.extend_from_slice(&0u16.to_be_bytes());
+    playlist.extend_from_slice(&1u16.to_be_bytes());
+    playlist.extend_from_slice(&0u16.to_be_bytes());
+    playlist.extend_from_slice(&(playitem.len() as u16).to_be_bytes());
+    playlist.extend_from_slice(&playitem);
+
+    let mut mark_block = Vec::new();
+    mark_block.extend_from_slice(&(chapters.len() as u16).to_be_bytes());
+    for c in chapters {
+        mark_block.extend_from_slice(&[0, 1]);
+        mark_block.extend_from_slice(&0u16.to_be_bytes());
+        mark_block.extend_from_slice(&(c * 45_000).to_be_bytes());
+        mark_block.extend_from_slice(&0u16.to_be_bytes());
+        mark_block.extend_from_slice(&0u32.to_be_bytes());
+    }
+
+    let playlist_start = 20u32;
+    let mark_start = playlist_start + 4 + playlist.len() as u32;
+    let mut out = Vec::new();
+    out.extend_from_slice(b"MPLS");
+    out.extend_from_slice(b"0200");
+    out.extend_from_slice(&playlist_start.to_be_bytes());
+    out.extend_from_slice(&mark_start.to_be_bytes());
+    out.extend_from_slice(&0u32.to_be_bytes());
+    out.extend_from_slice(&(playlist.len() as u32).to_be_bytes());
+    out.extend_from_slice(&playlist);
+    out.extend_from_slice(&(mark_block.len() as u16).to_be_bytes());
+    out.extend_from_slice(&mark_block);
+    out
+}
+
+/// Blu-ray tree with the given playlists (`NNNNN.mpls` name, bytes).
+pub fn fake_bluray_with_playlists(name: &str, files: &[(&str, Vec<u8>)]) -> PathBuf {
+    let d = fake_bluray_dir(name, false);
+    let dir = d.join("BDMV/PLAYLIST");
+    fs::create_dir_all(&dir).unwrap();
+    for (file, bytes) in files {
+        fs::write(dir.join(file), bytes).unwrap();
+    }
+    d
+}

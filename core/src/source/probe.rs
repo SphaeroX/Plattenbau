@@ -28,20 +28,32 @@ pub fn probe_command_css(
     input: &TitleInput,
     css: Option<CssMethod>,
 ) -> CommandSpec {
-    let mut command = CommandSpec::new(ffprobe)
-        .args([
-            "-v",
-            "error",
-            "-print_format",
-            "json",
-            "-show_streams",
-            "-show_format",
-            "-show_chapters",
-        ])
-        .args(input.input_args(false));
+    let retry = css.map_or(crate::dvd::DvdRetry::Default, crate::dvd::DvdRetry::Css);
+    probe_command_retry(ffprobe, input, retry)
+}
+
+/// Like [`probe_command_css`], additionally able to read fault-tolerantly.
+pub fn probe_command_retry(
+    ffprobe: &Path,
+    input: &TitleInput,
+    retry: crate::dvd::DvdRetry,
+) -> CommandSpec {
+    let mut command = CommandSpec::new(ffprobe).args([
+        "-v",
+        "error",
+        "-print_format",
+        "json",
+        "-show_streams",
+        "-show_format",
+        "-show_chapters",
+    ]);
+    if retry.is_fault_tolerant() {
+        command = command.args(crate::dvd::FAULT_TOLERANT_ARGS);
+    }
+    command = command.args(input.input_args(false));
     if matches!(input, TitleInput::DvdTitle { .. }) {
         command = dvd::with_dll_path(command);
-        if let Some(method) = css {
+        if let Some(method) = retry.css_method() {
             command = command.envs([dvd::env_for(method)]);
         }
     }
@@ -127,6 +139,17 @@ pub fn parse_probe(json: &str) -> Result<ProbeResult, SourceError> {
                     Some("tt" | "bb" | "tb" | "bt") => Some(true),
                     _ => None,
                 };
+                let side = s["side_data_list"]
+                    .as_array()
+                    .map(|list| {
+                        list.iter()
+                            .filter_map(|d| d["side_data_type"].as_str())
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    })
+                    .unwrap_or_default();
+                let hdr =
+                    crate::bluray::uhd::hdr_of(s["color_transfer"].as_str().unwrap_or(""), &side);
                 video = Some(VideoInfo {
                     codec,
                     width: s["width"].as_u64().unwrap_or(0) as u32,
@@ -135,6 +158,7 @@ pub fn parse_probe(json: &str) -> Result<ProbeResult, SourceError> {
                     sample_aspect: non_unknown(&s["sample_aspect_ratio"]),
                     fps: rate(&s["r_frame_rate"]),
                     interlaced,
+                    hdr,
                 });
             }
             Some("audio") => audio.push(AudioTrack {

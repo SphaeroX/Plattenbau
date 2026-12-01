@@ -138,6 +138,28 @@ pub fn parse_encoders(output: &str) -> BTreeSet<String> {
     listing_names(output)
 }
 
+/// Entries of a `-protocols` listing (no `--` separator, optionally indented).
+pub fn parse_protocols(output: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for line in output.lines() {
+        let t = line.trim();
+        if t.is_empty() || t.ends_with(':') {
+            continue;
+        }
+        let mut parts = t.split_whitespace();
+        match (parts.next(), parts.next()) {
+            (Some(flags), Some(name)) if flags.chars().all(|c| matches!(c, 'D' | 'E' | 'd')) => {
+                names.insert(name.to_string());
+            }
+            (Some(name), None) => {
+                names.insert(name.to_string());
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
 pub fn parse_hwaccels(output: &str) -> Vec<String> {
     output
         .lines()
@@ -154,14 +176,24 @@ pub struct Capabilities {
     pub dvd_video: bool,
     /// CSS decryption (libdvdcss) is available.
     pub css: bool,
+    /// The `bluray` protocol is listed.
+    pub bluray: bool,
+    /// libbluray is linked or present.
+    pub bluray_marker: bool,
     pub encoders: BTreeSet<String>,
     pub hwaccels: Vec<String>,
 }
 
 impl Capabilities {
+    /// True when Blu-ray streams can actually be opened.
+    pub fn bluray_ready(&self) -> bool {
+        self.bluray && self.bluray_marker
+    }
+
     pub fn from_outputs(
         version: &str,
         demuxers: &str,
+        protocols: &str,
         encoders: &str,
         hwaccels: &str,
     ) -> Result<Self, FfmpegError> {
@@ -172,6 +204,8 @@ impl Capabilities {
             version,
             dvd_video: parse_demuxers(demuxers).contains("dvdvideo"),
             css: false,
+            bluray: parse_protocols(protocols).contains("bluray"),
+            bluray_marker: false,
             encoders: parse_encoders(encoders),
             hwaccels: parse_hwaccels(hwaccels),
         })
@@ -192,7 +226,7 @@ fn run_ok(runner: &dyn ProcessRunner, spec: &CommandSpec) -> Result<String, Ffmp
     Ok(out.stdout)
 }
 
-/// Query version, demuxers, encoders and hardware acceleration methods.
+/// Query version, demuxers, protocols, encoders and hardware acceleration methods.
 pub fn probe_capabilities(
     runner: &dyn ProcessRunner,
     paths: &FfmpegPaths,
@@ -200,11 +234,45 @@ pub fn probe_capabilities(
     let q = |flag: &str| CommandSpec::new(&paths.ffmpeg).args(["-hide_banner", flag]);
     let version = run_ok(runner, &q("-version"))?;
     let demuxers = run_ok(runner, &q("-demuxers"))?;
+    let protocols = run_ok(runner, &q("-protocols"))?;
     let encoders = run_ok(runner, &q("-encoders"))?;
     let hwaccels = run_ok(runner, &q("-hwaccels"))?;
-    let mut caps = Capabilities::from_outputs(&version, &demuxers, &encoders, &hwaccels)?;
+    let mut caps =
+        Capabilities::from_outputs(&version, &demuxers, &protocols, &encoders, &hwaccels)?;
     caps.css = crate::dvd::has_css_support(&paths.ffmpeg);
+    caps.bluray_marker = has_bluray_support(&paths.ffmpeg);
     Ok(caps)
+}
+
+const SCAN_CHUNK: usize = 4 * 1024 * 1024;
+
+/// True when the FFmpeg binary contains libbluray.
+pub fn has_bluray_support(ffmpeg: &Path) -> bool {
+    file_contains(ffmpeg, crate::bluray::LIBBLURAY_MARKER)
+}
+
+fn file_contains(path: &Path, needle: &[u8]) -> bool {
+    use std::io::Read;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let overlap = needle.len().saturating_sub(1);
+    let mut buf = vec![0u8; SCAN_CHUNK];
+    let mut carry: Vec<u8> = Vec::with_capacity(overlap);
+    loop {
+        let Ok(n) = file.read(&mut buf) else {
+            return false;
+        };
+        if n == 0 {
+            return false;
+        }
+        let mut window = std::mem::take(&mut carry);
+        window.extend_from_slice(&buf[..n]);
+        if window.windows(needle.len()).any(|w| w == needle) {
+            return true;
+        }
+        carry = window[window.len() - overlap.min(window.len())..].to_vec();
+    }
 }
 
 /// Serializable summary for the UI status page.
@@ -215,6 +283,7 @@ pub struct FfmpegStatus {
     pub version: Option<String>,
     pub dvd_video: bool,
     pub css: bool,
+    pub bluray: bool,
     pub hardware_encoders: Vec<String>,
     pub error: Option<String>,
 }
@@ -237,6 +306,7 @@ pub fn status(runner: &dyn ProcessRunner, cfg: &LocateConfig) -> FfmpegStatus {
             version: Some(caps.version.clone()),
             dvd_video: caps.dvd_video,
             css: caps.css,
+            bluray: caps.bluray_ready(),
             hardware_encoders: HW_ENCODERS
                 .iter()
                 .filter(|e| caps.has_encoder(e))
@@ -249,6 +319,7 @@ pub fn status(runner: &dyn ProcessRunner, cfg: &LocateConfig) -> FfmpegStatus {
             version: None,
             dvd_video: false,
             css: false,
+            bluray: false,
             hardware_encoders: Vec::new(),
             error: Some(e.to_string()),
         },

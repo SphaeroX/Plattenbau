@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use plattenbau_core::archive::{self, VerifyIssue};
-use plattenbau_core::drives::{DriveInfo, DriveProvider, SystemDrives, diff_drives};
+use plattenbau_core::bluray::{self, BlurayStatus};
+use plattenbau_core::drives::{
+    DriveInfo, DriveProvider, SystemDrives, diff_drives, running_decrypters,
+};
 use plattenbau_core::encode::{self, HwEncoder, OutputProfile};
 use plattenbau_core::export::{self, ExportJob};
 use plattenbau_core::ffmpeg::{self, FfmpegPaths, FfmpegStatus, LocateConfig};
@@ -40,6 +43,12 @@ pub(crate) struct AppState {
     export_cancel: Mutex<Option<CancelToken>>,
     /// Working hardware encoders, probed once per session.
     hw_encoders: Mutex<Option<Vec<HwEncoder>>>,
+    /// Last Blu-ray disc state, for the settings/status card.
+    last_disc: Mutex<Option<bluray::aacs::DiscStatus>>,
+    /// Last analysed source path, for the diagnostics report.
+    last_source: Mutex<Option<PathBuf>>,
+    /// Structural protection seen in the last analysis.
+    last_structural: Mutex<bool>,
 }
 
 pub(crate) fn hw_encoders(state: &AppState, ffmpeg: &Path) -> Vec<HwEncoder> {
@@ -77,6 +86,168 @@ fn ffmpeg_status() -> FfmpegStatus {
     ffmpeg::status(&SystemRunner, &locate_config())
 }
 
+/// Blu-ray capability + KEYDB summary for the settings page.
+#[tauri::command]
+fn bluray_status(
+    meta: State<'_, meta::MetaState>,
+    state: State<'_, AppState>,
+) -> Result<BlurayStatus, String> {
+    let paths = ffmpeg_paths()?;
+    let settings = meta.load_settings()?;
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    let override_path =
+        Some(PathBuf::from(&settings.bluray_keydb_path)).filter(|p| !p.as_os_str().is_empty());
+    let cap = bluray::capability(&paths.ffmpeg, exe_dir.as_deref(), override_path.as_deref());
+    let last = state.last_disc.lock().ok().and_then(|slot| slot.clone());
+    let status = BlurayStatus::from_capability_with(cap, last);
+    let mk = bluray::makemkv::find_from_env();
+    let (path, version, license) = match &mk {
+        Some(m) => (
+            Some(m.exe.display().to_string()),
+            bluray::makemkv::version(&SystemRunner, m),
+            bluray::makemkv::license_state(&SystemRunner, m),
+        ),
+        None => (None, None, bluray::makemkv::LicenseState::Unknown),
+    };
+    Ok(status
+        .with_makemkv(path, version, license)
+        .with_decrypters(running_decrypters(&SystemRunner)))
+}
+
+/// BD+ material state for the settings card.
+#[tauri::command]
+fn bluray_bdplus_state() -> Result<bluray::bdplus::BdPlusMaterial, String> {
+    let dir = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .map(|a| a.join("bdplus"))
+        .ok_or("Ohne APPDATA ist der BD+-Ordner nicht bestimmbar.")?;
+    Ok(bluray::bdplus::BdPlusMaterial::read(&dir))
+}
+
+/// Plain-text support report. The same text is written to `<AppData>\diagnostics.txt`.
+#[tauri::command]
+fn bluray_diagnostics(
+    state: State<'_, AppState>,
+    meta: State<'_, meta::MetaState>,
+    anonymize: bool,
+) -> Result<String, String> {
+    let paths = ffmpeg_paths()?;
+    let settings = meta.load_settings()?;
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    let override_path =
+        Some(PathBuf::from(&settings.bluray_keydb_path)).filter(|p| !p.as_os_str().is_empty());
+    let cap = bluray::capability(&paths.ffmpeg, exe_dir.as_deref(), override_path.as_deref());
+    let status = ffmpeg::status(&SystemRunner, &locate_config());
+    let drives = SystemDrives.list();
+    let drive = drives
+        .iter()
+        .find(|d| d.has_media)
+        .or_else(|| drives.first())
+        .map(|d| format!("{} {}", d.letter, d.label.clone().unwrap_or_default()));
+    let dlls: Vec<PathBuf> = [cap.aacs_dll.clone(), cap.bdplus_dll.clone()]
+        .into_iter()
+        .flatten()
+        .collect();
+    let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
+    let profile = std::env::var_os("USERPROFILE").map(PathBuf::from);
+    let keydb = cap.keydb.path.clone();
+    let bdplus_dir = appdata.as_ref().map(|a| a.join("bdplus"));
+    let disc_root = state.last_source.lock().ok().and_then(|s| s.clone());
+    let structural = state.last_structural.lock().is_ok_and(|s| *s);
+    let mut makemkv_exe = None;
+    let mut makemkv_version = None;
+    let mut makemkv_license = None;
+    let notes = {
+        let mut n = vec![format!(
+            "libbluray: {}, libaacs: {}, libbdplus: {}",
+            cap.libbluray,
+            cap.aacs_dll.is_some(),
+            cap.bdplus_dll.is_some()
+        )];
+        match bluray::makemkv::find_from_env() {
+            Some(m) => {
+                let v = bluray::makemkv::version(&SystemRunner, &m);
+                let l = bluray::makemkv::license_state(&SystemRunner, &m);
+                n.push(format!(
+                    "MakeMKV: {} ({}), Lizenz {l:?}",
+                    m.exe.display(),
+                    v.as_deref().unwrap_or("Version unbekannt")
+                ));
+                makemkv_exe = Some(m.exe.clone());
+                makemkv_version = v;
+                makemkv_license = Some(l);
+            }
+            None => n.push("MakeMKV: nicht gefunden".into()),
+        }
+        n
+    };
+    let input = bluray::diagnostics::DiagnosticInput {
+        app_version: env!("CARGO_PKG_VERSION").into(),
+        os: format!(
+            "{} {} ({})",
+            std::env::var("OS").unwrap_or_else(|_| std::env::consts::OS.into()),
+            std::env::consts::ARCH,
+            std::env::var("PROCESSOR_IDENTIFIER").unwrap_or_default()
+        ),
+        ffmpeg: paths.ffmpeg.clone(),
+        ffmpeg_version: status.version.clone(),
+        dlls,
+        keydb,
+        bdplus_dir,
+        bdplus_dll: cap.bdplus_dll.clone(),
+        drive,
+        disc_root,
+        structural,
+        makemkv: makemkv_exe,
+        makemkv_version,
+        makemkv_license,
+        appdata: appdata.clone(),
+        user_profile: profile,
+        notes,
+    };
+    let text = bluray::diagnostics::collect(&input).to_text(anonymize);
+    if let Some(dir) = &appdata {
+        let _ = std::fs::write(dir.join("diagnostics.txt"), &text);
+    }
+    Ok(text)
+}
+
+/// Remember the correct playlist for a disc (Screen-Pass override).
+#[tauri::command]
+fn bluray_set_playlist(disc_id: String, playlist: u32) -> Result<(), String> {
+    let path = bluray::obfuscation::default_overrides_path()
+        .ok_or("Ohne APPDATA können Playlist-Wahlen nicht gespeichert werden.")?;
+    bluray::obfuscation::set_override(&disc_id, playlist, &path).map_err(|e| e.to_string())
+}
+
+/// Fetch/refresh the community KEYDB on request. Never removes a working file.
+#[tauri::command]
+fn bluray_keydb_update(meta: State<'_, meta::MetaState>) -> Result<String, String> {
+    let settings = meta.load_settings()?;
+    let override_path =
+        Some(PathBuf::from(&settings.bluray_keydb_path)).filter(|p| !p.as_os_str().is_empty());
+    let paths = bluray::setup::SetupPaths::from_env(override_path.as_deref())
+        .ok_or("Ohne APPDATA kann die Schlüsseldatenbank nicht abgelegt werden.")?;
+    paths.ensure_dirs().map_err(|e| e.to_string())?;
+    let target = paths.target_keydb_path();
+    let stale = if settings.bluray_auto_update { 1 } else { 0 };
+    match bluray::setup::download_keydb(&meta.http(), &settings.bluray_keydb_url, stale, &target) {
+        bluray::setup::KeydbUpdate::Updated { entries } => Ok(format!(
+            "Schlüsseldatenbank aktualisiert: {entries} Einträge."
+        )),
+        bluray::setup::KeydbUpdate::Fresh { age_days } => Ok(format!(
+            "Schlüsseldatenbank ist aktuell ({age_days} Tage alt)."
+        )),
+        bluray::setup::KeydbUpdate::Failed(reason) => {
+            Err(format!("Aktualisierung fehlgeschlagen: {reason}"))
+        }
+    }
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AnalyzeProgress {
@@ -93,10 +264,19 @@ async fn analyze_source(
     name: Option<String>,
 ) -> Result<SourceAnalysis, String> {
     let paths = ffmpeg_paths()?;
-    let rules = meta.load_settings()?.flag_rules;
+    let settings = meta.load_settings()?;
+    let rules = settings.flag_rules;
+    let keydb =
+        Some(PathBuf::from(&settings.bluray_keydb_path)).filter(|p| !p.as_os_str().is_empty());
+    let allow_bdplus_risk = settings.bluray_allow_bdplus_risk;
+    let bluray_backend = settings.bluray_backend;
+    let makemkv_exe = bluray::makemkv::find_from_env().map(|m| m.exe);
     let token = new_token(&state.analyze_cancel)?;
+    if let Ok(mut slot) = state.last_source.lock() {
+        *slot = Some(PathBuf::from(&path));
+    }
     tauri::async_runtime::spawn_blocking(move || {
-        source::analyze_source_with_rules(
+        let result = source::analyze_source_options(
             &SystemRunner,
             &paths.ffprobe,
             Path::new(&path),
@@ -105,14 +285,51 @@ async fn analyze_source(
             },
             &token,
             &rules,
-        )
-        .map(|mut a| {
-            if let Some(n) = name.filter(|n| !n.is_empty()) {
-                a.name = n;
+            &source::AnalyzeOptions {
+                keydb,
+                bdplus_dir: std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("bdplus")),
+                allow_bdplus_risk,
+                backend: bluray_backend,
+                makemkv_exe,
+                decrypters: running_decrypters(&SystemRunner),
+                ..Default::default()
+            },
+        );
+        let disc_inf = bluray::decrypter::has_disc_inf(Path::new(&path));
+        let disc = match &result {
+            Ok(a) if a.disc_id.is_some() => Some(bluray::aacs::DiscStatus {
+                disc_id: a.disc_id.clone(),
+                needs_key: a.needs_key,
+                reason: a.warnings.last().cloned().filter(|_| a.needs_key),
+                disc_inf,
+            }),
+            Err(source::SourceError::BlurayProtected { disc_id, reason }) => {
+                Some(bluray::aacs::DiscStatus {
+                    disc_id: disc_id.clone(),
+                    needs_key: true,
+                    reason: Some(source::bluray_protected_message(disc_id.as_deref(), reason)),
+                    disc_inf,
+                })
             }
-            a
-        })
-        .map_err(|e| e.to_string())
+            _ => None,
+        };
+        if let Some(disc) = disc
+            && let Ok(mut slot) = app.state::<AppState>().last_disc.lock()
+        {
+            *slot = Some(disc);
+        }
+        let structural = result.as_ref().is_ok_and(|a| a.structural_protection);
+        if let Ok(mut slot) = app.state::<AppState>().last_structural.lock() {
+            *slot = structural;
+        }
+        result
+            .map(|mut a| {
+                if let Some(n) = name.filter(|n| !n.is_empty()) {
+                    a.name = n;
+                }
+                a
+            })
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -671,6 +888,11 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             ffmpeg_status,
+            bluray_status,
+            bluray_keydb_update,
+            bluray_bdplus_state,
+            bluray_diagnostics,
+            bluray_set_playlist,
             analyze_source,
             cancel_analyze,
             export_titles,

@@ -46,6 +46,26 @@ pub struct Settings {
     pub notify: bool,
     /// Eject the disc after it has been read.
     pub auto_eject: bool,
+    /// Explicit KEYDB path (empty = `%APPDATA%\aacs\KEYDB.cfg`, then `%ProgramData%`).
+    pub bluray_keydb_path: String,
+    /// Download URL for KEYDB updates.
+    pub bluray_keydb_url: String,
+    /// Refresh the database when a disc is inserted.
+    #[serde(default)]
+    pub bluray_auto_update: bool,
+    /// Allow BD+ discs without VM/tables (risky, possible picture errors).
+    #[serde(default = "yes")]
+    pub bluray_allow_bdplus_risk: bool,
+    /// The one-time "own discs, legal copies" hint was acknowledged.
+    #[serde(default)]
+    pub bluray_legal_ack: bool,
+    /// Decryption backend for Blu-rays.
+    #[serde(default)]
+    pub bluray_backend: crate::bluray::makemkv::Backend,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Default for Settings {
@@ -65,6 +85,12 @@ impl Default for Settings {
             default_profile: Some(OutputProfile::default()),
             notify: true,
             auto_eject: true,
+            bluray_keydb_path: String::new(),
+            bluray_keydb_url: "https://fvonline-db.bplaced.net/fv_download.php?lang=eng".into(),
+            bluray_auto_update: false,
+            bluray_allow_bdplus_risk: true,
+            bluray_legal_ack: false,
+            bluray_backend: crate::bluray::makemkv::Backend::Auto,
         }
     }
 }
@@ -88,6 +114,12 @@ impl std::fmt::Debug for Settings {
             .field("default_profile", &self.default_profile)
             .field("notify", &self.notify)
             .field("auto_eject", &self.auto_eject)
+            .field("bluray_keydb_path", &self.bluray_keydb_path)
+            .field("bluray_keydb_url", &self.bluray_keydb_url)
+            .field("bluray_auto_update", &self.bluray_auto_update)
+            .field("bluray_allow_bdplus_risk", &self.bluray_allow_bdplus_risk)
+            .field("bluray_legal_ack", &self.bluray_legal_ack)
+            .field("bluray_backend", &self.bluray_backend)
             .finish()
     }
 }
@@ -153,6 +185,14 @@ impl Settings {
         }
         if self.flag_rules.min_secs < 0.0 {
             e.push("Die Mindestdauer für Titel darf nicht negativ sein.".into());
+        }
+        let url = self.bluray_keydb_url.trim();
+        if !url.is_empty() && !(url.starts_with("http://") || url.starts_with("https://")) {
+            e.push("KEYDB-URL muss mit http:// oder https:// beginnen.".into());
+        }
+        let path = self.bluray_keydb_path.trim();
+        if !path.is_empty() && path.ends_with('\\') {
+            e.push("KEYDB-Pfad muss auf eine Datei zeigen, nicht auf einen Ordner.".into());
         }
         e
     }

@@ -48,7 +48,7 @@ Eine Aufgabe ist fertig, wenn mechanisch prüfbar gilt:
 - Bei fehlschlagendem Test wird die Implementierung korrigiert, nicht der Test.
 - Höchstens 3 Reparaturversuche pro fehlschlagendem Test; danach anhalten und berichten.
 - Muss ein bestehender Test geändert werden: Grund nennen und Freigabe abwarten.
-- Tests setzen **nie** Internet, ein echtes DVD-Laufwerk, eine bestimmte GPU oder echte API-Schlüssel voraus.
+- Tests setzen **nie** Internet, ein echtes optisches Laufwerk, eine bestimmte GPU oder echte API-Schlüssel voraus.
 
 ## Teststruktur
 
@@ -60,6 +60,8 @@ Eine Aufgabe ist fertig, wenn mechanisch prüfbar gilt:
 - Prozess-Mocks: eigenes `ProcessRunner`-Fake in der Testdatei (Beispiel `tests/ffmpeg_status.rs`, `tests/dvd_css.rs` prüft `CommandSpec.env`).
 - Nicht lesbare Titel & manuelle Benennung: `tests/unreadable_titles.rs` (Core) sowie `tests/ui/planManual.test.ts`, `tests/ui/MatchTableManual.svelte.test.ts`, `tests/ui/TitleTableUnreadable.svelte.test.ts`, `tests/ui/ManualMedia.test.ts`.
 - Bundle-Konfiguration: `tests/bundle_config.rs` prüft, dass FFmpeg, libdvdcss-DLL und Lizenzen in `tauri.conf.json` bzw. den Skripten verankert bleiben.
+- Blu-ray (Tasks 20–31): `tests/bluray_source.rs`, `bluray_disc_info.rs`, `bluray_capability.rs`, `keydb.rs`, `bluray_mpls.rs`, `bluray_input.rs`, `bluray_setup.rs`, `bluray_aacs.rs`, `bdplus.rs`, `playlist_obfuscation.rs`, `bluray_diagnostics.rs`, `bluray_transparent.rs`, `makemkv.rs`, `makemkv_export.rs`, `uhd.rs`, `uhd_encode.rs`, `decrypter.rs`, `dvd_structural.rs`, `bluray_diagnostics.rs`. Fixtures sind kleine Bytes/Bäume; DLLs, KEYDB, MakeMKV und Laufwerke werden gefakt.
+- Blu-ray-UI: `tests/ui/BlurayStatus.test.ts`, `NewDiscBluray.test.ts`, `TitleTableBluray.test.ts`, `SettingsBluray.test.ts`.
 - Testdaten: kleine handgeschriebene Fixtures (ffprobe-JSON, API-Antworten) in `tests/fixtures/`; synthetische Videos/DVD-Strukturen werden per FFmpeg nach `tests/fixtures/generated/` erzeugt (ignoriert).
 - Nur manuell Prüfbares (echte Disc, GPU-Encoder, Optik) wird als Prüfprotokoll in der Task-Datei notiert – zusätzlich, nie anstelle automatischer Tests.
 

@@ -1,0 +1,401 @@
+//! Blu-ray detection, capabilities and key database.
+//!
+//! Playlists are readable without keys; streams need libaacs/libbdplus plus a
+//! key from the community KEYDB. Everything here is read-only and testable
+//! without a drive.
+
+pub mod aacs;
+pub mod bdplus;
+pub mod decrypter;
+pub mod diagnostics;
+pub mod keydb;
+pub mod makemkv;
+pub mod mpls;
+pub mod obfuscation;
+pub mod setup;
+pub mod uhd;
+
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
+use crate::process::CommandSpec;
+
+pub const BDMV_DIR: &str = "BDMV";
+pub const INDEX_FILE: &str = "BDMV/index.bdmv";
+pub const PLAYLIST_DIR: &str = "BDMV/PLAYLIST";
+pub const STREAM_DIR: &str = "BDMV/STREAM";
+pub const AACS_DIR: &str = "AACS";
+pub const MKB_FILE: &str = "AACS/MKB_RO.inf";
+pub const UNIT_KEY_FILE: &str = "AACS/Unit_Key_RO.inf";
+pub const BDSVM_DIR: &str = "BDSVM";
+pub const DISC_INF: &str = "disc.inf";
+
+pub const AACS_DLL: &str = "libaacs.dll";
+pub const BDPLUS_DLL: &str = "libbdplus.dll";
+/// Marker for a statically linked libbluray inside the FFmpeg binary.
+pub const LIBBLURAY_MARKER: &[u8] = b"libbluray";
+const SCAN_CHUNK: usize = 4 * 1024 * 1024;
+
+/// Facts about a Blu-ray tree, read without any key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlurayDiscInfo {
+    pub has_bdmv: bool,
+    /// `AACS/Unit_Key_RO.inf` exists (AACS-protected).
+    pub aacs: bool,
+    /// `BDSVM/*.svm` exists (BD+).
+    pub bdplus: bool,
+    /// MKB generation from the first four bytes.
+    pub mkb_version: Option<u16>,
+    /// SHA-1 of `AACS/Unit_Key_RO.inf`, if present.
+    pub disc_id: Option<String>,
+    /// An AnyDVD/Xreveal `disc.inf` is present.
+    pub has_disc_inf: bool,
+}
+
+/// True when `path` is a Blu-ray root (or the `BDMV` folder itself).
+pub fn is_bluray_folder(path: &Path) -> bool {
+    if path.join(INDEX_FILE).is_file() || path.join(PLAYLIST_DIR).is_dir() {
+        return true;
+    }
+    path.file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("BDMV"))
+        && (path.join("index.bdmv").is_file() || path.join("PLAYLIST").is_dir())
+}
+
+/// Read disc characteristics; never fails on a missing file.
+pub fn inspect(root: &Path) -> BlurayDiscInfo {
+    BlurayDiscInfo {
+        has_bdmv: is_bluray_folder(root),
+        aacs: root.join(UNIT_KEY_FILE).is_file(),
+        bdplus: has_svm(root),
+        mkb_version: mkb_version(root),
+        disc_id: disc_id(root).map(hex),
+        has_disc_inf: root.join(DISC_INF).is_file(),
+    }
+}
+
+fn has_svm(root: &Path) -> bool {
+    std::fs::read_dir(root.join(BDSVM_DIR))
+        .map(|entries| {
+            entries.flatten().any(|e| {
+                e.path().is_file()
+                    && e.path()
+                        .extension()
+                        .and_then(|x| x.to_str())
+                        .is_some_and(|x| x.eq_ignore_ascii_case("svm"))
+            })
+        })
+        .unwrap_or(false)
+}
+
+fn mkb_version(root: &Path) -> Option<u16> {
+    let mut head = [0u8; 4];
+    let mut f = File::open(root.join(MKB_FILE)).ok()?;
+    f.read_exact(&mut head).ok()?;
+    Some(u16::from_be_bytes([head[2], head[3]]))
+}
+
+/// SHA-1 over `AACS/Unit_Key_RO.inf`.
+pub fn disc_id(root: &Path) -> Option<[u8; 20]> {
+    use sha1::{Digest, Sha1};
+    let bytes = std::fs::read(root.join(UNIT_KEY_FILE)).ok()?;
+    let digest = Sha1::digest(bytes);
+    let mut out = [0u8; 20];
+    out.copy_from_slice(&digest);
+    Some(out)
+}
+
+pub fn hex(bytes: [u8; 20]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Install-wide capability. The level is derived, never guessed upwards.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlurayCapability {
+    pub libbluray: bool,
+    pub aacs_dll: Option<PathBuf>,
+    pub bdplus_dll: Option<PathBuf>,
+    pub keydb: keydb::KeydbSummary,
+    pub bdplus_vm: bool,
+    pub bdplus_tables: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BlurayLevel {
+    None,
+    MetadataOnly,
+    Aacs,
+    AacsBdPlus,
+    Full,
+    /// UHD with LibreDrive or Unit Keys (experimental).
+    Uhd,
+}
+
+impl BlurayCapability {
+    pub fn level(&self) -> BlurayLevel {
+        self.level_with(None)
+    }
+
+    /// Level including an optional UHD disc; `Uhd` only with a workable path.
+    pub fn level_with(&self, uhd: Option<&uhd::UhdInfo>) -> BlurayLevel {
+        if let Some(u) = uhd
+            && (u.libredrive == uhd::LibreDriveState::Available || u.unit_keys_known)
+        {
+            return BlurayLevel::Uhd;
+        }
+        if !self.libbluray {
+            return BlurayLevel::None;
+        }
+        if self.aacs_dll.is_none() {
+            return BlurayLevel::MetadataOnly;
+        }
+        if self.bdplus_dll.is_none() {
+            return BlurayLevel::Aacs;
+        }
+        if self.bdplus_vm || self.bdplus_tables > 0 {
+            return BlurayLevel::Full;
+        }
+        BlurayLevel::AacsBdPlus
+    }
+
+    /// Concrete, non-technical hints for missing pieces.
+    pub fn hints(&self) -> Vec<String> {
+        let mut h = Vec::new();
+        if !self.libbluray {
+            h.push("FFmpeg enthält kein libbluray – bitte den Plattenbau-FFmpeg verwenden.".into());
+        }
+        if self.aacs_dll.is_none() {
+            h.push("libaacs.dll fehlt – Blu-rays bleiben im Metadatenmodus.".into());
+        }
+        if self.bdplus_dll.is_none() {
+            h.push("libbdplus.dll fehlt – BD+-Discs sind nicht entschlüsselbar.".into());
+        }
+        if self.aacs_dll.is_some() && !self.keydb.exists {
+            h.push("Keine KEYDB gefunden – bitte Schlüsseldatenbank einrichten.".into());
+        } else if self.keydb.entries > 0 && self.keydb.with_vuk == 0 {
+            h.push("KEYDB enthält keinen einzigen VUK – Blu-rays bleiben unlesbar.".into());
+        }
+        if self.bdplus_dll.is_some() && !self.bdplus_vm && self.bdplus_tables == 0 {
+            h.push("BD+ erkannt, aber VM und Tabellen fehlen – Bilder können Fehler haben.".into());
+        }
+        h
+    }
+}
+
+/// Look for `names` in the given directories, in order.
+pub fn find_dll(names: &[&str], dirs: &[&Path]) -> Option<PathBuf> {
+    dirs.iter()
+        .flat_map(|d| names.iter().map(move |n| d.join(n)))
+        .find(|p| p.is_file())
+}
+
+/// Prepend `dir` to `PATH` (same mechanism as libdvdcss).
+pub fn with_bluray_path(command: CommandSpec, dir: &Path) -> CommandSpec {
+    let path = match std::env::var_os("PATH") {
+        Some(old) if !old.is_empty() => {
+            let mut joined = dir.as_os_str().to_owned();
+            joined.push(";");
+            joined.push(old);
+            joined
+        }
+        _ => dir.as_os_str().to_owned(),
+    };
+    command.env("PATH", path)
+}
+
+fn bdplus_tables(bdplus_dir: &Path) -> u32 {
+    std::fs::read_dir(bdplus_dir.join("convtab"))
+        .map(|e| {
+            e.flatten()
+                .filter(|x| {
+                    x.path().is_file()
+                        && x.path()
+                            .extension()
+                            .and_then(|x| x.to_str())
+                            .is_some_and(|x| x.eq_ignore_ascii_case("bin"))
+                })
+                .count() as u32
+        })
+        .unwrap_or(0)
+}
+
+/// Capability from the actual installation folders and environment.
+pub fn capability(
+    ffmpeg: &Path,
+    exe_dir: Option<&Path>,
+    keydb_override: Option<&Path>,
+) -> BlurayCapability {
+    let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
+    let programdata = std::env::var_os("PROGRAMDATA").map(PathBuf::from);
+    capability_with(
+        ffmpeg,
+        exe_dir,
+        keydb_override,
+        appdata.as_deref(),
+        programdata.as_deref(),
+    )
+}
+
+/// Testable [`capability`] with explicit environment roots.
+pub fn capability_with(
+    ffmpeg: &Path,
+    exe_dir: Option<&Path>,
+    keydb_override: Option<&Path>,
+    appdata: Option<&Path>,
+    programdata: Option<&Path>,
+) -> BlurayCapability {
+    let dirs: Vec<&Path> = exe_dir.into_iter().chain(ffmpeg.parent()).collect();
+    let bdplus_dir = appdata.map(|a| a.join("bdplus"));
+    let keydb_path = keydb::resolve_keydb_path(keydb_override, appdata, programdata);
+    BlurayCapability {
+        libbluray: crate::ffmpeg::has_bluray_support(ffmpeg),
+        aacs_dll: find_dll(&[AACS_DLL], &dirs),
+        bdplus_dll: find_dll(&[BDPLUS_DLL], &dirs),
+        keydb: match &keydb_path {
+            Some(p) => keydb::summarize(p),
+            None => keydb::KeydbSummary::default(),
+        },
+        bdplus_vm: bdplus_dir.as_ref().is_some_and(|d| d.join("vm0").is_dir()),
+        bdplus_tables: bdplus_dir.as_deref().map(bdplus_tables).unwrap_or(0),
+    }
+}
+
+/// Serializable status for the settings page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlurayStatus {
+    pub level: BlurayLevel,
+    pub libbluray: bool,
+    pub aacs_dll: Option<String>,
+    pub bdplus_dll: Option<String>,
+    pub keydb: keydb::KeydbSummary,
+    pub bdplus_vm: bool,
+    pub bdplus_tables: u32,
+    pub bdplus_vm_state: bdplus::VmState,
+    pub bdplus_table_state: bdplus::TableState,
+    pub hints: Vec<String>,
+    /// Zustand der zuletzt analysierten Disc (Disk-ID ist kein Geheimnis).
+    #[serde(default)]
+    pub last_disc: Option<aacs::DiscStatus>,
+    /// Optionales MakeMKV-Backend: Pfad, Version, Lizenz.
+    #[serde(default)]
+    pub makemkv: Option<String>,
+    #[serde(default)]
+    pub makemkv_version: Option<String>,
+    #[serde(default)]
+    pub makemkv_license: makemkv::LicenseState,
+    /// Aktive Hintergrund-Entschlüsseler (Task_31), nur erkannt.
+    #[serde(default)]
+    pub decrypters: Vec<decrypter::Decrypter>,
+}
+
+impl BlurayStatus {
+    pub fn from_capability(cap: BlurayCapability) -> Self {
+        Self::from_capability_with(cap, None)
+    }
+
+    pub fn from_capability_with(
+        cap: BlurayCapability,
+        last_disc: Option<aacs::DiscStatus>,
+    ) -> Self {
+        let hints = cap.hints();
+        Self {
+            level: cap.level(),
+            libbluray: cap.libbluray,
+            aacs_dll: cap.aacs_dll.map(|p| p.display().to_string()),
+            bdplus_dll: cap.bdplus_dll.map(|p| p.display().to_string()),
+            keydb: cap.keydb,
+            bdplus_vm: cap.bdplus_vm,
+            bdplus_tables: cap.bdplus_tables,
+            bdplus_vm_state: if cap.bdplus_vm {
+                bdplus::VmState::Ready
+            } else {
+                bdplus::VmState::Missing
+            },
+            bdplus_table_state: if cap.bdplus_tables > 0 {
+                bdplus::TableState::Ready(cap.bdplus_tables)
+            } else {
+                bdplus::TableState::Missing
+            },
+            hints,
+            last_disc,
+            makemkv: None,
+            makemkv_version: None,
+            makemkv_license: makemkv::LicenseState::Unknown,
+            decrypters: Vec::new(),
+        }
+    }
+
+    /// Attach facts of the optional MakeMKV backend.
+    pub fn with_makemkv(
+        mut self,
+        path: Option<String>,
+        version: Option<String>,
+        license: makemkv::LicenseState,
+    ) -> Self {
+        self.makemkv = path;
+        self.makemkv_version = version;
+        self.makemkv_license = license;
+        self
+    }
+
+    /// Attach detected background decrypters and their hint.
+    pub fn with_decrypters(mut self, found: Vec<decrypter::Decrypter>) -> Self {
+        if !found.is_empty() {
+            let names: Vec<&str> = found.iter().map(|d| d.kind.label()).collect();
+            self.hints.push(format!(
+                "Hintergrund-Entschlüsseler aktiv ({}). Plattenbau nutzt zuerst den eigenen Weg; bei fehlendem Schlüssel wird transparent gelesen.",
+                names.join(", ")
+            ));
+        }
+        self.decrypters = found;
+        self
+    }
+}
+
+/// Bounded ISO marker scan (first 64 MiB). DVD wins over Blu-ray.
+pub fn iso_markers(path: &Path) -> Option<&'static str> {
+    const LIMIT: u64 = 64 * 1024 * 1024;
+    let mut f = File::open(path).ok()?;
+    let mut buf = vec![0u8; SCAN_CHUNK];
+    let mut read_total: u64 = 0;
+    let mut dvd = false;
+    let mut bd = false;
+    let mut carry = Vec::new();
+    while read_total < LIMIT {
+        let want = (LIMIT - read_total).min(SCAN_CHUNK as u64) as usize;
+        let n = f.read(&mut buf[..want]).ok()?;
+        if n == 0 {
+            break;
+        }
+        read_total += n as u64;
+        let mut window = std::mem::take(&mut carry);
+        window.extend_from_slice(&buf[..n]);
+        dvd |= window.windows(8).any(|w| w == b"VIDEO_TS");
+        bd |= window.windows(4).any(|w| w == b"BDMV");
+        if dvd {
+            return Some("dvd");
+        }
+        carry = window[window.len().saturating_sub(7)..].to_vec();
+    }
+    bd.then_some("bluray")
+}
+
+/// `PATH` value with the app's own folder first.
+pub fn app_path_with(dir: &Path) -> OsString {
+    match std::env::var_os("PATH") {
+        Some(old) if !old.is_empty() => {
+            let mut joined = dir.as_os_str().to_owned();
+            joined.push(";");
+            joined.push(old);
+            joined
+        }
+        _ => dir.as_os_str().to_owned(),
+    }
+}

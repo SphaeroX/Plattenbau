@@ -52,13 +52,23 @@ pub(crate) fn base_args() -> [&'static str; 8] {
 }
 
 /// Input arguments including an optional seek range (input-side `-ss` for speed).
-pub(crate) fn input_with_range(title: &Title, range: Option<(f64, f64)>) -> CommandSpec {
+pub(crate) fn input_with_range(
+    title: &Title,
+    range: Option<(f64, f64)>,
+    ffmpeg: &Path,
+) -> CommandSpec {
     let mut c = CommandSpec::new("");
     if matches!(title.input, TitleInput::DvdTitle { .. }) {
         c = crate::dvd::with_dll_path(c);
         if let Some(method) = title.css_method {
             c = c.envs([crate::dvd::env_for(method)]);
         }
+    }
+    if matches!(title.input, TitleInput::BlurayTitle { .. }) {
+        c = crate::bluray::aacs::with_support(c, ffmpeg);
+    }
+    if title.structural_risk {
+        c = c.args(crate::dvd::FAULT_TOLERANT_ARGS);
     }
     if let Some((start, end)) = range {
         let input = title.input.input_args(true);
@@ -83,7 +93,7 @@ pub fn remux_command(
 ) -> CommandSpec {
     CommandSpec::new(ffmpeg)
         .args(base_args())
-        .merge(input_with_range(title, range))
+        .merge(input_with_range(title, range, ffmpeg))
         .args(stream_args(title))
         .args(["-map_chapters", "0", "-c", "copy", "-f", "matroska"])
         .arg(output.as_os_str())
@@ -328,6 +338,112 @@ pub(crate) fn run_ffmpeg_with_progress(
         .map_err(|e| ExportError::Target(format!("{}: {e}", output.display())))
 }
 
+/// Share one progress sink between two sequential stages.
+fn shared_sink(sink: std::sync::Arc<std::sync::Mutex<ProgressSink>>) -> ProgressSink {
+    Box::new(move |u| {
+        if let Ok(mut s) = sink.lock() {
+            s(u);
+        }
+    })
+}
+
+/// Rip one title through MakeMKV into `<output>.part`, rename on success.
+fn rip_with_makemkv(
+    runner: &dyn ProcessRunner,
+    job: &ExportJob,
+    mut on_progress: ProgressSink,
+    cancel: CancelToken,
+) -> Result<(), ExportError> {
+    let TitleInput::MakeMkvTitle {
+        exe,
+        disc_index,
+        title_id,
+    } = &job.title.input
+    else {
+        return Ok(());
+    };
+    if let Some(dir) = job.output.parent()
+        && !dir.as_os_str().is_empty()
+        && !dir.is_dir()
+    {
+        return Err(ExportError::Target(dir.display().to_string()));
+    }
+    let part = crate::archive::part_path(&job.output);
+    let cmd = crate::bluray::makemkv::mkv_command(exe, *disc_index, *title_id, &part);
+    let total = job.duration_secs().max(1.0);
+    let mut current = 0.0_f64;
+    let result = runner.spawn(
+        &cmd,
+        Box::new(move |line| {
+            let Some((tag, rest)) = line.split_once(':') else {
+                return;
+            };
+            if tag != "PRGV" {
+                return;
+            }
+            let mut f = rest.split(',');
+            if let Some(c) = f.next().and_then(|v| v.trim().parse::<f64>().ok()) {
+                current = c;
+            }
+            let total_units = f
+                .next()
+                .and_then(|v| v.trim().parse::<f64>().ok())
+                .filter(|t| *t > 0.0)
+                .unwrap_or(100.0);
+            on_progress(ProgressUpdate {
+                out_secs: total * (current / total_units).clamp(0.0, 1.0),
+                percent: (current / total_units * 100.0).clamp(0.0, 100.0),
+                speed: None,
+                eta_secs: None,
+                done: current >= total_units,
+            });
+        }),
+        cancel,
+    );
+    let cleanup = || {
+        for _ in 0..20 {
+            let _ = std::fs::remove_file(&part);
+            if !part.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    };
+    let out = match result {
+        Ok(o) => o,
+        Err(e) => {
+            cleanup();
+            return Err(e.into());
+        }
+    };
+    if out.cancelled {
+        cleanup();
+        return Err(ExportError::Cancelled);
+    }
+    if !out.success() {
+        cleanup();
+        let msg = out
+            .stderr
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("MakeMKV ist fehlgeschlagen.")
+            .trim()
+            .to_string();
+        return Err(ExportError::Ffmpeg(msg));
+    }
+    if !part.is_file() {
+        return Err(ExportError::Ffmpeg(
+            "MakeMKV hat keine Datei erzeugt.".into(),
+        ));
+    }
+    if job.output.exists() {
+        let _ = std::fs::remove_file(&job.output);
+    }
+    std::fs::rename(&part, &job.output)
+        .map_err(|e| ExportError::Target(format!("{}: {e}", job.output.display())))
+}
+
 /// Lossless export of one job.
 pub fn run_export(
     runner: &dyn ProcessRunner,
@@ -336,6 +452,26 @@ pub fn run_export(
     on_progress: ProgressSink,
     cancel: CancelToken,
 ) -> Result<(), ExportError> {
+    if matches!(job.title.input, TitleInput::MakeMkvTitle { .. }) {
+        let sink = std::sync::Arc::new(std::sync::Mutex::new(on_progress));
+        rip_with_makemkv(runner, job, shared_sink(sink.clone()), cancel)?;
+        if job.range.is_none() {
+            return Ok(());
+        }
+        let mut title = job.title.clone();
+        title.input = TitleInput::File {
+            path: job.output.clone(),
+        };
+        let cmd = remux_command(ffmpeg, &title, &job.output, job.range);
+        return run_ffmpeg_with_progress(
+            runner,
+            &cmd,
+            &job.output,
+            job.duration_secs(),
+            shared_sink(sink),
+            CancelToken::new(),
+        );
+    }
     let cmd = remux_command(ffmpeg, &job.title, &job.output, job.range);
     run_ffmpeg_with_progress(
         runner,
@@ -357,7 +493,7 @@ pub fn stage_command(
 ) -> CommandSpec {
     CommandSpec::new(ffmpeg)
         .args(base_args())
-        .merge(input_with_range(title, range))
+        .merge(input_with_range(title, range, ffmpeg))
         .args([
             "-map",
             "0",
@@ -379,6 +515,26 @@ pub fn run_stage(
     on_progress: ProgressSink,
     cancel: CancelToken,
 ) -> Result<(), ExportError> {
+    if matches!(job.title.input, TitleInput::MakeMkvTitle { .. }) {
+        let sink = std::sync::Arc::new(std::sync::Mutex::new(on_progress));
+        rip_with_makemkv(runner, job, shared_sink(sink.clone()), cancel)?;
+        if job.range.is_none() {
+            return Ok(());
+        }
+        let mut title = job.title.clone();
+        title.input = TitleInput::File {
+            path: job.output.clone(),
+        };
+        let cmd = stage_command(ffmpeg, &title, &job.output, job.range);
+        return run_ffmpeg_with_progress(
+            runner,
+            &cmd,
+            &job.output,
+            job.duration_secs(),
+            shared_sink(sink),
+            CancelToken::new(),
+        );
+    }
     let cmd = stage_command(ffmpeg, &job.title, &job.output, job.range);
     run_ffmpeg_with_progress(
         runner,

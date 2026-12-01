@@ -223,6 +223,40 @@
   </div>
 </section>
 
+<section class="card" aria-label="Blu-ray">
+  <h2>Blu-ray</h2>
+  <label class="field">
+    <span>Blu-ray-Entschlüsselung</span>
+    <select aria-label="Blu-ray-Entschlüsselung" bind:value={settings.blurayBackend}>
+      <option value="auto">Automatisch (frei zuerst, MakeMKV als Ausweichweg)</option>
+      <option value="libbluray">Nur freier Weg (libaacs/libbdplus)</option>
+      <option value="makemkv">Nur MakeMKV</option>
+    </select>
+  </label>
+  <label class="field">
+    <span>KEYDB-Pfad (leer = Standardablage)</span>
+    <input type="text" aria-label="KEYDB-Pfad" bind:value={settings.blurayKeydbPath} />
+  </label>
+  <label class="field">
+    <span>KEYDB-Quelldatenbank (URL)</span>
+    <input type="text" aria-label="KEYDB-Quelldatenbank" bind:value={settings.blurayKeydbUrl} />
+  </label>
+  <label class="check">
+    <input
+      type="checkbox"
+      aria-label="KEYDB beim Einlegen aktualisieren"
+      bind:checked={settings.blurayAutoUpdate}
+    /> KEYDB beim Einlegen aktualisieren
+  </label>
+  <label class="check">
+    <input
+      type="checkbox"
+      aria-label="BD+ ohne VM/Tabellen zulassen"
+      bind:checked={settings.blurayAllowBdplusRisk}
+    /> BD+ ohne VM/Tabellen zulassen (Bildfehler möglich)
+  </label>
+</section>
+
 <section class="card" aria-label="Über">
   <h2>Über Plattenbau</h2>
   <p class="muted">

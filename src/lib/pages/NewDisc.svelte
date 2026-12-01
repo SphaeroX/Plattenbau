@@ -4,20 +4,24 @@
 
   import {
     analyzeSource,
+    blurayKeydbUpdate,
+    blurayStatus,
     cancelAnalyze,
     cancelExport,
     ejectDrive,
     exportTitles,
+    getSettings,
     listDrives,
     onAnalyzeProgress,
     onDrivesChanged,
     onExportProgress,
+    saveSettings,
   } from "../api";
   import DriveList from "../components/DriveList.svelte";
   import ExportProgress from "../components/ExportProgress.svelte";
   import TitleTable from "../components/TitleTable.svelte";
   import { session } from "../session.svelte";
-  import type { DriveInfo, ExportProgressData } from "../types";
+  import type { BlurayLevel, BlurayStatus, DriveInfo, ExportProgressData } from "../types";
 
   let mode: "drive" | "folder" = $state("drive");
   let drives: DriveInfo[] = $state([]);
@@ -27,6 +31,10 @@
   let exporting = $state(false);
   let exportProgress: ExportProgressData | null = $state(null);
   let exportedFiles: string[] = $state([]);
+  let bluray = $state<BlurayStatus | null>(null);
+  let lastPath: string | null = $state(null);
+  let blurayNote: string | null = $state(null);
+  let legalHint = $state(false);
   let unlisten: (() => void)[] = [];
 
   onMount(async () => {
@@ -35,7 +43,31 @@
     unlisten.push(await onDrivesChanged((d) => (drives = d)));
     drives = await listDrives();
     if (drives.length === 0) mode = "folder";
+    bluray = await blurayStatus().catch(() => null);
+    const settings = await getSettings().catch(() => null);
+    legalHint = !!settings && !settings.blurayLegalAck;
   });
+
+  async function dismissHint() {
+    legalHint = false;
+    try {
+      const settings = await getSettings();
+      settings.blurayLegalAck = true;
+      await saveSettings(settings);
+    } catch (e) {
+      error = String(e);
+    }
+  }
+
+  async function updateKeydb() {
+    blurayNote = null;
+    try {
+      blurayNote = await blurayKeydbUpdate();
+      bluray = await blurayStatus().catch(() => bluray);
+    } catch (e) {
+      error = String(e);
+    }
+  }
 
   async function analyzeDrive(d: DriveInfo) {
     await analyze(d.path, d.label ?? undefined);
@@ -53,7 +85,30 @@
   onDestroy(() => unlisten.forEach((u) => u()));
 
   let selected = $derived(session.analysis?.titles.filter((t) => t.selected) ?? []);
-  let canExport = $derived(!busy && !exporting && selected.length > 0 && session.targetDir !== "");
+  let isBluray = $derived(session.analysis?.kind === "bluray");
+  let levelTooLow = $derived(isBluray && (bluray?.level ?? "none") === "none");
+  let allNeedKey = $derived(
+    isBluray &&
+      (session.analysis?.titles.length ?? 0) > 0 &&
+      session.analysis!.titles.every((t) => t.needsKey),
+  );
+  let canExport = $derived(
+    !busy &&
+      !exporting &&
+      selected.length > 0 &&
+      session.targetDir !== "" &&
+      !levelTooLow &&
+      !allNeedKey,
+  );
+
+  const LEVELS: Record<BlurayLevel, string> = {
+    none: "keine",
+    metadataOnly: "nur Metadaten",
+    aacs: "AACS",
+    aacsBdPlus: "AACS+BD+",
+    full: "vollständig",
+    uhd: "UHD",
+  };
 
   async function pickTarget() {
     const path = await open({ directory: true, title: "Archiv-Ordner wählen" });
@@ -84,6 +139,7 @@
   async function analyze(path: string, name?: string) {
     busy = true;
     error = null;
+    lastPath = path;
     progress = { done: 0, total: 0 };
     try {
       session.analysis = await analyzeSource(path, name);
@@ -91,13 +147,14 @@
       error = String(e);
     } finally {
       busy = false;
+      bluray = await blurayStatus().catch(() => bluray);
     }
   }
 
   async function pickFolder() {
     const path = await open({
       directory: true,
-      title: "DVD-Ordner oder Ordner mit Videodateien wählen",
+      title: "DVD- oder Blu-ray-Ordner wählen",
     });
     if (typeof path === "string") await analyze(path);
   }
@@ -107,7 +164,7 @@
       title: "ISO- oder Videodatei wählen",
       filters: [
         {
-          name: "DVD-Abbild / Video",
+          name: "DVD-/Blu-ray-Abbild oder Video",
           extensions: ["iso", "mkv", "mp4", "m4v", "avi", "mpg", "ts"],
         },
       ],
@@ -124,6 +181,18 @@
   <span class="eyebrow">Schritt 1 von 3</span>
   <h1>Neue Disc einlesen</h1>
 </header>
+
+{#if legalHint}
+  <section class="card hint" aria-label="Kopier-Hinweis">
+    <p>
+      Sie archivieren Ihre eigenen Discs – legale Privatkopien wie mit DVDFab. Die
+      Schlüsseldatenbank und BD+-Material stammen aus der Community; keine Rechtsberatung.
+    </p>
+    <div class="row">
+      <button type="button" class="btn" onclick={dismissHint}>Verstanden</button>
+    </div>
+  </section>
+{/if}
 
 <section class="card" aria-label="Quelle">
   <div class="row between">
@@ -149,12 +218,65 @@
       </button>
     </div>
   {/if}
-  <p class="hint">Kopiergeschützte Discs werden erkannt und übersprungen.</p>
+  <p class="hint">DVD- oder Blu-ray-Ordner, ISO-Abbilder und Videodateien.</p>
   {#if session.analysis}
     <div class="source">
       <span class="mono">{session.analysis.name}</span>
       <span class="muted">{session.analysis.path}</span>
     </div>
+    {#if isBluray}
+      <dl class="disc">
+        <dt>Disc-Art</dt>
+        <dd>
+          <span>Blu-ray</span>
+          {#if session.analysis.uhd}
+            <span class="chip">UHD</span>
+            {#if session.analysis.uhd.hdr === "dolbyVision"}
+              <span class="chip">Dolby Vision</span>
+            {:else if session.analysis.uhd.hdr === "hdr10Plus"}
+              <span class="chip">HDR10+</span>
+            {:else if session.analysis.uhd.hdr === "hdr10" || session.analysis.uhd.hdr === "hlg"}
+              <span class="chip">HDR</span>
+            {/if}
+          {/if}
+          {#if session.analysis.mkbVersion !== null && session.analysis.mkbVersion !== undefined}
+            <span class="mono">MKB {session.analysis.mkbVersion}</span>
+          {/if}
+          {#if bluray?.lastDisc?.discInf && !session.analysis.needsKey}
+            <span
+              class="chip"
+              title="Die Disc-Wurzel enthält eine fremde disc.inf (Playlist-Hinweis)"
+            >
+              disc.inf
+            </span>
+          {/if}
+        </dd>
+        <dt>BD+</dt>
+        <dd>
+          {#if session.analysis.bdplus === "neededButUnavailable"}
+            BD+ ohne Material – Bildfehler möglich
+          {:else if session.analysis.bdplus === "vmReady" || session.analysis.bdplus === "tablesReady"}
+            BD+ entschlüsselbar
+          {:else}
+            kein BD+
+          {/if}
+        </dd>
+        <dt>Stufe</dt>
+        <dd>{bluray ? LEVELS[bluray.level] : "wird geprüft …"}</dd>
+        <dt>Disc-ID</dt>
+        <dd class="mono">{session.analysis.discId ?? "unbekannt"}</dd>
+      </dl>
+    {:else if session.analysis.structuralProtection}
+      <dl class="disc">
+        <dt>Disc-Art</dt>
+        <dd>DVD</dd>
+        <dt>Kopierschutz</dt>
+        <dd>
+          <span class="chip err">Strukturschutz</span>
+          Beschädigte Stellen werden übersprungen, der Titel kann Lücken haben.
+        </dd>
+      </dl>
+    {/if}
   {/if}
   {#if busy}
     <div class="row" role="status">
@@ -164,6 +286,26 @@
   {/if}
   {#if error}
     <p class="alert" role="alert">{error}</p>
+  {/if}
+  {#if bluray && bluray.decrypters.length > 0}
+    <p class="alert" role="status">
+      Ein Hintergrund-Entschlüsseler ist aktiv. Plattenbau nutzt zuerst den eigenen Weg; bei
+      fehlendem Schlüssel kann transparent gelesen werden.
+      {#if lastPath}
+        <button type="button" class="btn" disabled={busy} onclick={() => analyze(lastPath!)}>
+          Transparent lesen
+        </button>
+      {/if}
+    </p>
+  {/if}
+  {#if isBluray || error}
+    <div class="row">
+      <button type="button" class="btn" onclick={updateKeydb}>KEYDB aktualisieren</button>
+      <button type="button" class="btn" onclick={() => (session.page = "settings")}>
+        Einstellungen
+      </button>
+      {#if blurayNote}<span class="muted" role="status">{blurayNote}</span>{/if}
+    </div>
   {/if}
   {#if session.analysis && session.analysis.warnings.length > 0}
     <ul class="warn">
@@ -191,6 +333,7 @@
   <TitleTable
     bind:titles={session.analysis.titles}
     unreadable={session.analysis.unreadable ?? []}
+    discId={session.analysis.discId ?? null}
   />
 {/if}
 
@@ -361,6 +504,34 @@
     padding: 14px;
     border-radius: 10px;
     background: var(--s2);
+  }
+  .disc {
+    margin: 0;
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 6px 14px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: var(--s2);
+    font-size: 13px;
+  }
+  .disc dt {
+    color: var(--mu);
+  }
+  .disc dd {
+    margin: 0;
+  }
+  .chip {
+    display: inline-flex;
+    margin-right: 8px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .chip.err {
+    background: var(--err-soft);
+    color: var(--err);
   }
   .mono {
     font-family: var(--font-mono);

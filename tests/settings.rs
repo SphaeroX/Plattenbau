@@ -26,6 +26,22 @@ fn save_and_load_roundtrip() {
 }
 
 #[test]
+fn bluray_legal_ack_roundtrips_without_touching_other_fields() {
+    let dir = common::scratch_dir("settings-legal-ack");
+    let path = dir.join("settings.json");
+    let s = Settings {
+        target_dir: "F:\\Archiv".into(),
+        bluray_legal_ack: true,
+        ..Default::default()
+    };
+    s.save(&path).unwrap();
+    let loaded = Settings::load(&path).unwrap();
+    assert!(loaded.bluray_legal_ack);
+    assert_eq!(loaded.target_dir, "F:\\Archiv");
+    assert_eq!(loaded, s);
+}
+
+#[test]
 fn unknown_and_missing_fields_are_tolerated() {
     let dir = common::scratch_dir("settings-partial");
     let path = dir.join("settings.json");

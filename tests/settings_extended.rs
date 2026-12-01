@@ -24,6 +24,52 @@ fn defaults_for_comfort_features_and_profile() {
 }
 
 #[test]
+fn bluray_keydb_defaults_and_roundtrip() {
+    let mut s = Settings::default();
+    assert!(s.bluray_keydb_url.starts_with("http"));
+    assert!(s.bluray_keydb_path.is_empty());
+    assert!(!s.bluray_auto_update, "updates only on request");
+    s.bluray_keydb_path = "D:\\keys\\KEYDB.cfg".into();
+    let d = common::scratch_dir("settings-keydb");
+    let p = d.join("settings.json");
+    s.save(&p).unwrap();
+    let loaded = Settings::load(&p).unwrap();
+    assert_eq!(loaded.bluray_keydb_path, "D:\\keys\\KEYDB.cfg");
+}
+
+#[test]
+fn bluray_legal_ack_roundtrips_without_touching_other_fields() {
+    let mut s = Settings {
+        target_dir: "F:\\Archiv".into(),
+        ..Default::default()
+    };
+    assert!(!s.bluray_legal_ack);
+    s.bluray_legal_ack = true;
+    let d = common::scratch_dir("settings-legal-ack");
+    let p = d.join("settings.json");
+    s.save(&p).unwrap();
+    let loaded = Settings::load(&p).unwrap();
+    assert!(loaded.bluray_legal_ack);
+    assert_eq!(loaded.target_dir, "F:\\Archiv");
+    assert_eq!(loaded, s);
+}
+
+#[test]
+fn bluray_keydb_settings_are_validated() {
+    let s = Settings {
+        bluray_keydb_url: "ftp://example.org/keydb.zip".into(),
+        bluray_keydb_path: "D:\\keys\\".into(),
+        ..Default::default()
+    };
+    let errors = s.validate();
+    assert!(errors.iter().any(|e| e.contains("KEYDB-URL")), "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.contains("KEYDB-Pfad")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn validation_reports_every_problem_in_german() {
     let mut s = Settings::default();
     s.naming.series_template = "{serie} {kaputt}".into();

@@ -25,6 +25,8 @@ import type {
   SourceAnalysis,
   Title,
   UnreadableTitle,
+  BlurayStatus,
+  BdPlusMaterial,
 } from "./types";
 
 /** Thin wrappers around Tauri commands (src-tauri/src/lib.rs). */
@@ -65,6 +67,28 @@ export function onExportProgress(cb: (p: ExportProgressData) => void): Promise<U
 
 export function listDrives(): Promise<DriveInfo[]> {
   return invoke<DriveInfo[]>("list_drives");
+}
+
+export function blurayStatus(): Promise<BlurayStatus> {
+  return invoke<BlurayStatus>("bluray_status");
+}
+
+export function blurayKeydbUpdate(): Promise<string> {
+  return invoke<string>("bluray_keydb_update");
+}
+
+export function blurayBdplusState(): Promise<BdPlusMaterial> {
+  return invoke<BdPlusMaterial>("bluray_bdplus_state");
+}
+
+/** Support report; `anonymize` shortens user paths. */
+export function blurayDiagnostics(anonymize: boolean): Promise<string> {
+  return invoke<string>("bluray_diagnostics", { anonymize });
+}
+
+/** Remember the right playlist for this disc (Screen-Pass override). */
+export function bluraySetPlaylist(discId: string, playlist: number): Promise<void> {
+  return invoke("bluray_set_playlist", { discId, playlist });
 }
 
 export function ejectDrive(letter: string): Promise<void> {

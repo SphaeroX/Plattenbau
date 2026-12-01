@@ -3,6 +3,7 @@
 //! See `docs/architecture.md` for the layering rules.
 
 pub mod archive;
+pub mod bluray;
 pub mod disclabel;
 pub mod drives;
 pub mod dvd;

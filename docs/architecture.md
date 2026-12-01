@@ -7,7 +7,7 @@
 - Sprache/Runtime: Rust stable (Pin über `rust-toolchain.toml`, Target `x86_64-pc-windows-msvc`), Edition 2024.
 - Desktop-Hülle: Tauri v2 (WebView2 unter Windows).
 - Frontend: Svelte + TypeScript, gebaut mit Vite; Node ≥ 26, Paketmanager npm.
-- Video: FFmpeg/ffprobe als externe Prozesse (Tauri-Sidecar, `externalBin`). Ziel: FFmpeg ≥ 7.1 mit `dvdvideo`-Demuxer (libdvdnav/libdvdread). CSS-Entschlüsselung über libdvdcss (statisch im Build bzw. `libdvdcss-2.dll` als Sidecar).
+- Video: FFmpeg/ffprobe als externe Prozesse (Tauri-Sidecar, `externalBin`). Ziel: FFmpeg ≥ 7.1 mit `dvdvideo`-Demuxer (libdvdnav/libdvdread) und `bluray`-Protokoll (libbluray). CSS-Entschlüsselung über libdvdcss (statisch im Build bzw. `libdvdcss-2.dll` als Sidecar); Blu-ray über libaacs/libbdplus (LGPL, optionale DLLs) und eine externe KEYDB. Hintergrund und Stufenplan: `docs/bluray.md`.
 - Metadaten: TMDB (Hauptquelle), TVmaze (Fallback, ohne Key, nur Englisch), Wikidata (ohne Key: übersetzt englische TVmaze-Serien- und Episodentitel in die Metadatensprache, Zuordnung über den englischen Titel), Fanart.tv (optional). Kein kostenpflichtiger Dienst.
 - Datenhaltung: lokal im App-Datenordner (Einstellungen, Metadaten-Cache, Warteschlange); das Archiv selbst sind Dateien auf dem Ziel-Laufwerk.
 
@@ -18,6 +18,7 @@
 - **Frontend** (`src/`): Svelte-Oberfläche, spricht nur über Tauri-Commands/Events mit dem Kern.
 - **Grenzen hinter Traits:** externe Prozesse (FFmpeg), HTTP (Metadaten-Provider), Laufwerke/Windows-APIs, Dateisystem-Abfragen (freier Speicher). Grund: Tests laufen ohne Internet, Laufwerk und echte FFmpeg-Seiteneffekte.
 - **Reine Funktionen bevorzugen** für Befehlsaufbau, Parser, Zuordnung und Benennung – dort liegt das meiste Risiko, und so ist es direkt testbar.
+- **Blu-ray-Schicht** in `plattenbau_core::bluray`: Erkennung, MPLS-Parser, Fähigkeits-/KEYDB-Modell, `setup` (Pfade, KEYDB-Abruf), BD+-Zustand, Playlist-Verschleierung, optionale Backends. Entschlüsselung läuft ausschließlich über FFmpegs `bluray:`-Protokoll und libaacs/libbdplus; kein eigener Krypto-Code und keine Tauri-Fachlogik. Die Fähigkeitsstufe wird nie schöngeredet; pro Disc wird vorab geprüft, ob ein VUK/Unit-Key bekannt ist.
 - Die Projektwurzel ist ein Cargo-Paket (Workspace-Root), damit Integrationstests in `tests/` im Hauptverzeichnis liegen.
 
 ## Umgebung
@@ -25,6 +26,7 @@
 - Rust ausschließlich über rustup mit `rust-toolchain.toml`; Komponenten `rustfmt`, `clippy`.
 - JavaScript-Abhängigkeiten ausschließlich mit `npm`; `package-lock.json` wird versioniert.
 - FFmpeg-Binaries liegen lokal in `src-tauri/binaries/` (ignoriert) bzw. werden per Pfad konfiguriert; nie global voraussetzen.
+- `zip` (nur deflate) entpackt die offizielle KEYDB-Ablage; `sha1` bildet die AACS-Disc-ID. Beides klein und ohne C-Abhängigkeit.
 - API-Schlüssel nie im Repo; nur lokal (Einstellungen bzw. `.env`, ignoriert).
 
 ## Projektstruktur (seit Task_01)
@@ -38,13 +40,25 @@
 
 ## Module im Core (Stand Roadmap-Ende)
 
-`process` (externe Programme, inkl. Umgebungsvariablen) · `ffmpeg` (Suche/Fähigkeiten) · `source` (Quellen, Titel, Heuristik, CSS-Retry, nicht lesbare Titel mit Begründung in `SourceAnalysis.unreadable`) · `dvd` (libdvdcss-Methoden, Fähigkeits-/DLL-Erkennung) · `drives` (Laufwerke, Kopierschutz-Erkennung) · `export` (Remux, Staging, `.part`-Schreiben, Fortschritt) · `encode` (Profile, HW-Encoder) · `tracks` (Spurenauswahl) · `metadata` (TMDB/TVmaze/Fanart.tv, Wikidata-Titel, `MetadataService`) · `disclabel` · `matching` (Titel → Episode; `Assignment::NamedEpisodes` = von Hand getippter Titel, `Assignment::Unreadable` = nicht lesbarer Titel, hält seinen Episodenplatz frei; ohne Episodenliste fortlaufende Nummern) · `naming` (Jellyfin-Pfade) · `nfo` (NFO/Artwork) · `archive` (Speicherplatz, Manifest, Prüfsummen) · `queue` (Warteschlange) · `report` · `settings`.
+`process` (externe Programme, inkl. Umgebungsvariablen) · `ffmpeg` (Suche/Fähigkeiten) · `source` (Quellen inkl. DVD/Blu-ray, Titel, Heuristik, CSS-Retry, nicht lesbare Titel mit Begründung in `SourceAnalysis.unreadable`) · `dvd` (libdvdcss-Methoden, Fähigkeits-/DLL-Erkennung, DVD-Strukturschutz) · `bluray` (BD-Erkennung, MPLS-Parser, Disc-ID, KEYDB-Parser, Fähigkeitsstufen, BD+, Playlist-Verschleierung, Diagnose, optionale MakeMKV-/UHD-Anbindung) · `drives` (Laufwerke, Kopierschutz-Erkennung, laufende Entschlüsseler) · `export` (Remux, Staging, `.part`-Schreiben, Fortschritt) · `encode` (Profile, HW-Encoder) · `tracks` (Spurenauswahl) · `metadata` (TMDB/TVmaze/Fanart.tv, Wikidata-Titel, `MetadataService`) · `disclabel` · `matching` (Titel → Episode; `Assignment::NamedEpisodes` = von Hand getippter Titel, `Assignment::Unreadable` = nicht lesbarer Titel, hält seinen Episodenplatz frei; ohne Episodenliste fortlaufende Nummern) · `naming` (Jellyfin-Pfade) · `nfo` (NFO/Artwork) · `archive` (Speicherplatz, Manifest, Prüfsummen) · `queue` (Warteschlange) · `report` · `settings`.
 
 Tauri-Schicht: `src-tauri/src/lib.rs` (Quellen, Export/Plan, Encoder), `meta.rs` (Einstellungen, Metadaten), `queue_cmds.rs` (Warteschlange, Benachrichtigungen, Auto-Auswerfen).
 
+## Blu-ray
+
+Blu-ray ist kein Sonderpfad neben der Pipeline, sondern eine Quelle wie DVD: Erkennung, Titel-/Playlistmodell, Metadaten, Zuordnung und Export bleiben identisch. Unterschiede liegen nur in Entschlüsselung und Fähigkeitsprüfung (`docs/bluray.md`, Tasks 20–31).
+
+- **Fähigkeitsstufen:** `None`, `MetadataOnly`, `Aacs`, `AacsBdPlus`, `Full` (plus UHD-Voraussetzungen). Playlists sind ohne Schlüssel lesbar; Streams nicht.
+- **Schlüssel:** libaacs liest `%APPDATA%\aacs\KEYDB.cfg` (Override in den Einstellungen). Disc-ID = SHA-1 über `AACS/Unit_Key_RO.inf`; die App prüft vorab, ob ein VUK/Unit-Key vorliegt, und gibt nie Schlüssel aus.
+- **Fehler:** fehlender Schlüssel, gesperrtes Host-Zertifikat, fehlendes BD+-Material und Bus Encryption haben eigene Meldungen mit Handlungsweg.
+- **BD+:** libbdplus mit VM (`%APPDATA%\bdplus\vm0`) oder gecachten Tabellen (`…\convtab`). Ohne Material wird gewarnt statt still fehlerhaftes Bild geliefert.
+- **Verschleierung:** `disc.inf`, BD-J-Einstieg, Heuristik, manueller Override pro Disc-ID.
+- **Optionale Backends:** MakeMKV (`makemkvcon`) für breite Abdeckung und UHD; laufende Hintergrund-Entschlüsseler werden erkannt und nur als Rückfall genutzt.
+- **UHD** ist experimentell: AACS 2.x, Bus Encryption, LibreDrive/Firmware, HDR-Erhalt. Standard ist Remux.
+
 ## Auslieferung
 
-`npm run tauri build` erzeugt einen NSIS-Installer (`target/release/bundle/nsis/`, Installation pro Benutzer). FFmpeg/ffprobe werden als `externalBin` neben die Exe gelegt; Lizenzdateien (`licenses/`) als Ressourcen. `beforeBuildCommand` erzeugt `src-tauri/licenses/THIRD_PARTY_LICENSES.txt` (`scripts/third-party-licenses.mjs`). Prüfung: `scripts/verify-bundle.ps1`. Keine Code-Signierung (SmartScreen-Hinweis in der README).
+`npm run tauri build` erzeugt einen NSIS-Installer (`target/release/bundle/nsis/`, Installation pro Benutzer). FFmpeg/ffprobe werden als `externalBin` neben die Exe gelegt; Lizenzdateien (`licenses/`) als Ressourcen. libdvdcss, libaacs und libbdplus werden als DLL-Ressourcen neben die Exe gelegt (LGPL bzw. GPL, Lizenztexte liegen bei); die KEYDB wird nicht gebündelt, sondern zur Laufzeit nach `%APPDATA%\aacs\KEYDB.cfg` geladen. `beforeBuildCommand` erzeugt `src-tauri/licenses/THIRD_PARTY_LICENSES.txt` (`scripts/third-party-licenses.mjs`). Prüfung: `scripts/verify-bundle.ps1`. Keine Code-Signierung (SmartScreen-Hinweis in der README).
 
 ## Design
 

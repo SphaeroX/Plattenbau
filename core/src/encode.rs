@@ -138,10 +138,11 @@ fn level(q: Quality, values: [u32; 3]) -> String {
     .to_string()
 }
 
-fn video_params(encoder: &str, q: Quality) -> Vec<String> {
+fn video_params(encoder: &str, q: Quality, uhd: bool) -> Vec<String> {
     let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
     let mut a = s(&["-c:v", encoder]);
     let h264 = encoder.starts_with("h264") || encoder == "libx264";
+    let hevc = encoder.contains("265") || encoder.contains("hevc");
     match encoder {
         "libx265" => {
             a.extend(s(&["-preset", "medium", "-crf"]));
@@ -178,7 +179,37 @@ fn video_params(encoder: &str, q: Quality) -> Vec<String> {
         }
         _ => {}
     }
+    if uhd && hevc {
+        a.extend(s(&[
+            "-profile:v",
+            "main10",
+            "-pix_fmt",
+            "p010le",
+            "-color_primaries",
+            "bt2020",
+            "-color_trc",
+            "smpte2084",
+            "-colorspace",
+            "bt2020nc",
+        ]));
+    }
     a
+}
+
+/// Warnings when a UHD title with dynamic HDR is re-encoded.
+pub fn uhd_warnings(title: &Title) -> Vec<String> {
+    let Some(hdr) = title.video.as_ref().and_then(|v| v.hdr) else {
+        return Vec::new();
+    };
+    match hdr {
+        crate::bluray::uhd::HdrFormat::DolbyVision => vec![
+            "Dolby Vision: die dynamische Ebene überlebt nur den verlustfreien Remux sicher, eine Neukodierung kann sie verlieren.".into(),
+        ],
+        crate::bluray::uhd::HdrFormat::Hdr10Plus => vec![
+            "HDR10+: dynamische Metadaten bleiben beim Remux erhalten, bei einer Neukodierung gehen sie verloren.".into(),
+        ],
+        _ => Vec::new(),
+    }
 }
 
 fn is_text_sub(codec: &str) -> bool {
@@ -266,7 +297,7 @@ pub fn encode_command(
 
     let mut c = CommandSpec::new(ffmpeg)
         .args(base_args())
-        .merge(input_with_range(title, range));
+        .merge(input_with_range(title, range, ffmpeg));
     if let Some(b) = burn {
         let chain = if filters.is_empty() {
             String::new()
@@ -283,10 +314,14 @@ pub fn encode_command(
     } else if !filters.is_empty() {
         c = c.args(["-vf".to_string(), filters.join(",")]);
     }
-    c = c
-        .args(maps)
-        .args(["-map_chapters", "0"])
-        .args(video_params(encoder, profile.quality));
+    c = c.args(maps).args(["-map_chapters", "0"]).args(video_params(
+        encoder,
+        profile.quality,
+        title
+            .video
+            .as_ref()
+            .is_some_and(|v| v.width >= 3840 && v.height >= 2160),
+    ));
     match profile.container {
         Container::Mkv => c.args(["-c:a", "copy", "-c:s", "copy", "-f", "matroska"]),
         Container::Mp4 => {
@@ -327,7 +362,19 @@ pub fn estimate_size_mb(title: &Title, profile: Option<&OutputProfile>) -> f64 {
         .unwrap_or(title.audio.len())
         .max(1) as f64;
     let mbps = match profile {
-        None => 6.0 + 0.448 * audio_streams,
+        None => {
+            // UHD is 15–30x a DVD bitrate; 2.2x safety matches the docs.
+            let base = if title
+                .video
+                .as_ref()
+                .is_some_and(|v| v.width >= 3840 && v.height >= 2160)
+            {
+                32.0 * 2.2
+            } else {
+                6.0
+            };
+            base + 0.448 * audio_streams
+        }
         Some(p) => {
             let video = match (p.codec, p.quality) {
                 (Codec::H265, Quality::High) => 1.6,

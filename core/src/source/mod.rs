@@ -13,17 +13,20 @@ use thiserror::Error;
 use crate::process::{CancelToken, ProcessError, ProcessRunner};
 
 pub use flags::{FlagRules, flag_titles};
-pub use probe::{ProbeResult, normalize_lang, parse_probe, probe_command, probe_command_css};
+pub use probe::{
+    ProbeResult, normalize_lang, parse_probe, probe_command, probe_command_css, probe_command_retry,
+};
 
 /// Highest title number a DVD can have.
 pub const MAX_DVD_TITLES: u32 = 99;
 const MEDIA_EXTENSIONS: [&str; 6] = ["mkv", "mp4", "m4v", "avi", "mpg", "ts"];
+const BDPLUS_FALLBACK: &str = "BD+ ohne Material – MakeMKV als Ausweichweg genutzt.";
 
 #[derive(Debug, Error)]
 pub enum SourceError {
-    #[error("Der Pfad „{0}“ existiert nicht.")]
+    #[error("Der Pfad â€ž{0}â€œ existiert nicht.")]
     NotFound(PathBuf),
-    #[error("Keine DVD-Struktur und keine Videodateien gefunden in „{0}“.")]
+    #[error("Keine DVD- oder Blu-ray-Struktur und keine Videodateien gefunden in â€ž{0}â€œ.")]
     Unsupported(String),
     #[error("Die DVD-Steuerdatei (VIDEO_TS.IFO) ist ungültig: {0}")]
     InvalidIfo(String),
@@ -35,12 +38,66 @@ pub enum SourceError {
     CopyProtected,
     #[error("Unerwartete Antwort von ffprobe: {0}")]
     Json(String),
+    #[error(
+        "Die Disc nutzt einen DVD-Strukturschutz (ARccOS/PuppetLock/RipGuard). Beschädigte Stellen werden übersprungen; der Titel kann Lücken haben."
+    )]
+    StructuralProtection,
     #[error("Die Analyse wurde abgebrochen.")]
     Cancelled,
+    #[error("{}", bluray_protected_message(disc_id.as_deref(), reason))]
+    BlurayProtected {
+        disc_id: Option<String>,
+        reason: BlurayProtectionReason,
+    },
+    #[error("MakeMKV: {0}")]
+    Makemkv(String),
     #[error(transparent)]
     Process(#[from] ProcessError),
     #[error("Dateifehler: {0}")]
     Io(#[from] std::io::Error),
+}
+
+/// Why a Blu-ray cannot be decrypted; shown with an action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BlurayProtectionReason {
+    MissingKey,
+    NoKeydb,
+    AacsUnavailable,
+    HostCertRevoked,
+    BdPlusMissing,
+    BusEncryption,
+    Generic,
+}
+
+/// Plain-language text for a protected disc (disc id is not a secret).
+pub fn bluray_protected_message(disc_id: Option<&str>, reason: &BlurayProtectionReason) -> String {
+    let id = disc_id
+        .map(|id| format!(" (Disc-ID {id})"))
+        .unwrap_or_default();
+    match reason {
+        BlurayProtectionReason::MissingKey => format!(
+            "Für diese Blu-ray{id} ist kein Schlüssel bekannt. Aktualisieren Sie die Schlüsseldatenbank in den Einstellungen und wiederholen Sie die Analyse."
+        ),
+        BlurayProtectionReason::NoKeydb => format!(
+            "Keine Schlüsseldatenbank gefunden{id}. Richten Sie die KEYDB in den Einstellungen ein."
+        ),
+        BlurayProtectionReason::AacsUnavailable => {
+            format!("libaacs.dll fehlt{id} â€“ die Blu-ray kann nicht entschlüsselt werden.")
+        }
+        BlurayProtectionReason::HostCertRevoked => format!(
+            "Das AACS-Host-Zertifikat ist gesperrt{id}; der passende VUK fehlt in der Schlüsseldatenbank."
+        ),
+        BlurayProtectionReason::BdPlusMissing => {
+            format!("BD+ erkannt{id}, aber VM-Dateien und Konvertierungstabellen fehlen.")
+        }
+        BlurayProtectionReason::BusEncryption => format!(
+            "Bus-Verschlüsselung erkannt{id} â€“ dafür braucht es Unit Keys oder ein LibreDrive-Laufwerk."
+        ),
+        BlurayProtectionReason::Generic => {
+            format!("Die Blu-ray konnte nicht entschlüsselt werden{id}.")
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +109,13 @@ pub enum SourceKind {
     DvdIso {
         path: PathBuf,
     },
+    /// `root` contains the `BDMV` folder (can be a drive root).
+    BlurayFolder {
+        root: PathBuf,
+    },
+    BlurayIso {
+        path: PathBuf,
+    },
     MediaFiles {
         files: Vec<PathBuf>,
     },
@@ -61,14 +125,73 @@ pub enum SourceKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum TitleInput {
-    DvdTitle { path: PathBuf, title: u32 },
-    File { path: PathBuf },
+    DvdTitle {
+        path: PathBuf,
+        title: u32,
+    },
+    /// One playlist of a Blu-ray (folder root or ISO), addressed via `bluray:`.
+    BlurayTitle {
+        path: PathBuf,
+        playlist: u32,
+    },
+    /// One title of a Blu-ray opened through MakeMKV (optional backend).
+    MakeMkvTitle {
+        exe: PathBuf,
+        disc_index: u32,
+        title_id: u32,
+    },
+    File {
+        path: PathBuf,
+    },
+    /// Already decrypted stream segments in play order (background decrypter).
+    BluraySegments {
+        files: Vec<PathBuf>,
+    },
+}
+
+/// Arguments for consecutive stream files; a literal `|` needs a list file.
+fn segment_args(files: &[PathBuf], with_i: bool) -> Vec<OsString> {
+    let mut a: Vec<OsString> = Vec::new();
+    if files.iter().any(|f| f.to_string_lossy().contains('|')) {
+        let list = files
+            .first()
+            .and_then(|f| f.parent())
+            .map(|p| p.join("plattenbau.concat.txt"))
+            .unwrap_or_else(|| PathBuf::from("plattenbau.concat.txt"));
+        let text = files
+            .iter()
+            .map(|f| format!("file '{}'", f.display().to_string().replace('\'', "'\\''")))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let _ = std::fs::write(&list, format!("{text}\n"));
+        a.extend(["-f".into(), "concat".into(), "-safe".into(), "0".into()]);
+        if with_i {
+            a.push("-i".into());
+        }
+        a.push(list.into_os_string());
+        return a;
+    }
+    let mut url = OsString::from("concat:");
+    for (i, f) in files.iter().enumerate() {
+        if i > 0 {
+            url.push("|");
+        }
+        url.push(f);
+    }
+    if with_i {
+        a.push("-i".into());
+    }
+    a.push(url);
+    a
 }
 
 impl TitleInput {
     /// Arguments selecting this input. FFmpeg needs `-i` before the path, ffprobe does not.
     pub fn input_args(&self, with_i: bool) -> Vec<OsString> {
         let mut a: Vec<OsString> = Vec::new();
+        if let TitleInput::BluraySegments { files } = self {
+            return segment_args(files, with_i);
+        }
         let path = match self {
             TitleInput::DvdTitle { path, title } => {
                 a.extend([
@@ -79,12 +202,24 @@ impl TitleInput {
                 ]);
                 path
             }
+            TitleInput::BlurayTitle { path, playlist } => {
+                a.extend(["-playlist".into(), playlist.to_string().into()]);
+                path
+            }
+            TitleInput::MakeMkvTitle { .. } => Path::new("makemkv"),
+            TitleInput::BluraySegments { .. } => Path::new("concat"),
             TitleInput::File { path } => path,
         };
         if with_i {
             a.push("-i".into());
         }
-        a.push(path.as_os_str().to_owned());
+        if matches!(self, TitleInput::BlurayTitle { .. }) {
+            let mut url = OsString::from("bluray:");
+            url.push(path);
+            a.push(url);
+        } else {
+            a.push(path.as_os_str().to_owned());
+        }
         a
     }
 }
@@ -108,6 +243,9 @@ pub struct VideoInfo {
     pub fps: f64,
     /// `None` if the container does not say.
     pub interlaced: Option<bool>,
+    /// HDR format from color transfer / side data.
+    #[serde(default)]
+    pub hdr: Option<crate::bluray::uhd::HdrFormat>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -163,6 +301,72 @@ pub struct Title {
     /// libdvdcss method that succeeded for this title (`None` = default).
     #[serde(default)]
     pub css_method: Option<crate::dvd::CssMethod>,
+    /// Values read from the playlist (Blu-ray only).
+    #[serde(default)]
+    pub bluray: Option<BlurayTitleInfo>,
+    /// True when this Blu-ray title needs a key before it can be read.
+    #[serde(default)]
+    pub needs_key: bool,
+    /// BD+ present without VM/tables: the picture can be broken.
+    #[serde(default)]
+    pub bdplus_risk: bool,
+    /// Obfuscation role of this playlist (Task_25).
+    #[serde(default)]
+    pub obfuscation: Option<ObfuscationVerdict>,
+    /// Only readable with fault tolerance (DVD structural protection).
+    #[serde(default)]
+    pub structural_risk: bool,
+    /// MakeMKV facts for titles from the optional backend.
+    #[serde(default)]
+    pub makemkv: Option<MakemkvTitleInfo>,
+    /// Read via raw, already-decrypted segments (background decrypter, Task_31).
+    #[serde(default)]
+    pub transparent: bool,
+}
+
+/// Robot facts of one MakeMKV title.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MakemkvTitleInfo {
+    pub name: Option<String>,
+    pub size_bytes: u64,
+    pub source: Option<String>,
+}
+
+/// Playlist facts of a Blu-ray title, read without keys.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlurayTitleInfo {
+    pub playlist: u32,
+    /// 1 = single angle.
+    pub angles: u8,
+    pub playitems: usize,
+    /// Clip ids in play order.
+    pub clips: Vec<String>,
+    /// Playlist obfuscation verdict (Task_25).
+    #[serde(default)]
+    pub obfuscated: bool,
+    /// Segments in play order (clip and byte-time range).
+    #[serde(default)]
+    pub segments: Vec<BluraySegment>,
+}
+
+/// One playlist segment: clip id and range in 90 kHz ticks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BluraySegment {
+    pub clip: String,
+    pub in_ticks: u32,
+    pub out_ticks: u32,
+}
+
+/// How certain a playlist choice is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ObfuscationVerdict {
+    Confirmed,
+    Suspected,
+    Alternative,
 }
 
 impl Title {
@@ -179,6 +383,13 @@ impl Title {
             selected: true,
             tracks: None,
             css_method: None,
+            bluray: None,
+            needs_key: false,
+            bdplus_risk: false,
+            obfuscation: None,
+            structural_risk: false,
+            makemkv: None,
+            transparent: false,
         }
     }
 
@@ -195,6 +406,13 @@ impl Title {
             selected: true,
             tracks: None,
             css_method: None,
+            bluray: None,
+            needs_key: false,
+            bdplus_risk: false,
+            obfuscation: None,
+            structural_risk: false,
+            makemkv: None,
+            transparent: false,
         }
     }
 }
@@ -213,6 +431,27 @@ pub struct SourceAnalysis {
     /// Titles/files that could not be read, with a reason for the UI (greyed out).
     #[serde(default)]
     pub unreadable: Vec<UnreadableTitle>,
+    /// Disc id of a Blu-ray (not a secret).
+    #[serde(default)]
+    pub disc_id: Option<String>,
+    /// True when at least one Blu-ray title is waiting for a key.
+    #[serde(default)]
+    pub needs_key: bool,
+    /// BD+ state of this disc (`None` for non-Blu-ray sources).
+    #[serde(default)]
+    pub bdplus: Option<crate::bluray::bdplus::BdPlusState>,
+    /// Playlist obfuscation report (Task_25).
+    #[serde(default)]
+    pub obfuscation: Option<crate::bluray::obfuscation::ObfuscationReport>,
+    /// MKB generation of the disc (Blu-ray only).
+    #[serde(default)]
+    pub mkb_version: Option<u16>,
+    /// At least one title needed the fault-tolerant read (DVD structural protection).
+    #[serde(default)]
+    pub structural_protection: bool,
+    /// UHD facts (only for UHD Blu-rays).
+    #[serde(default)]
+    pub uhd: Option<crate::bluray::uhd::UhdInfo>,
 }
 
 /// A title (DVD title or file) that exists but could not be read.
@@ -233,6 +472,9 @@ pub fn unreadable_reason(e: &SourceError) -> String {
         SourceError::CopyProtected => {
             "Kopierschutz: Die Entschlüsselung dieses Titels ist fehlgeschlagen.".into()
         }
+        SourceError::StructuralProtection => {
+            "Strukturschutz (ARccOS/PuppetLock/RipGuard): Beschädigte Stellen werden übersprungen, der Titel kann Lücken haben.".into()
+        }
         SourceError::Probe { message, .. } => {
             let m = message.to_lowercase();
             let detail = if message.trim().is_empty() {
@@ -249,7 +491,7 @@ pub fn unreadable_reason(e: &SourceError) -> String {
                 || m.contains("i/o error")
                 || m.contains("read error")
             {
-                format!("Lesefehler – die Disc ist evtl. verkratzt oder verschmutzt.{detail}")
+                format!("Lesefehler â€“ die Disc ist evtl. verkratzt oder verschmutzt.{detail}")
             } else if m.contains("permission denied") {
                 format!("Kein Zugriff auf die Datei.{detail}")
             } else if message.trim().is_empty() {
@@ -259,7 +501,7 @@ pub fn unreadable_reason(e: &SourceError) -> String {
             }
         }
         SourceError::Json(_) => {
-            "Unerwartete Antwort von ffprobe – der Titel ist vermutlich defekt.".into()
+            "Unerwartete Antwort von ffprobe â€“ der Titel ist vermutlich defekt.".into()
         }
         other => other.to_string(),
     }
@@ -284,9 +526,15 @@ pub fn detect_source(path: &Path) -> Result<SourceKind, SourceError> {
     }
     if path.is_file() {
         if has_extension(path, &["iso"]) {
-            return Ok(SourceKind::DvdIso {
-                path: path.to_path_buf(),
-            });
+            return match crate::bluray::iso_markers(path) {
+                Some("dvd") => Ok(SourceKind::DvdIso {
+                    path: path.to_path_buf(),
+                }),
+                Some("bluray") => Ok(SourceKind::BlurayIso {
+                    path: path.to_path_buf(),
+                }),
+                _ => Err(SourceError::Unsupported(path.display().to_string())),
+            };
         }
         if has_extension(path, &MEDIA_EXTENSIONS) {
             return Ok(SourceKind::MediaFiles {
@@ -298,6 +546,17 @@ pub fn detect_source(path: &Path) -> Result<SourceKind, SourceError> {
     if is_video_ts_dir(path) {
         let root = path.parent().unwrap_or(path).to_path_buf();
         return Ok(SourceKind::DvdFolder { root });
+    }
+    if crate::bluray::is_bluray_folder(path) {
+        let root = if path
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("BDMV"))
+        {
+            path.parent().unwrap_or(path).to_path_buf()
+        } else {
+            path.to_path_buf()
+        };
+        return Ok(SourceKind::BlurayFolder { root });
     }
     if path.join("VIDEO_TS").join("VIDEO_TS.IFO").is_file() {
         return Ok(SourceKind::DvdFolder {
@@ -338,7 +597,87 @@ fn looks_copy_protected(stderr: &str) -> bool {
     crate::drives::classify_read_error(stderr) == crate::drives::ReadIssue::CopyProtected
 }
 
-/// Probe one title; CSS discs are retried with libdvdcss fallback methods.
+fn structural_warning(number: u32) -> String {
+    format!(
+        "Titel {number}: Strukturschutz erkannt (ARccOS/PuppetLock/RipGuard) â€“ beschädigte Stellen werden übersprungen, der Titel kann Lücken haben."
+    )
+}
+
+/// Reason text when a Blu-ray cannot be probed at all.
+fn blocking_reason(state: &crate::bluray::aacs::DiscKeyState) -> Option<BlurayProtectionReason> {
+    use crate::bluray::aacs::DiscKeyState as S;
+    match state {
+        S::Unencrypted | S::KeyPresent { .. } => None,
+        S::KeyMissing => Some(BlurayProtectionReason::MissingKey),
+        S::NoKeydb => Some(BlurayProtectionReason::NoKeydb),
+        S::AacsUnavailable => Some(BlurayProtectionReason::AacsUnavailable),
+        S::Corrupt(_) => Some(BlurayProtectionReason::Generic),
+    }
+}
+
+/// Guess the reason from an FFmpeg error; `Generic` when nothing matches.
+fn protection_reason(stderr: &str) -> BlurayProtectionReason {
+    let s = stderr.to_lowercase();
+    if s.contains("revoked") || s.contains("host cert") {
+        BlurayProtectionReason::HostCertRevoked
+    } else if s.contains("bus encryption") || s.contains("bus_encryption") {
+        BlurayProtectionReason::BusEncryption
+    } else if s.contains("bd+") || s.contains("bdplus") || s.contains("bdsvm") {
+        BlurayProtectionReason::BdPlusMissing
+    } else {
+        BlurayProtectionReason::Generic
+    }
+}
+
+/// Probe one Blu-ray playlist; AACS errors are retried exactly once.
+fn probe_bluray_title(
+    runner: &dyn ProcessRunner,
+    ffprobe: &Path,
+    base: Title,
+) -> Result<Title, (u32, SourceError, BlurayProtectionReason)> {
+    let number = base.number;
+    let input = base.input.clone();
+    let mut last = SourceError::Probe {
+        title: number,
+        message: String::new(),
+    };
+    for attempt in 0..2 {
+        let command =
+            crate::bluray::aacs::with_support(probe_command_css(ffprobe, &input, None), ffprobe);
+        let out = runner.run(&command).map_err(|e| {
+            (
+                number,
+                SourceError::Process(e),
+                BlurayProtectionReason::Generic,
+            )
+        })?;
+        if out.success() {
+            let p = parse_probe(&out.stdout)
+                .map_err(|e| (number, e, BlurayProtectionReason::Generic))?;
+            let mut title = Title::from_probe(number, input, p);
+            title.bluray = base.bluray;
+            title.needs_key = false;
+            title.bdplus_risk = base.bdplus_risk;
+            title.obfuscation = base.obfuscation;
+            return Ok(title);
+        }
+        let stderr = out.stderr.clone();
+        last = SourceError::Probe {
+            title: number,
+            message: crate::bluray::aacs::last_error(&stderr),
+        };
+        if !looks_copy_protected(&stderr) {
+            return Err((number, last, BlurayProtectionReason::Generic));
+        }
+        if attempt == 1 {
+            return Err((number, last, protection_reason(&stderr)));
+        }
+    }
+    Err((number, last, BlurayProtectionReason::Generic))
+}
+
+/// Probe one title; CSS discs get decryption fallbacks, then one fault-tolerant
+/// attempt for structural protection.
 fn probe_title(
     runner: &dyn ProcessRunner,
     ffprobe: &Path,
@@ -346,22 +685,27 @@ fn probe_title(
     input: TitleInput,
 ) -> Result<Title, SourceError> {
     let is_dvd = matches!(input, TitleInput::DvdTitle { .. });
-    let methods: Vec<Option<crate::dvd::CssMethod>> = if is_dvd {
-        std::iter::once(None)
-            .chain(crate::dvd::CssMethod::fallbacks().map(Some))
+    let retries: Vec<crate::dvd::DvdRetry> = if is_dvd {
+        std::iter::once(crate::dvd::DvdRetry::Default)
+            .chain(crate::dvd::DvdRetry::fallbacks())
             .collect()
     } else {
-        vec![None]
+        vec![crate::dvd::DvdRetry::Default]
     };
     let mut protected = false;
-    for method in methods {
-        let out = runner.run(&probe_command_css(ffprobe, &input, method))?;
+    let mut structural = false;
+    for retry in retries {
+        let out = runner.run(&probe_command_retry(ffprobe, &input, retry))?;
         if out.success() {
             let mut title = Title::from_probe(number, input, parse_probe(&out.stdout)?);
-            title.css_method = method;
+            title.css_method = retry.css_method();
+            title.structural_risk = retry.is_fault_tolerant();
             return Ok(title);
         }
-        if !looks_copy_protected(&out.stderr) {
+        let issue = crate::drives::classify_read_error(&out.stderr);
+        protected |= issue == crate::drives::ReadIssue::CopyProtected;
+        structural |= crate::drives::has_structural_markers(&out.stderr);
+        if !protected && !structural {
             let message = out
                 .stderr
                 .lines()
@@ -374,10 +718,11 @@ fn probe_title(
                 message: message.to_string(),
             });
         }
-        protected = true;
     }
     if protected {
         Err(SourceError::CopyProtected)
+    } else if structural {
+        Err(SourceError::StructuralProtection)
     } else {
         Err(SourceError::Probe {
             title: number,
@@ -386,11 +731,316 @@ fn probe_title(
     }
 }
 
+/// Drive letter of a root (`E:`), or the first drive MakeMKV reports.
+fn make_mkv_index(events: &[crate::bluray::makemkv::RobotEvent], root: &Path) -> Option<u32> {
+    let letter = root
+        .components()
+        .next()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .filter(|l| l.ends_with(':'));
+    if let Some(letter) = &letter
+        && let Some(i) = crate::bluray::makemkv::drive_index(events, letter)
+    {
+        return Some(i);
+    }
+    events.iter().find_map(|e| match e {
+        crate::bluray::makemkv::RobotEvent::Drive { index, .. } => Some(*index),
+        _ => None,
+    })
+}
+
+/// `DRV`/`MSG` listing of all drives (disc index 9999).
+fn libredrive_events(
+    runner: &dyn ProcessRunner,
+    exe: &Path,
+) -> Vec<crate::bluray::makemkv::RobotEvent> {
+    runner
+        .run(&crate::bluray::makemkv::info_command(exe, 9999))
+        .map(|out| crate::bluray::makemkv::parse_robot(&out.stdout))
+        .unwrap_or_default()
+}
+
+/// Transparent fallback through already decrypted segments (Task_31).
+///
+/// Returns `None` unless the first segment is readable and at least one title
+/// can be built completely; a single missing segment drops its title.
+fn analyze_transparent(
+    runner: &dyn ProcessRunner,
+    ffprobe: &Path,
+    root: &Path,
+    base: &[Title],
+    bd_risk: bool,
+) -> Option<(Vec<Title>, Vec<UnreadableTitle>, Vec<String>)> {
+    let first = segment_files(root, base.first()?.bluray.as_ref()?)?;
+    let probe = runner
+        .run(&crate::source::probe::probe_command(
+            ffprobe,
+            &TitleInput::File {
+                path: first[0].clone(),
+            },
+        ))
+        .ok()?;
+    if !probe.success() {
+        return None;
+    }
+    let mut readable = Vec::new();
+    let mut failed = Vec::new();
+    for title in base {
+        let Some(files) = title.bluray.as_ref().and_then(|b| segment_files(root, b)) else {
+            failed.push(UnreadableTitle {
+                number: title.number,
+                name: format!("Playlist {:05}", title.number),
+                reason: "Ein Segment der Playlist fehlt.".into(),
+            });
+            continue;
+        };
+        match probe_title(
+            runner,
+            ffprobe,
+            title.number,
+            TitleInput::BluraySegments { files },
+        ) {
+            Ok(mut t) => {
+                t.bluray = title.bluray.clone();
+                t.bdplus_risk = bd_risk;
+                t.chapters.clear();
+                t.transparent = true;
+                readable.push(t);
+            }
+            Err(e) => failed.push(UnreadableTitle {
+                number: title.number,
+                name: format!("Playlist {:05}", title.number),
+                reason: unreadable_reason(&e),
+            }),
+        }
+    }
+    if readable.is_empty() {
+        return None;
+    }
+    Some((
+        readable,
+        failed,
+        vec![
+            "Transparent gelesen: ein Hintergrund-Entschlüsseler macht die Disc bereits lesbar."
+                .into(),
+            "Transparent gelesen: Kapitelmarken entfallen, die Laufzeit bleibt.".into(),
+        ],
+    ))
+}
+
+/// Existing stream files of a playlist, in play order (consecutive duplicates once).
+fn segment_files(root: &Path, info: &BlurayTitleInfo) -> Option<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    let mut last = "";
+    for clip in &info.clips {
+        if clip == last {
+            continue;
+        }
+        last = clip;
+        let path = root
+            .join(crate::bluray::STREAM_DIR)
+            .join(format!("{clip}.m2ts"));
+        if !path.is_file() {
+            return None;
+        }
+        files.push(path);
+    }
+    (!files.is_empty()).then_some(files)
+}
+
+/// Analyse through MakeMKV; caller guarantees a folder and a binary.
+fn analyze_makemkv(
+    runner: &dyn ProcessRunner,
+    root: &Path,
+    exe: &Path,
+    rules: &FlagRules,
+    uhd: Option<crate::bluray::uhd::UhdInfo>,
+) -> Result<crate::source::SourceAnalysis, SourceError> {
+    use crate::bluray::makemkv::{self, Makemkv, RobotEvent};
+
+    let m = Makemkv {
+        exe: exe.to_path_buf(),
+    };
+    let listing = runner.run(&makemkv::info_command(exe, 9999))?;
+    let drives = makemkv::parse_robot(&listing.stdout);
+    let index = make_mkv_index(&drives, root)
+        .ok_or(SourceError::Makemkv("MakeMKV meldet kein Laufwerk.".into()))?;
+    let events: Vec<RobotEvent> =
+        makemkv::info(runner, &m, index).map_err(|e| SourceError::Makemkv(e.to_string()))?;
+    let mut titles = makemkv::titles(&events, index, exe);
+    if titles.is_empty() {
+        return Err(SourceError::Makemkv(
+            "MakeMKV hat keine Titel gemeldet.".into(),
+        ));
+    }
+    flag_titles(&mut titles, rules);
+
+    let info = crate::bluray::inspect(root);
+    let bdplus_dll = runner
+        .run(&crate::process::CommandSpec::new("ffmpeg").arg("-version"))
+        .is_ok();
+    let bd_state = crate::bluray::bdplus::state(
+        root,
+        &std::env::var_os("APPDATA")
+            .map(|a| PathBuf::from(a).join("bdplus"))
+            .unwrap_or_default(),
+        bdplus_dll,
+    );
+    let mut warnings = vec!["Über MakeMKV entschlüsselt.".into()];
+    if info.aacs {
+        warnings.push("AACS-verschlüsselte Blu-ray erkannt.".into());
+    }
+
+    Ok(SourceAnalysis {
+        kind: "bluray".into(),
+        name: display_name(root),
+        path: root.to_path_buf(),
+        titles,
+        warnings,
+        unreadable: Vec::new(),
+        disc_id: info.disc_id,
+        needs_key: false,
+        bdplus: Some(bd_state),
+        obfuscation: None,
+        mkb_version: info.mkb_version,
+        structural_protection: false,
+        uhd,
+    })
+}
+
 fn display_name(path: &Path) -> String {
     path.file_stem()
         .or_else(|| path.file_name())
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string())
+}
+
+/// Enumerate `BDMV/PLAYLIST/*.mpls` into titles, without any decryption.
+fn read_bluray_titles(
+    root: &Path,
+    titles: &mut Vec<Title>,
+    warnings: &mut Vec<String>,
+    unreadable: &mut Vec<UnreadableTitle>,
+    progress: &mut dyn FnMut(u32, u32),
+    cancel: &CancelToken,
+) -> Result<(), SourceError> {
+    use crate::bluray::mpls::Mpls;
+
+    let dir = root.join(crate::bluray::PLAYLIST_DIR);
+    if !dir.is_dir() {
+        warnings.push("Keine Playlist-Daten gefunden – Titel folgen nach dem Öffnen.".into());
+        return Ok(());
+    }
+    let mut files: Vec<(u32, PathBuf)> = std::fs::read_dir(&dir)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.is_file()
+                && p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("mpls"))
+        })
+        .filter_map(|p| Some((p.file_stem()?.to_str()?.parse::<u32>().ok()?, p)))
+        .collect();
+    files.sort_by_key(|(n, _)| *n);
+    let total = files.len() as u32;
+
+    for (i, (number, file)) in files.iter().enumerate() {
+        if cancel.is_cancelled() {
+            return Err(SourceError::Cancelled);
+        }
+        let parsed: Result<Mpls, String> = match std::fs::read(file) {
+            Ok(bytes) => crate::bluray::mpls::parse_mpls(&bytes).map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        match parsed {
+            Err(reason) => {
+                let name = file
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| format!("{number:05}.mpls"));
+                warnings.push(format!("Playlist {number:05} ist unlesbar: {reason}"));
+                unreadable.push(UnreadableTitle {
+                    number: *number,
+                    name,
+                    reason: format!("Playlist nicht lesbar: {reason}"),
+                });
+            }
+            Ok(p) => titles.push(bluray_title(*number, root, p)),
+        }
+        progress(i as u32 + 1, total);
+    }
+    Ok(())
+}
+
+fn bluray_title(number: u32, root: &Path, p: crate::bluray::mpls::Mpls) -> Title {
+    use crate::bluray::mpls::StreamKind;
+
+    let duration = p.duration_secs();
+    let starts: Vec<f64> = p.chapter_secs().collect();
+    let chapters = starts
+        .iter()
+        .enumerate()
+        .map(|(i, s)| Chapter {
+            start_secs: *s,
+            end_secs: starts.get(i + 1).copied().unwrap_or(duration),
+            title: None,
+        })
+        .collect();
+
+    let streams = || p.playitems.iter().flat_map(|pi| pi.streams.iter());
+    let audio = streams()
+        .filter(|s| s.kind == StreamKind::Audio)
+        .enumerate()
+        .map(|(i, s)| AudioTrack {
+            stream_index: i as u32,
+            codec: "unbekannt".into(),
+            lang: s.lang.clone(),
+            channels: 0,
+            title: None,
+        })
+        .collect();
+    let subtitles = streams()
+        .filter(|s| s.kind == StreamKind::Subtitle)
+        .enumerate()
+        .map(|(i, s)| SubtitleTrack {
+            stream_index: i as u32,
+            codec: "unbekannt".into(),
+            lang: s.lang.clone(),
+            forced: false,
+            title: None,
+        })
+        .collect();
+    let mut clips: Vec<String> = p.playitems.iter().map(|i| i.clip_id.clone()).collect();
+    clips.dedup();
+
+    let mut title = Title::empty(
+        number,
+        TitleInput::BlurayTitle {
+            path: root.to_path_buf(),
+            playlist: number,
+        },
+    );
+    title.duration_secs = duration;
+    title.chapters = chapters;
+    title.audio = audio;
+    title.subtitles = subtitles;
+    title.bluray = Some(BlurayTitleInfo {
+        playlist: number,
+        angles: p.playitems.iter().map(|i| i.angles).max().unwrap_or(1),
+        playitems: p.playitems.len(),
+        clips,
+        obfuscated: false,
+        segments: p
+            .playitems
+            .iter()
+            .map(|i| BluraySegment {
+                clip: i.clip_id.clone(),
+                in_ticks: i.in_ticks,
+                out_ticks: i.out_ticks,
+            })
+            .collect(),
+    });
+    title
 }
 
 /// Analyze a source: enumerate titles, probe each, flag unimportant ones.
@@ -412,6 +1062,45 @@ pub fn analyze_source(
     )
 }
 
+/// Extra inputs for analysis (key database location, BD+ material).
+#[derive(Debug, Clone)]
+pub struct AnalyzeOptions {
+    /// KEYDB path from the settings; `None` uses the environment.
+    pub keydb: Option<PathBuf>,
+    /// BD+ material folder (`%APPDATA%\bdplus`); `None` uses the environment.
+    pub bdplus_dir: Option<PathBuf>,
+    /// Allow BD+ titles without VM/tables (settings, default `true`).
+    pub allow_bdplus_risk: bool,
+    /// Remembered playlist choices; `None` uses `%APPDATA%\bluray`.
+    pub overrides_path: Option<PathBuf>,
+    /// Decryption backend (settings).
+    pub backend: crate::bluray::makemkv::Backend,
+    /// Found `makemkvcon`; `None` = not installed.
+    pub makemkv_exe: Option<PathBuf>,
+    /// Running background decrypters (Task_31); empty = none.
+    pub decrypters: Vec<crate::bluray::decrypter::Decrypter>,
+}
+
+impl Default for AnalyzeOptions {
+    fn default() -> Self {
+        Self {
+            keydb: None,
+            bdplus_dir: None,
+            allow_bdplus_risk: true,
+            overrides_path: None,
+            backend: crate::bluray::makemkv::Backend::Auto,
+            makemkv_exe: None,
+            decrypters: Vec::new(),
+        }
+    }
+}
+
+impl AnalyzeOptions {
+    pub fn with_defaults() -> Self {
+        Self::default()
+    }
+}
+
 /// Like [`analyze_source`] with configurable flag thresholds (settings, Task_15).
 pub fn analyze_source_with_rules(
     runner: &dyn ProcessRunner,
@@ -421,11 +1110,273 @@ pub fn analyze_source_with_rules(
     cancel: &CancelToken,
     rules: &FlagRules,
 ) -> Result<SourceAnalysis, SourceError> {
+    analyze_source_options(
+        runner,
+        ffprobe,
+        path,
+        progress,
+        cancel,
+        rules,
+        &AnalyzeOptions::default(),
+    )
+}
+
+/// Full analysis with rules and options (KEYDB override).
+pub fn analyze_source_options(
+    runner: &dyn ProcessRunner,
+    ffprobe: &Path,
+    path: &Path,
+    progress: &mut dyn FnMut(u32, u32),
+    cancel: &CancelToken,
+    rules: &FlagRules,
+    options: &AnalyzeOptions,
+) -> Result<SourceAnalysis, SourceError> {
     let kind = detect_source(path)?;
+    if let SourceKind::BlurayFolder { root } | SourceKind::BlurayIso { path: root } = &kind {
+        let mut warnings = Vec::new();
+        let mut unreadable = Vec::new();
+        let mut titles = Vec::new();
+        let mut disc_id = None;
+        let mut needs_key = false;
+        let mut bdplus = None;
+        let mut obfuscation = None;
+        let mut mkb_version = None;
+        let mut uhd_info = None;
+        let folder = matches!(kind, SourceKind::BlurayFolder { .. });
+        if options.backend == crate::bluray::makemkv::Backend::Makemkv {
+            if folder && let Some(exe) = options.makemkv_exe.as_deref() {
+                let uhd = crate::bluray::uhd::inspect_with(root, options.keydb.as_deref());
+                return analyze_makemkv(runner, root, exe, rules, uhd);
+            }
+            warnings.push(if folder {
+                "MakeMKV ist nicht eingerichtet – nutze den freien Weg.".into()
+            } else {
+                "MakeMKV öffnet keine ISO-Abbilder – nutze FFmpeg.".into()
+            });
+        }
+        if matches!(kind, SourceKind::BlurayIso { .. }) {
+            warnings
+                .push("ISO: AACS/BD+ lassen sich erst beim Öffnen des Images feststellen.".into());
+            warnings.push("ISO: Titel erscheinen nach dem ersten Öffnen über FFmpeg.".into());
+        } else {
+            let info = crate::bluray::inspect(root);
+            mkb_version = info.mkb_version;
+            if info.aacs {
+                warnings.push("AACS-verschlüsselte Blu-ray erkannt.".into());
+            }
+            if info.bdplus {
+                warnings.push("BD+ erkannt.".into());
+            }
+            if let Some(mut u) = crate::bluray::uhd::inspect_with(root, options.keydb.as_deref()) {
+                if let Some(exe) = options.makemkv_exe.as_deref()
+                    && folder
+                {
+                    u.libredrive =
+                        crate::bluray::uhd::libredrive_state(&libredrive_events(runner, exe));
+                }
+                u.bus_encryption_risk = !u.unit_keys_known
+                    && u.libredrive != crate::bluray::uhd::LibreDriveState::Available;
+                if (u.bus_encryption_risk
+                    || u.libredrive == crate::bluray::uhd::LibreDriveState::Available)
+                    && options.backend != crate::bluray::makemkv::Backend::Libbluray
+                    && let Some(exe) = options.makemkv_exe.as_deref()
+                    && folder
+                {
+                    let mut a = analyze_makemkv(runner, root, exe, rules, Some(u))?;
+                    a.warnings
+                        .push("UHD: über MakeMKV entschlüsselt (experimentell).".into());
+                    return Ok(a);
+                }
+                if u.bus_encryption_risk {
+                    return Err(SourceError::BlurayProtected {
+                        disc_id: info.disc_id,
+                        reason: BlurayProtectionReason::BusEncryption,
+                    });
+                }
+                warnings.push("UHD-Blu-ray erkannt (experimentell).".into());
+                if let Some(hint) = crate::bluray::uhd::v82_hint(u.aacs_version) {
+                    warnings.push(hint);
+                }
+                uhd_info = Some(u);
+            }
+            read_bluray_titles(
+                root,
+                &mut titles,
+                &mut warnings,
+                &mut unreadable,
+                progress,
+                cancel,
+            )?;
+            if titles.is_empty()
+                && unreadable.is_empty()
+                && root.join(crate::bluray::PLAYLIST_DIR).is_dir()
+            {
+                return Err(SourceError::Unsupported(root.display().to_string()));
+            }
+
+            let prepared = crate::bluray::aacs::prepare(root, ffprobe, options.keydb.as_deref());
+            disc_id = prepared.disc_id.clone();
+            let blocked = blocking_reason(&prepared.state);
+            let mut first_reason = blocked;
+            if blocked.is_some() {
+                needs_key = true;
+            }
+
+            let bdplus_dir = options
+                .bdplus_dir
+                .clone()
+                .or_else(|| std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("bdplus")));
+            let bdplus_dll = {
+                let dirs: Vec<&Path> = ffprobe.parent().into_iter().collect();
+                crate::bluray::find_dll(&[crate::bluray::BDPLUS_DLL], &dirs).is_some()
+            };
+            let bd_state = crate::bluray::bdplus::state(
+                root,
+                bdplus_dir.as_deref().unwrap_or(Path::new("")),
+                bdplus_dll,
+            );
+            bdplus = Some(bd_state);
+            let bd_risk = bd_state == crate::bluray::bdplus::BdPlusState::NeededButUnavailable;
+            if bd_risk {
+                if !options.allow_bdplus_risk && blocked.is_none() {
+                    if let Some(exe) = options.makemkv_exe.as_deref()
+                        && folder
+                        && let Ok(mut a) = analyze_makemkv(runner, root, exe, rules, None)
+                    {
+                        a.warnings.push(BDPLUS_FALLBACK.into());
+                        return Ok(a);
+                    }
+                    return Err(SourceError::BlurayProtected {
+                        disc_id,
+                        reason: BlurayProtectionReason::BdPlusMissing,
+                    });
+                }
+                warnings.push(
+                    "BD+ erkannt, aber VM oder Konvertierungstabellen fehlen â€“ das Bild kann Fehler haben."
+                        .into(),
+                );
+            }
+
+            let total = titles.len() as u32;
+            let playlist_titles = std::mem::take(&mut titles);
+            let fallback_titles = playlist_titles.clone();
+            for (i, mut title) in playlist_titles.into_iter().enumerate() {
+                if cancel.is_cancelled() {
+                    return Err(SourceError::Cancelled);
+                }
+                title.bdplus_risk = bd_risk;
+                if let Some(reason) = blocked {
+                    title.needs_key = true;
+                    let text = bluray_protected_message(disc_id.as_deref(), &reason);
+                    warnings.push(format!("Titel {}: {text}", title.number));
+                    unreadable.push(UnreadableTitle {
+                        number: title.number,
+                        name: format!("Playlist {:05}", title.number),
+                        reason: text,
+                    });
+                } else {
+                    match probe_bluray_title(runner, ffprobe, title) {
+                        Ok(t) => titles.push(t),
+                        Err((number, e, reason)) => {
+                            first_reason.get_or_insert(reason);
+                            let text = bluray_protected_message(disc_id.as_deref(), &reason);
+                            warnings.push(format!("Titel {number}: {text}"));
+                            unreadable.push(UnreadableTitle {
+                                number,
+                                name: format!("Playlist {number:05}"),
+                                reason: unreadable_reason(&e),
+                            });
+                        }
+                    }
+                }
+                progress(i as u32 + 1, total);
+            }
+            if total > 0
+                && titles.is_empty()
+                && let Some(reason) = first_reason
+            {
+                if reason == BlurayProtectionReason::MissingKey
+                    && folder
+                    && !options.decrypters.is_empty()
+                    && let Some((readable, failed, notes)) =
+                        analyze_transparent(runner, ffprobe, root, &fallback_titles, bd_risk)
+                {
+                    unreadable.retain(|u| !readable.iter().any(|t| t.number == u.number));
+                    titles = readable;
+                    unreadable.extend(failed);
+                    needs_key = false;
+                    warnings.extend(notes);
+                } else if let Some(exe) = options.makemkv_exe.as_deref()
+                    && folder
+                    && let Ok(mut a) = analyze_makemkv(runner, root, exe, rules, None)
+                {
+                    a.warnings.push(
+                        "Freier Weg kam nicht weiter – MakeMKV als Ausweichweg genutzt.".into(),
+                    );
+                    return Ok(a);
+                } else {
+                    return Err(SourceError::BlurayProtected { disc_id, reason });
+                }
+            }
+            flag_titles(&mut titles, rules);
+            for t in &titles {
+                warnings.extend(crate::encode::uhd_warnings(t));
+            }
+            if let (Some(u), Some(hdr)) = (
+                uhd_info.as_mut(),
+                titles
+                    .first()
+                    .and_then(|t| t.video.as_ref())
+                    .and_then(|v| v.hdr),
+            ) {
+                u.hdr = Some(hdr);
+            }
+
+            if let Some(path) = options
+                .overrides_path
+                .clone()
+                .or_else(crate::bluray::obfuscation::default_overrides_path)
+            {
+                let (map, warning) = crate::bluray::obfuscation::load_overrides(&path);
+                if let Some(w) = warning {
+                    warnings.push(w);
+                }
+                let remembered = disc_id.as_ref().and_then(|id| map.get(id).copied());
+                let inf = crate::bluray::obfuscation::read_disc_inf(root);
+                let hints = crate::bluray::obfuscation::bdj_hints(root);
+                if let Some(verdict) =
+                    crate::bluray::obfuscation::resolve(&titles, &inf.playlists, &hints, remembered)
+                    && let Some(report) =
+                        crate::bluray::obfuscation::apply_verdict(&mut titles, &verdict)
+                {
+                    if let Some(w) = &report.warning {
+                        warnings.push(w.clone());
+                    }
+                    obfuscation = Some(report);
+                }
+            }
+        }
+        return Ok(SourceAnalysis {
+            kind: "bluray".into(),
+            name: display_name(root),
+            path: root.clone(),
+            titles,
+            warnings,
+            unreadable,
+            disc_id,
+            needs_key,
+            bdplus,
+            obfuscation,
+            mkb_version,
+            structural_protection: false,
+            uhd: uhd_info,
+        });
+    }
     let mut titles = Vec::new();
     let mut warnings = Vec::new();
     let mut unreadable = Vec::new();
     let mut protected_failures = 0u32;
+    let mut structural_protection = false;
     let check = |c: &CancelToken| {
         if c.is_cancelled() {
             Err(SourceError::Cancelled)
@@ -445,13 +1396,22 @@ pub fn analyze_source_with_rules(
                     title: t,
                 };
                 match probe_title(runner, ffprobe, t, input) {
-                    Ok(title) => titles.push(title),
+                    Ok(title) => {
+                        if title.structural_risk {
+                            structural_protection = true;
+                            warnings.push(structural_warning(t));
+                        }
+                        titles.push(title);
+                    }
                     Err(e) => {
                         if matches!(e, SourceError::CopyProtected) {
                             protected_failures += 1;
                             warnings.push(format!(
                                 "Titel {t} ist kopiergeschützt und konnte nicht entschlüsselt werden."
                             ));
+                        } else if matches!(e, SourceError::StructuralProtection) {
+                            structural_protection = true;
+                            warnings.push(structural_warning(t));
                         } else {
                             warnings.push(e.to_string());
                         }
@@ -474,12 +1434,27 @@ pub fn analyze_source_with_rules(
                     title: t,
                 };
                 match probe_title(runner, ffprobe, t, input) {
-                    Ok(title) => titles.push(title),
+                    Ok(title) => {
+                        if title.structural_risk {
+                            structural_protection = true;
+                            warnings.push(structural_warning(t));
+                        }
+                        titles.push(title);
+                    }
                     Err(e @ SourceError::CopyProtected) => {
                         protected_failures += 1;
                         warnings.push(format!(
                             "Titel {t} ist kopiergeschützt und konnte nicht entschlüsselt werden."
                         ));
+                        unreadable.push(UnreadableTitle {
+                            number: t,
+                            name: format!("Titel {t}"),
+                            reason: unreadable_reason(&e),
+                        });
+                    }
+                    Err(e @ SourceError::StructuralProtection) => {
+                        structural_protection = true;
+                        warnings.push(structural_warning(t));
                         unreadable.push(UnreadableTitle {
                             number: t,
                             name: format!("Titel {t}"),
@@ -520,11 +1495,16 @@ pub fn analyze_source_with_rules(
             };
             ("files", display_name(&base), base)
         }
+        SourceKind::BlurayFolder { .. } | SourceKind::BlurayIso { .. } => {
+            unreachable!("handled above")
+        }
     };
 
     if titles.is_empty() {
         return Err(if protected_failures > 0 {
             SourceError::CopyProtected
+        } else if structural_protection {
+            SourceError::StructuralProtection
         } else {
             SourceError::Unsupported(path.display().to_string())
         });
@@ -537,5 +1517,12 @@ pub fn analyze_source_with_rules(
         titles,
         warnings,
         unreadable,
+        disc_id: None,
+        needs_key: false,
+        bdplus: None,
+        obfuscation: None,
+        mkb_version: None,
+        structural_protection,
+        uhd: None,
     })
 }

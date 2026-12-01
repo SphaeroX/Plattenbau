@@ -26,6 +26,12 @@ function settings(): Settings {
     defaultProfile: { ...DEFAULT_PROFILE },
     notify: true,
     autoEject: true,
+    blurayKeydbPath: "",
+    blurayKeydbUrl: "https://example.test/keydb",
+    blurayAutoUpdate: false,
+    blurayAllowBdplusRisk: true,
+    blurayLegalAck: false,
+    blurayBackend: "auto",
   };
 }
 

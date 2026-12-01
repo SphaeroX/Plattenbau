@@ -4,6 +4,7 @@ use plattenbau_core::ffmpeg::{
 
 const VERSION: &str = include_str!("fixtures/ffmpeg/version.txt");
 const DEMUXERS: &str = include_str!("fixtures/ffmpeg/demuxers.txt");
+const PROTOCOLS: &str = include_str!("fixtures/ffmpeg/protocols.txt");
 const ENCODERS: &str = include_str!("fixtures/ffmpeg/encoders.txt");
 const HWACCELS: &str = include_str!("fixtures/ffmpeg/hwaccels.txt");
 
@@ -59,8 +60,11 @@ fn detects_hwaccels() {
 
 #[test]
 fn capabilities_combine_outputs() {
-    let caps = Capabilities::from_outputs(VERSION, DEMUXERS, ENCODERS, HWACCELS).expect("caps");
+    let caps =
+        Capabilities::from_outputs(VERSION, DEMUXERS, PROTOCOLS, ENCODERS, HWACCELS).expect("caps");
     assert!(caps.dvd_video);
+    assert!(caps.bluray);
+    assert!(!caps.bluray_ready(), "protocol alone is not enough");
     assert!(caps.has_encoder("libx265"));
     assert!(!caps.has_encoder("does_not_exist"));
 }

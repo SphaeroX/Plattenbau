@@ -82,6 +82,32 @@ fn classifies_copy_protection_messages() {
 }
 
 #[test]
+fn classifies_bluray_protection_messages() {
+    for msg in [
+        "libbluray: AACS: unit key not found",
+        "[bluray] aacs handshake failed",
+        "aacs_get_vid() failed: volume id missing",
+        "Error reading MKB file (AACS/MKB_RO.inf)",
+        "decryption key not available",
+        "host certificate revoked",
+        "Bus encryption enabled, cannot decrypt sector",
+        "libbdplus: BD+ virtual machine failed",
+        "libaacs: no valid AACS configuration files found",
+        "libbdplus: convtab missing",
+    ] {
+        assert_eq!(classify_read_error(msg), ReadIssue::CopyProtected, "{msg}");
+    }
+}
+
+#[test]
+fn no_media_wins_over_bluray_markers() {
+    assert_eq!(
+        classify_read_error("AACS: unit key not found\nNo medium found"),
+        ReadIssue::NoMedia
+    );
+}
+
+#[test]
 fn classifies_missing_media_and_other_errors() {
     assert_eq!(
         classify_read_error("Das Gerät ist nicht bereit."),
@@ -95,6 +121,65 @@ fn classifies_missing_media_and_other_errors() {
         ReadIssue::Unreadable(m) => assert!(m.contains("sector 123")),
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn classifies_structural_protection_markers() {
+    for msg in [
+        "arccos",
+        "puppetlock",
+        "ripguard",
+        "bad sector",
+        "uncorrectable",
+        "sector read error",
+        "error while decoding",
+    ] {
+        let many = format!("{msg} at 1\n{msg} at 2\n{msg} at 3");
+        assert_eq!(
+            classify_read_error(&many),
+            ReadIssue::StructuralProtection,
+            "{msg}"
+        );
+    }
+    assert_eq!(
+        classify_read_error("md5 mismatch at sector 4096"),
+        ReadIssue::StructuralProtection
+    );
+}
+
+#[test]
+fn single_structural_hits_stay_unreadable_until_three() {
+    assert!(matches!(
+        classify_read_error("read error at sector 3"),
+        ReadIssue::Unreadable(_)
+    ));
+    assert!(matches!(
+        classify_read_error("bad sector at 1\nsector read error 2"),
+        ReadIssue::Unreadable(_)
+    ));
+    assert_eq!(
+        classify_read_error("bad sector at 1\nbad sector at 2\nsector read error 3"),
+        ReadIssue::StructuralProtection
+    );
+}
+
+#[test]
+fn copy_protection_and_no_media_win_over_structural_markers() {
+    assert_eq!(
+        classify_read_error("md5 mismatch\nlibdvdcss error: failed to read disc key"),
+        ReadIssue::CopyProtected
+    );
+    assert_eq!(
+        classify_read_error("md5 mismatch\nNo medium found"),
+        ReadIssue::NoMedia
+    );
+}
+
+#[test]
+fn structural_protection_has_a_german_message() {
+    let msg = ReadIssue::StructuralProtection.message();
+    assert!(msg.contains("Strukturschutz"), "{msg}");
+    assert!(msg.contains("Lücken"), "{msg}");
 }
 
 #[test]

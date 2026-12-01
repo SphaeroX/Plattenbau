@@ -17,7 +17,9 @@
 
 ## Best Practices (projektspezifisch)
 
-- **Kopierschutz:** CSS wird mit libdvdcss entschlüsselt (im FFmpeg-Build statisch bzw. als Sidecar-DLL). Ausweichmethoden `key`/`title` und DLL-Erkennung zentral in `plattenbau_core::dvd`; Fehlklassifikation in `classify_read_error`. Scheitert die Entschlüsselung, verständlich melden.
+- **Kopierschutz:** CSS wird mit libdvdcss entschlüsselt (im FFmpeg-Build statisch bzw. als Sidecar-DLL). Ausweichmethoden `key`/`title`, DLL-Erkennung und die fehlertolerante Stufe (`-err_detect ignore_err -fflags +discardcorrupt`) zentral in `plattenbau_core::dvd`; Fehlklassifikation in `classify_read_error`. DVD-Strukturschutz (ARccOS/PuppetLock/RipGuard) wird erst nach den CSS-Verfahren versucht und markiert Titel als `structural_risk`; Exporte setzen die Toleranz nur dann. Scheitert die Entschlüsselung, verständlich melden.
+- **Blu-ray:** Erkennung, Playlists, Fähigkeiten, KEYDB, BD+, Verschleierung und Backends ausschließlich in `plattenbau_core::bluray`; Entschlüsselung nur über FFmpegs `bluray:`-Protokoll. DLL-Pfade über die `PATH`-Hilfe, Konfiguration in `%APPDATA%\aacs`/`%APPDATA%\bdplus`. Disc-IDs dürfen geloggt werden, Schlüssel nicht. Fähigkeitsstufen nie überschätzen; fehlende Schlüssel/Material sind kein App-Fehler. Hintergrund: `docs/bluray.md`.
+- **Secrets:** API-Schlüssel und AACS-Schlüssel nie loggen, nie committen. KEYDB und DLLs nicht ins Repo (nur Skripte, Prüfsummen, Lizenzen).
 - **Archivdateien:** nie direkt unter dem Endnamen schreiben (Temp-Datei + Umbenennen); bestehende Archivdateien nie ohne Nachfrage überschreiben.
 - **Secrets:** API-Schlüssel nie loggen, nie committen.
 - **Externe APIs:** Ratenlimits einhalten, Antworten cachen, TMDB-Attribution in der App zeigen.

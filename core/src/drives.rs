@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use serde::Serialize;
 use thiserror::Error;
 
+use crate::bluray::decrypter;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DriveInfo {
@@ -67,6 +69,8 @@ pub fn diff_drives(before: &[DriveInfo], after: &[DriveInfo]) -> Vec<DriveEvent>
 pub enum ReadIssue {
     CopyProtected,
     NoMedia,
+    /// ARccOS/PuppetLock/RipGuard: deliberately damaged sectors or cells.
+    StructuralProtection,
     Unreadable(String),
 }
 
@@ -77,14 +81,36 @@ impl ReadIssue {
                 "Diese Disc ist kopiergeschützt, die Entschlüsselung ist fehlgeschlagen. Versuchen Sie ein anderes Laufwerk oder legen Sie die Disc als ISO ein.".into()
             }
             ReadIssue::NoMedia => "Keine Disc eingelegt oder das Laufwerk ist nicht bereit.".into(),
+            ReadIssue::StructuralProtection => {
+                "Die Disc nutzt einen DVD-Strukturschutz (ARccOS/PuppetLock/RipGuard). Beschädigte Stellen werden übersprungen; der Titel kann Lücken haben.".into()
+            }
             ReadIssue::Unreadable(d) => format!("Die Disc konnte nicht gelesen werden: {d}"),
         }
     }
 }
 
-/// Classify FFmpeg/libdvdread error output.
+/// Markers of deliberately damaged sectors/cells (ARccOS, PuppetLock, RipGuard).
+const STRUCTURAL_MARKERS: [&str; 8] = [
+    "md5 mismatch",
+    "arccos",
+    "puppetlock",
+    "ripguard",
+    "bad sector",
+    "uncorrectable",
+    "sector read error",
+    "error while decoding",
+];
+
+/// Enough hits to call it structural protection instead of a scratch.
+const STRUCTURAL_HITS: usize = 3;
+
+/// Classify FFmpeg/libdvdread/libbluray error output.
 pub fn classify_read_error(stderr: &str) -> ReadIssue {
     let s = stderr.to_lowercase();
+    // A missing disc wins: libbluray often appends AACS noise to a "no media" error.
+    if s.contains("nicht bereit") || s.contains("not ready") || s.contains("no medium") {
+        return ReadIssue::NoMedia;
+    }
     let protected = [
         "encrypted",
         "libdvdcss",
@@ -95,12 +121,22 @@ pub fn classify_read_error(stderr: &str) -> ReadIssue {
         "disc key",
         "authentication success flag",
         "cannot decrypt",
+        "aacs",
+        "unit key",
+        "volume id",
+        "mkb",
+        "decryption key",
+        "revoked",
+        "bus encryption",
+        "bd+",
+        "libaacs",
+        "libbdplus",
     ];
     if protected.iter().any(|p| s.contains(p)) {
         return ReadIssue::CopyProtected;
     }
-    if s.contains("nicht bereit") || s.contains("not ready") || s.contains("no medium") {
-        return ReadIssue::NoMedia;
+    if structural_protection(&s) {
+        return ReadIssue::StructuralProtection;
     }
     let last = stderr
         .lines()
@@ -108,6 +144,29 @@ pub fn classify_read_error(stderr: &str) -> ReadIssue {
         .rfind(|l| !l.is_empty())
         .unwrap_or("unbekannter Fehler");
     ReadIssue::Unreadable(last.to_string())
+}
+
+/// A checksum mismatch is unambiguous; single sector errors are not.
+fn structural_protection(lower: &str) -> bool {
+    if lower.contains("md5 mismatch") {
+        return true;
+    }
+    let hits: usize = STRUCTURAL_MARKERS
+        .iter()
+        .map(|m| lower.matches(m).count())
+        .sum();
+    hits >= STRUCTURAL_HITS
+}
+
+/// Public for the probe retry, which needs the structural signal even when a
+/// decryption marker takes precedence in [`classify_read_error`].
+pub fn has_structural_markers(stderr: &str) -> bool {
+    structural_protection(&stderr.to_lowercase())
+}
+
+/// Running background decrypters (Task_31); never fails.
+pub fn running_decrypters(runner: &dyn crate::process::ProcessRunner) -> Vec<decrypter::Decrypter> {
+    decrypter::running(runner)
 }
 
 /// The real Windows drives.

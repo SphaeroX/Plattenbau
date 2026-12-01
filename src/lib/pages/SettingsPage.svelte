@@ -1,26 +1,66 @@
 <script lang="ts">
   import { onMount } from "svelte";
 
-  import { getSettings, saveSettings, testApiKeys, verifyArchive } from "../api";
+  import {
+    blurayDiagnostics,
+    blurayKeydbUpdate,
+    blurayStatus,
+    getSettings,
+    saveSettings,
+    testApiKeys,
+    verifyArchive,
+  } from "../api";
+  import BlurayStatus from "../components/BlurayStatus.svelte";
   import FfmpegStatus from "../components/FfmpegStatus.svelte";
   import SettingsForm from "../components/SettingsForm.svelte";
-  import type { FfmpegStatusData, Settings } from "../types";
+  import type { BlurayStatus as BlurayStatusData, FfmpegStatusData, Settings } from "../types";
 
   let { status }: { status: FfmpegStatusData | null } = $props();
 
   let settings: Settings | null = $state(null);
+  let bluray: BlurayStatusData | null = $state(null);
   let errors: string[] = $state([]);
   let saved = $state(false);
   let keyCheck: { tmdb: string | null; fanart: string | null } | null = $state(null);
   let verifyText: string | null = $state(null);
 
   onMount(async () => {
+    bluray = await blurayStatus().catch(() => null);
     try {
       settings = await getSettings();
     } catch (e) {
       errors = [String(e)];
     }
   });
+
+  async function refreshKeydb(): Promise<string> {
+    const message = await blurayKeydbUpdate();
+    bluray = await blurayStatus().catch(() => bluray);
+    return message;
+  }
+
+  /** Support report: file always, clipboard best effort. */
+  async function copyDiagnostics(anonymize: boolean): Promise<string> {
+    const text = await blurayDiagnostics(anonymize);
+    try {
+      await navigator.clipboard.writeText(text);
+      return "Diagnose kopiert und unter %APPDATA%\\diagnostics.txt gespeichert.";
+    } catch {
+      return "Diagnose unter %APPDATA%\\diagnostics.txt gespeichert.";
+    }
+  }
+
+  /** Show the one-time legal hint on the next start again. */
+  async function showHintAgain() {
+    if (!settings) return;
+    settings.blurayLegalAck = false;
+    try {
+      await saveSettings($state.snapshot(settings));
+      saved = true;
+    } catch (e) {
+      errors = String(e).split("\n");
+    }
+  }
 
   async function save() {
     if (!settings) return;
@@ -73,6 +113,12 @@
 </header>
 
 <FfmpegStatus {status} />
+<BlurayStatus status={bluray} onUpdateKeydb={refreshKeydb} onCopyDiagnostics={copyDiagnostics} />
+<div class="row">
+  <button type="button" class="btn" disabled={!settings} onclick={showHintAgain}>
+    Kopier-Hinweis erneut zeigen
+  </button>
+</div>
 
 {#if settings}
   <SettingsForm
