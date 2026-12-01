@@ -211,6 +211,11 @@ export function testApiKeys(
   return invoke("test_api_keys", { tmdbKey, fanartKey });
 }
 
+/** Path of the persistent log file (what the app did, what FFmpeg reported). */
+export const logFilePath = (): Promise<string> => invoke<string>("log_file_path");
+
+export const openLogFolder = (): Promise<void> => invoke("open_log_folder");
+
 export const queueReport = (): Promise<string> => invoke<string>("queue_report");
 
 export const saveReport = (targetDir: string): Promise<string> =>

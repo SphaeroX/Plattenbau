@@ -4,8 +4,9 @@ mod meta;
 mod queue_cmds;
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
+use plattenbau_core::applog::{EventLog, FileLog, LoggingRunner};
 use plattenbau_core::archive::{self, VerifyIssue};
 use plattenbau_core::drives::{DriveInfo, DriveProvider, SystemDrives, diff_drives};
 use plattenbau_core::encode::{self, HwEncoder, OutputProfile};
@@ -17,7 +18,7 @@ use plattenbau_core::naming::{self, Collision, MediaRef, NamingConfig};
 use plattenbau_core::nfo::{self, ArchiveItem, MetadataInput};
 use plattenbau_core::process::{CancelToken, SystemRunner};
 use plattenbau_core::queue::{ItemEpisode, Job, JobItem, JobMetadata};
-use plattenbau_core::source::{self, SourceAnalysis, Title, UnreadableTitle};
+use plattenbau_core::source::{self, SourceAnalysis, Title, TitleInput, UnreadableTitle};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -40,14 +41,76 @@ pub(crate) struct AppState {
     export_cancel: Mutex<Option<CancelToken>>,
     /// Working hardware encoders, probed once per session.
     hw_encoders: Mutex<Option<Vec<HwEncoder>>>,
+    /// Sources the analysis or a quick export is reading right now (outside the queue).
+    direct_sources: Mutex<Vec<PathBuf>>,
 }
 
-pub(crate) fn hw_encoders(state: &AppState, ffmpeg: &Path) -> Vec<HwEncoder> {
+/// The persistent log file (`<AppLog>/plattenbau.log`).
+pub(crate) struct LogState(pub Arc<FileLog>);
+
+pub(crate) fn event_log(app: &AppHandle) -> Arc<dyn EventLog> {
+    app.state::<LogState>().0.clone()
+}
+
+pub(crate) fn log(app: &AppHandle, message: &str) {
+    app.state::<LogState>().0.log(message);
+}
+
+/// Runner for FFmpeg/ffprobe that records every call in the log file.
+pub(crate) fn runner(app: &AppHandle) -> LoggingRunner<SystemRunner> {
+    LoggingRunner::new(SystemRunner, event_log(app))
+}
+
+const DRIVE_BUSY: &str = "Diese Disc wird gerade von der Warteschlange gelesen. Zwei Lesevorgänge gleichzeitig bremsen das Laufwerk fast bis zum Stillstand – bitte warten, bis das Einlesen fertig ist.";
+
+/// Sources that are being read outside the queue (see [`DirectUse`]).
+pub(crate) fn direct_sources(app: &AppHandle) -> Vec<PathBuf> {
+    app.state::<AppState>()
+        .direct_sources
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_default()
+}
+
+/// Marks sources as "being read" for as long as it lives, so the queue does not start
+/// a second reader on the same disc.
+struct DirectUse {
+    app: AppHandle,
+    sources: Vec<PathBuf>,
+}
+
+impl DirectUse {
+    fn new(app: &AppHandle, sources: Vec<PathBuf>) -> Self {
+        if let Ok(mut s) = app.state::<AppState>().direct_sources.lock() {
+            s.extend(sources.iter().cloned());
+        }
+        Self {
+            app: app.clone(),
+            sources,
+        }
+    }
+}
+
+impl Drop for DirectUse {
+    fn drop(&mut self) {
+        if let Ok(mut s) = self.app.state::<AppState>().direct_sources.lock() {
+            for source in &self.sources {
+                if let Some(i) = s.iter().position(|p| p == source) {
+                    s.remove(i);
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn hw_encoders(app: &AppHandle, ffmpeg: &Path) -> Vec<HwEncoder> {
+    let state = app.state::<AppState>();
     if let Ok(mut slot) = state.hw_encoders.lock() {
         if let Some(v) = slot.as_ref() {
             return v.clone();
         }
-        let v = encode::detect_hw_encoders(&SystemRunner, ffmpeg);
+        let v = encode::detect_hw_encoders(&runner(app), ffmpeg);
+        log(app, &format!("working hardware encoders: {v:?}"));
         *slot = Some(v.clone());
         return v;
     }
@@ -77,6 +140,46 @@ fn ffmpeg_status() -> FfmpegStatus {
     ffmpeg::status(&SystemRunner, &locate_config())
 }
 
+/// Path of the log file, shown in the queue so it can be found after a failure.
+#[tauri::command]
+fn log_file_path(log: State<'_, LogState>) -> String {
+    log.0.path().display().to_string()
+}
+
+/// Open the folder of the log file in the file manager.
+#[tauri::command]
+fn open_log_folder(log: State<'_, LogState>) -> Result<(), String> {
+    let dir = log
+        .0
+        .path()
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or("Der Protokollordner ist unbekannt.")?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let opener = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    // Not through the process runner: the file manager is not waited for and must
+    // outlive the app (the runner ties children to the app's lifetime).
+    std::process::Command::new(opener)
+        .arg(&dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| {
+            format!(
+                "Der Ordner {} konnte nicht geöffnet werden: {e}",
+                dir.display()
+            )
+        })
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AnalyzeProgress {
@@ -94,10 +197,15 @@ async fn analyze_source(
 ) -> Result<SourceAnalysis, String> {
     let paths = ffmpeg_paths()?;
     let rules = meta.load_settings()?.flag_rules;
+    if queue_cmds::reads_from(Path::new(&path)) {
+        return Err(DRIVE_BUSY.into());
+    }
     let token = new_token(&state.analyze_cancel)?;
     tauri::async_runtime::spawn_blocking(move || {
-        source::analyze_source_with_rules(
-            &SystemRunner,
+        let _in_use = DirectUse::new(&app, vec![PathBuf::from(&path)]);
+        log(&app, &format!("analyze: {path}"));
+        let result = source::analyze_source_with_rules(
+            &runner(&app),
             &paths.ffprobe,
             Path::new(&path),
             &mut |done, total| {
@@ -105,14 +213,33 @@ async fn analyze_source(
             },
             &token,
             &rules,
-        )
-        .map(|mut a| {
-            if let Some(n) = name.filter(|n| !n.is_empty()) {
-                a.name = n;
+        );
+        match &result {
+            Ok(a) => {
+                log(
+                    &app,
+                    &format!(
+                        "analyze ok: {} ({}), {} title(s), {} unreadable",
+                        a.name,
+                        a.kind,
+                        a.titles.len(),
+                        a.unreadable.len()
+                    ),
+                );
+                for u in &a.unreadable {
+                    log(&app, &format!("  unreadable {}: {}", u.name, u.reason));
+                }
             }
-            a
-        })
-        .map_err(|e| e.to_string())
+            Err(e) => log(&app, &format!("analyze failed: {e}")),
+        }
+        result
+            .map(|mut a| {
+                if let Some(n) = name.filter(|n| !n.is_empty()) {
+                    a.name = n;
+                }
+                a
+            })
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -180,19 +307,17 @@ fn run_jobs(
                 },
             );
         });
+        let logged = runner(app);
         match encode {
-            Some((profile, encoder)) => encode::run_encode(
-                &SystemRunner,
-                ffmpeg,
-                &job,
-                profile,
-                encoder,
-                sink,
-                token.clone(),
-            ),
-            None => export::run_export(&SystemRunner, ffmpeg, &job, sink, token.clone()),
+            Some((profile, encoder)) => {
+                encode::run_encode(&logged, ffmpeg, &job, profile, encoder, sink, token.clone())
+            }
+            None => export::run_export(&logged, ffmpeg, &job, sink, token.clone()),
         }
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            log(app, &format!("export of title {title_number} failed: {e}"));
+            e.to_string()
+        })?;
         files.push(job.output.display().to_string());
     }
     Ok(ExportResult {
@@ -209,8 +334,28 @@ async fn export_titles(
     request: ExportRequest,
 ) -> Result<ExportResult, String> {
     let paths = ffmpeg_paths()?;
+    let sources: Vec<PathBuf> = request
+        .titles
+        .iter()
+        .map(|t| {
+            let (TitleInput::DvdTitle { path, .. } | TitleInput::File { path }) = &t.input;
+            path.clone()
+        })
+        .collect();
+    if sources.iter().any(|p| queue_cmds::reads_from(p)) {
+        return Err(DRIVE_BUSY.into());
+    }
     let token = new_token(&state.export_cancel)?;
     tauri::async_runtime::spawn_blocking(move || {
+        let _in_use = DirectUse::new(&app, sources);
+        log(
+            &app,
+            &format!(
+                "quick export: {} title(s) -> {}",
+                request.titles.len(),
+                request.target_dir
+            ),
+        );
         let jobs = request
             .titles
             .into_iter()
@@ -321,7 +466,7 @@ async fn export_plan(
     let naming = meta.load_settings()?.naming;
     let http = meta.http();
     let hw = if request.profile.is_some() {
-        hw_encoders(&state, &paths.ffmpeg)
+        hw_encoders(&app, &paths.ffmpeg)
     } else {
         Vec::new()
     };
@@ -389,7 +534,7 @@ async fn export_plan(
                 .filter(|i| i.video.is_file())
                 .collect();
             result.warnings =
-                nfo::write_archive_metadata(&http, &SystemRunner, &paths.ffmpeg, &input, &done);
+                nfo::write_archive_metadata(&http, &runner(&app), &paths.ffmpeg, &input, &done);
         }
         Ok(result)
     })
@@ -475,6 +620,28 @@ fn queue_add(
     )
     .map_err(|e| e.to_string())?;
     archive::cleanup_parts(&PathBuf::from(&r.target_dir));
+    log(
+        &app,
+        &format!(
+            "queue add: \"{}\" from_drive={} profile={:?} collision={:?}, {} item(s)",
+            request.label,
+            request.from_drive,
+            r.profile,
+            r.collision,
+            items.len()
+        ),
+    );
+    for i in &items {
+        log(
+            &app,
+            &format!(
+                "  title {} range {:?} -> {}",
+                i.title.number,
+                i.range,
+                i.output.display()
+            ),
+        );
+    }
     let metadata = JobMetadata {
         series: r.series,
         season: r
@@ -515,11 +682,13 @@ struct EncoderInfo {
 
 /// Which hardware encoders work on this machine (probe encode, cached).
 #[tauri::command]
-async fn encoder_info(state: State<'_, AppState>) -> Result<EncoderInfo, String> {
+async fn encoder_info(app: AppHandle) -> Result<EncoderInfo, String> {
     let paths = ffmpeg_paths()?;
-    Ok(EncoderInfo {
-        hardware: hw_encoders(&state, &paths.ffmpeg),
+    tauri::async_runtime::spawn_blocking(move || EncoderInfo {
+        hardware: hw_encoders(&app, &paths.ffmpeg),
     })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[derive(Deserialize)]
@@ -645,9 +814,38 @@ fn watch_drives(app: AppHandle) {
     });
 }
 
+/// A panic in a background thread would otherwise vanish without a trace.
+fn log_panics(log: Arc<FileLog>) {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log.log(&format!("PANIC: {info}"));
+        default(info);
+    }));
+}
+
+/// Record once per start which FFmpeg is used and what it can do (DVD, CSS).
+fn log_ffmpeg_status(app: AppHandle) {
+    std::thread::spawn(move || {
+        // Settings first: they may point to another FFmpeg folder.
+        let _ = app.state::<meta::MetaState>().load_settings();
+        let status = ffmpeg::status(&SystemRunner, &locate_config());
+        let path = ffmpeg_paths().map(|p| p.ffmpeg.display().to_string());
+        log(&app, &format!("ffmpeg: {path:?} {status:?}"));
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Must be the first plugin: a second start only brings the running window to the
+        // front. Two apps would work off the same stored queue at the same time.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .manage(AppState::default())
@@ -656,6 +854,17 @@ pub fn run() {
         .setup(|app| {
             let data = app.path().app_data_dir()?;
             let cache = app.path().app_cache_dir()?.join("metadata");
+            let log_dir = app
+                .path()
+                .app_log_dir()
+                .unwrap_or_else(|_| data.join("logs"));
+            let file_log = Arc::new(FileLog::new(log_dir.join("plattenbau.log")));
+            file_log.log(&format!(
+                "=== Plattenbau {} started ===",
+                env!("CARGO_PKG_VERSION")
+            ));
+            log_panics(file_log.clone());
+            app.manage(LogState(file_log));
             app.state::<meta::MetaState>()
                 .init(data.join("settings.json"), cache.clone());
             queue_cmds::init(
@@ -667,10 +876,13 @@ pub fn run() {
                     .unwrap_or_else(|| cache.join("work")),
             );
             watch_drives(app.handle().clone());
+            log_ffmpeg_status(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             ffmpeg_status,
+            log_file_path,
+            open_log_folder,
             analyze_source,
             cancel_analyze,
             export_titles,

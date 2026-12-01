@@ -2,7 +2,9 @@
   import { onMount } from "svelte";
 
   import {
+    logFilePath,
     onQueueChanged,
+    openLogFolder,
     queueCancel,
     queueGet,
     queueMove,
@@ -11,11 +13,23 @@
     queueRetry,
     saveReport,
   } from "../api";
+  import LogInfo from "../components/LogInfo.svelte";
   import QueueView from "../components/QueueView.svelte";
   import { resetSource, session } from "../session.svelte";
 
   let error: string | null = $state(null);
   let reportPath: string | null = $state(null);
+  let logPath: string | null = $state(null);
+  let logError: string | null = $state(null);
+
+  async function openLog() {
+    logError = null;
+    try {
+      await openLogFolder();
+    } catch (e) {
+      logError = String(e);
+    }
+  }
 
   async function report() {
     if (!session.targetDir) {
@@ -33,6 +47,9 @@
     queueGet()
       .then((q) => (session.queue = q))
       .catch((e) => (error = String(e)));
+    logFilePath()
+      .then((p) => (logPath = p))
+      .catch(() => (logPath = null));
     const un = onQueueChanged((q) => (session.queue = q));
     return () => {
       un.then((f) => f());
@@ -74,6 +91,8 @@
   onMove={(id, d) => guard(queueMove(id, d))}
   onRetry={(id) => guard(queueRetry(id))}
 />
+
+<LogInfo path={logPath} onOpen={openLog} error={logError} />
 
 <style>
   .head {

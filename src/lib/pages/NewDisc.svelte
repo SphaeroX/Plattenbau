@@ -149,7 +149,10 @@
       </button>
     </div>
   {/if}
-  <p class="hint">Kopiergeschützte Discs werden erkannt und übersprungen.</p>
+  <p class="hint">
+    Kopiergeschützte DVDs (CSS) werden entschlüsselt. Titel, bei denen das nicht gelingt, werden
+    ausgegraut angezeigt.
+  </p>
   {#if session.analysis}
     <div class="source">
       <span class="mono">{session.analysis.name}</span>
