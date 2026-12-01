@@ -9,8 +9,8 @@
 
 ## Screens (Ablauf)
 
-1. **Neue Disc** (`Main.dc.html`): Quelle (Laufwerk/Ordner, Lesbarkeits-Chip), Ziel-Ordner, Tabelle „Gefundene Titel“ mit Checkboxen; Kurz-/Play-All-/Doppeltitel sind abgewählt und gedimmt.
-2. **Zuordnung** (`Zuordnung.dc.html`): Suchfeld (vorbefüllt aus Disc-Name), Typ/Staffel/Disc, Trefferkarten mit Poster; Tabelle DVD-Titel → Episode (Dropdown), Konfidenz-Markierung (Kreis = sicher, Quadrat = prüfen), Laufzeitabweichung, Dateinamen-Vorschau.
+1. **Neue Disc** (`Main.dc.html`): Quelle (Laufwerk/Ordner, Lesbarkeits-Chip), Ziel-Ordner, Tabelle „Gefundene Titel“ mit Checkboxen; Kurz-/Play-All-/Doppeltitel sind abgewählt und gedimmt. Nicht lesbare Titel/Dateien stehen an ihrer Position in der Liste, ausgegraut (Zeilenhintergrund `--s2`, Text `--mu`), Checkbox gesperrt, Chip „Nicht lesbar“ (`--err-soft`/`--err`) plus Begründung im Klartext.
+2. **Zuordnung** (`Zuordnung.dc.html`): Suchfeld (vorbefüllt aus Disc-Name), Typ/Staffel/Disc, Trefferkarten mit Poster; Tabelle DVD-Titel → Episode (Dropdown), Konfidenz-Markierung (Kreis = sicher, Quadrat = prüfen), Laufzeitabweichung, Dateinamen-Vorschau. Unter dem Dropdown jeder Episode: Episodennummer und Episodentitel zum Eintippen (Platzhalter = Titel aus den Metadaten), bei Extras ein Namensfeld. Nicht lesbare Titel erscheinen ausgegraut mit hohlem Kreis, „Nicht lesbar“ und Begründung, ohne Dropdown. Aufklappbereich „Nicht gefunden? Serie oder Film von Hand benennen“ (Art, Titel, Jahr) unter den Suchtreffern.
 3. **Ausgabe** (`Ausgabe.dc.html`): drei Formatkarten (Verlustfrei MKV / H.265 MKV „Empfohlen“ / H.264 MP4), Qualitätsstufe Hoch/Mittel/Klein, Encoder/Deinterlacing-Infos, Spurenauswahl nach Sprachfilter, Fußleiste mit Größenschätzung und Platzprüfung.
 4. **Warteschlange** (`Warteschlange.dc.html`): Gesamtfortschritt, Job-Karten mit Status-Chip (Kodieren, Einlesen, Fertig), Episodenliste mit Einzel-Fortschritt, Pausieren, „Nächste Disc“.
 

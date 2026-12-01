@@ -210,6 +210,59 @@ pub struct SourceAnalysis {
     pub titles: Vec<Title>,
     /// Titles that could not be read (non-fatal).
     pub warnings: Vec<String>,
+    /// Titles/files that could not be read, with a reason for the UI (greyed out).
+    #[serde(default)]
+    pub unreadable: Vec<UnreadableTitle>,
+}
+
+/// A title (DVD title or file) that exists but could not be read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnreadableTitle {
+    /// Position it would have had (DVD title number or file position).
+    pub number: u32,
+    /// `Titel N` or the file name.
+    pub name: String,
+    /// Plain-language explanation why it could not be read.
+    pub reason: String,
+}
+
+/// Explain a probe failure in plain language for the title list.
+pub fn unreadable_reason(e: &SourceError) -> String {
+    match e {
+        SourceError::CopyProtected => {
+            "Kopierschutz: Die Entschlüsselung dieses Titels ist fehlgeschlagen.".into()
+        }
+        SourceError::Probe { message, .. } => {
+            let m = message.to_lowercase();
+            let detail = if message.trim().is_empty() {
+                String::new()
+            } else {
+                format!(" (ffprobe: {})", message.trim())
+            };
+            if m.contains("invalid data")
+                || m.contains("parsing failed")
+                || m.contains("moov atom not found")
+            {
+                format!("Die Datei ist beschädigt oder kein gültiges Videoformat.{detail}")
+            } else if m.contains("input/output error")
+                || m.contains("i/o error")
+                || m.contains("read error")
+            {
+                format!("Lesefehler – die Disc ist evtl. verkratzt oder verschmutzt.{detail}")
+            } else if m.contains("permission denied") {
+                format!("Kein Zugriff auf die Datei.{detail}")
+            } else if message.trim().is_empty() {
+                "ffprobe konnte den Titel nicht lesen (keine Fehlermeldung).".into()
+            } else {
+                format!("ffprobe konnte den Titel nicht lesen: {}", message.trim())
+            }
+        }
+        SourceError::Json(_) => {
+            "Unerwartete Antwort von ffprobe – der Titel ist vermutlich defekt.".into()
+        }
+        other => other.to_string(),
+    }
 }
 
 fn is_video_ts_dir(dir: &Path) -> bool {
@@ -371,6 +424,7 @@ pub fn analyze_source_with_rules(
     let kind = detect_source(path)?;
     let mut titles = Vec::new();
     let mut warnings = Vec::new();
+    let mut unreadable = Vec::new();
     let mut protected_failures = 0u32;
     let check = |c: &CancelToken| {
         if c.is_cancelled() {
@@ -392,13 +446,21 @@ pub fn analyze_source_with_rules(
                 };
                 match probe_title(runner, ffprobe, t, input) {
                     Ok(title) => titles.push(title),
-                    Err(SourceError::CopyProtected) => {
-                        protected_failures += 1;
-                        warnings.push(format!(
-                            "Titel {t} ist kopiergeschützt und konnte nicht entschlüsselt werden."
-                        ));
+                    Err(e) => {
+                        if matches!(e, SourceError::CopyProtected) {
+                            protected_failures += 1;
+                            warnings.push(format!(
+                                "Titel {t} ist kopiergeschützt und konnte nicht entschlüsselt werden."
+                            ));
+                        } else {
+                            warnings.push(e.to_string());
+                        }
+                        unreadable.push(UnreadableTitle {
+                            number: t,
+                            name: format!("Titel {t}"),
+                            reason: unreadable_reason(&e),
+                        });
                     }
-                    Err(e) => warnings.push(e.to_string()),
                 }
                 progress(t, count);
             }
@@ -413,11 +475,16 @@ pub fn analyze_source_with_rules(
                 };
                 match probe_title(runner, ffprobe, t, input) {
                     Ok(title) => titles.push(title),
-                    Err(SourceError::CopyProtected) => {
+                    Err(e @ SourceError::CopyProtected) => {
                         protected_failures += 1;
                         warnings.push(format!(
                             "Titel {t} ist kopiergeschützt und konnte nicht entschlüsselt werden."
                         ));
+                        unreadable.push(UnreadableTitle {
+                            number: t,
+                            name: format!("Titel {t}"),
+                            reason: unreadable_reason(&e),
+                        });
                     }
                     Err(_) => break,
                 }
@@ -432,7 +499,17 @@ pub fn analyze_source_with_rules(
                 let n = i as u32 + 1;
                 match probe_title(runner, ffprobe, n, TitleInput::File { path: f.clone() }) {
                     Ok(title) => titles.push(title),
-                    Err(e) => warnings.push(format!("{}: {e}", f.display())),
+                    Err(e) => {
+                        warnings.push(format!("{}: {e}", f.display()));
+                        unreadable.push(UnreadableTitle {
+                            number: n,
+                            name: f
+                                .file_name()
+                                .map(|x| x.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| f.display().to_string()),
+                            reason: unreadable_reason(&e),
+                        });
+                    }
                 }
                 progress(n, total);
             }
@@ -459,5 +536,6 @@ pub fn analyze_source_with_rules(
         path: base,
         titles,
         warnings,
+        unreadable,
     })
 }

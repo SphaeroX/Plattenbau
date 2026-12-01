@@ -1,16 +1,38 @@
 <script lang="ts">
   import { flagLabel, formatDuration, langList } from "../format";
-  import type { Title } from "../types";
+  import type { Title, UnreadableTitle } from "../types";
 
-  let { titles = $bindable() }: { titles: Title[] } = $props();
+  let {
+    titles = $bindable(),
+    unreadable = [],
+  }: { titles: Title[]; unreadable?: UnreadableTitle[] } = $props();
 
   let selectedCount = $derived(titles.filter((t) => t.selected).length);
+
+  /** Readable titles (by index, for binding) and unreadable ones, in title order. */
+  type Row =
+    | { kind: "title"; index: number; number: number }
+    | {
+        kind: "unreadable";
+        item: UnreadableTitle;
+        number: number;
+      };
+  let rows: Row[] = $derived(
+    [
+      ...titles.map((t, index): Row => ({ kind: "title", index, number: t.number })),
+      ...unreadable.map((item): Row => ({ kind: "unreadable", item, number: item.number })),
+    ].sort((a, b) => a.number - b.number),
+  );
 </script>
 
 <section class="card" aria-label="Gefundene Titel">
   <header>
     <h2>Gefundene Titel</h2>
-    <span class="muted">{titles.length} Titel · {selectedCount} ausgewählt</span>
+    <span class="muted">
+      {titles.length} Titel · {selectedCount} ausgewählt{unreadable.length > 0
+        ? ` · ${unreadable.length} nicht lesbar`
+        : ""}
+    </span>
   </header>
   <div class="scroll">
     <table>
@@ -26,26 +48,48 @@
         </tr>
       </thead>
       <tbody>
-        {#each titles as t, i (t.number)}
-          <tr class:dim={!t.selected}>
-            <td class="check">
-              <input
-                type="checkbox"
-                bind:checked={titles[i]!.selected}
-                aria-label={`Titel ${t.number} auswählen`}
-              />
-            </td>
-            <td class="mono">{String(t.number).padStart(2, "0")}</td>
-            <td class="mono">{formatDuration(t.durationSecs)}</td>
-            <td>{t.chapters.length}</td>
-            <td>{langList(t.audio.map((a) => a.lang))}</td>
-            <td>{langList(t.subtitles.map((s) => s.lang))}</td>
-            <td>
-              {#each t.flags as f, fi (fi)}
-                <span class="chip">{flagLabel(f)}</span>
-              {/each}
-            </td>
-          </tr>
+        {#each rows as row (row.kind + row.number)}
+          {#if row.kind === "title"}
+            {@const t = titles[row.index]!}
+            <tr class:dim={!t.selected}>
+              <td class="check">
+                <input
+                  type="checkbox"
+                  bind:checked={titles[row.index]!.selected}
+                  aria-label={`Titel ${t.number} auswählen`}
+                />
+              </td>
+              <td class="mono">{String(t.number).padStart(2, "0")}</td>
+              <td class="mono">{formatDuration(t.durationSecs)}</td>
+              <td>{t.chapters.length}</td>
+              <td>{langList(t.audio.map((a) => a.lang))}</td>
+              <td>{langList(t.subtitles.map((s) => s.lang))}</td>
+              <td>
+                {#each t.flags as f, fi (fi)}
+                  <span class="chip">{flagLabel(f)}</span>
+                {/each}
+              </td>
+            </tr>
+          {:else}
+            {@const u = row.item}
+            <tr class="unreadable" aria-disabled="true">
+              <td class="check">
+                <input
+                  type="checkbox"
+                  checked={false}
+                  disabled
+                  aria-label={`Titel ${u.number} auswählen`}
+                />
+              </td>
+              <td class="mono">{String(u.number).padStart(2, "0")}</td>
+              <td class="mono">–</td>
+              <td colspan="3" class="name">{u.name}</td>
+              <td>
+                <span class="chip bad">Nicht lesbar</span>
+                <span class="reason">{u.reason}</span>
+              </td>
+            </tr>
+          {/if}
         {/each}
       </tbody>
     </table>
@@ -106,6 +150,22 @@
   }
   tr.dim {
     color: var(--mu);
+  }
+  tr.unreadable td {
+    color: var(--mu);
+    background: var(--s2);
+  }
+  .name {
+    overflow-wrap: anywhere;
+  }
+  .reason {
+    display: block;
+    margin-top: 4px;
+    font-size: 12px;
+  }
+  .chip.bad {
+    background: var(--err-soft);
+    color: var(--err);
   }
   .mono {
     font-family: var(--font-mono);

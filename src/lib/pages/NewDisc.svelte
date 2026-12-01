@@ -188,7 +188,10 @@
 </section>
 
 {#if session.analysis}
-  <TitleTable bind:titles={session.analysis.titles} />
+  <TitleTable
+    bind:titles={session.analysis.titles}
+    unreadable={session.analysis.unreadable ?? []}
+  />
 {/if}
 
 {#if exportProgress}

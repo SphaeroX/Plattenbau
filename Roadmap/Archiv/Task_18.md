@@ -1,69 +1,70 @@
-# Task_18 – Lokalisierte Titel ohne API-Schlüssel (Wikidata)
+# Task_18 – Nicht lesbare Titel sichtbar machen, Folgen und Serien von Hand benennen
+
+Nachtrag nach Roadmap-Ende (Nutzerwunsch vom 2026-12-01).
 
 ## Ziel
 
-Ohne TMDB-Schlüssel kommen alle Serien- und Episodentitel von TVmaze und damit nur
-auf Englisch. Plattenbau soll Serien- und Episodentitel trotzdem in der
-eingestellten Metadatensprache (Standard Deutsch) liefern, ohne API-Schlüssel und
-ohne kostenpflichtigen Dienst.
-
-## Hintergrund
-
-- TVmaze kennt nur englische Titel; die AKA-Liste (`/shows/:id/akas`) ist lückenhaft
-  (bei Doctor Who z. B. kein deutscher Eintrag).
-- Wikidata (frei, ohne Schlüssel, CC0) hat für viele Serien Episoden-Objekte mit
-  Beschriftungen in vielen Sprachen und Verweisen auf TVmaze (`P8600`), TheTVDB
-  (`P4835`) und IMDb (`P345`). Stichprobe (2026-12-01), Episoden mit deutschem
-  Titel: Doctor Who (2005) 304/320, Friends 253/255, Die Simpsons 770/863,
-  Breaking Bad 60/62.
-- Die Staffelzählung auf Wikidata weicht teils ab (Doctor Who 2005: Staffel 27 statt
-  1, durchgehende Zählung mit der klassischen Serie). Deshalb wird über den
-  englischen Titel zugeordnet, nicht über Staffel/Nummer.
-- Maschinelle Übersetzung wurde verworfen: offizielle deutsche Titel weichen fast
-  immer von einer wörtlichen Übersetzung ab, und freie Dienste brauchen Schlüssel
-  oder haben enge Limits.
+- Kann ein Titel bzw. eine Datei nicht gelesen werden, verschwindet er nicht mehr
+  stillschweigend: Er bleibt an seiner Position sichtbar, ausgegraut, mit einer
+  verständlichen Begründung.
+- Die Episodenzählung verrutscht nicht mehr: Liest Folge 1, 2, 3, scheitert 4 und
+  klappt 5, bleibt Folge 5 Episode 5.
+- Episoden (Nummer und Titel), Extras und der Serien-/Filmtitel lassen sich von Hand
+  eintippen, ohne einen Eintrag aus Dropdown oder Suchtreffern wählen zu müssen.
 
 ## Umsetzung (TDD)
 
-1. Neues Core-Modul `metadata::wikidata` mit `WikidataLocalizer`: eine
-   SPARQL-Abfrage pro Serie (über `HttpClient`, also mit Cache, Ratenlimit und Retry)
-   liefert Serientitel (Label, sonst Titel des Wikipedia-Artikels) und Episoden mit
-   Titel in der Zielsprache und auf Englisch.
-2. `LocalizedSeries::apply_to_series` / `apply_to_season`: Titel ersetzen, wenn der
-   vorhandene Titel dem englischen Wikidata-Titel entspricht (normalisiert); fehlt
-   der englische Titel, Zuordnung über Staffel + Episode. Fehlt die Übersetzung,
-   bleibt der englische Titel.
-3. `MetadataService::with_localizer`: Serien aus TVmaze bekommen den lokalisierten
-   Titel (`original_title` bleibt Englisch), Staffeln mit TVmaze-Episoden die
-   lokalisierten Episodentitel. Ausfall von Wikidata → nur Warnung.
-4. App: Localizer aus `Settings.metadata_language` (ISO 639-1), bei Englisch keiner.
-5. Doku aktualisieren (Architektur, README, Roadmap).
+1. Core `source`: `SourceAnalysis.unreadable: Vec<UnreadableTitle { number, name, reason }>`
+   (serde-Default). DVD-Ordner: jeder fehlgeschlagene Titel; ISO: nur Kopierschutz-Fehler
+   (andere Fehler markieren das Ende der Titelliste); Dateien: jede fehlgeschlagene Datei.
+   `unreadable_reason()` übersetzt Fehler (Kopierschutz, beschädigt, Lesefehler, kein
+   Zugriff, sonst ffprobe-Meldung). `titles` und `warnings` bleiben unverändert.
+2. Core `matching`: neue Varianten `Assignment::NamedEpisodes { season, numbers, title }`
+   und `Assignment::Unreadable { reason }`, Helfer `episodes()`/`is_exported()`.
+   `propose_series_with_unreadable` / `propose_movie_with_unreadable` fügen nicht lesbare
+   Titel in Titelreihenfolge ein; liegt ein solcher Titel zwischen zwei ausgewählten Titeln,
+   hält er einen Episodenplatz frei. Ohne Episodenliste werden Titel ab der Startepisode
+   fortlaufend nummeriert (Konfidenz 0,5). `estimate_start_episode` klemmt bei unbekannter
+   Staffellänge (0) nicht mehr auf 1. `season_with_custom_titles` überträgt getippte Titel
+   in die Staffel für die NFO-Dateien.
+3. Core `naming`: getippter Titel ersetzt den Metadaten-Titel im Dateinamen; nicht lesbare
+   Einträge bekommen keinen Pfad.
+4. Tauri: `propose_plan` nimmt `unreadable` entgegen; Export/Warteschlange behandeln
+   `NamedEpisodes` wie `Episodes` und schreiben getippte Titel in die NFO-Staffel.
+5. UI: `TitleTable` zeigt nicht lesbare Titel ausgegraut mit Grund; `MatchTable` zeigt sie
+   ohne Dropdown, bietet Episodennummer/-titel- und Extra-Namensfelder sowie
+   „Episode (Nummer von Hand)“; neue Komponente `ManualMedia` („Nicht gefunden? Serie oder
+   Film von Hand benennen“) auf der Zuordnungsseite (Auswahl mit `provider: "manual"`,
+   ohne Metadaten/NFO; Staffeln 0–30 wählbar).
 
 ## Tests
 
-- `tests/metadata_wikidata.rs` (Fixture `tests/fixtures/wikidata/` aus echter
-  Antwort gekürzt; bei „Aliens of London“ wurde das deutsche Label entfernt, um den
-  Fallback zu prüfen).
-
-## Erkenntnisse für Folge-Agenten
-
-- Wikidata-SPARQL (`query.wikidata.org`) braucht einen aussagekräftigen User-Agent und
-  antwortet bei vielen Anfragen kurz mit HTTP 429 (HTML-Seite). `HttpClient` behandelt
-  das wie andere Ratenlimits; der Plattencache (7 Tage) verhindert Wiederholungen.
-- Eine Abfrage liefert pro Episode mehrere Zeilen (mehrere Staffel-Zuordnungen); doppelte
-  Positionen werden beim Einlesen entfernt.
-- Serien ohne Label in der Zielsprache (z. B. Friends auf Deutsch) bekommen den Titel des
-  Wikipedia-Artikels ohne Klammerzusatz („Lost (Fernsehserie)“ → „Lost“).
-- Wikipedia-Artikelauszüge für deutsche Beschreibungen wurden verworfen: die
-  MediaWiki-API drosselt geteilte IPs schnell, und Episodenbeschreibungen fehlen dort meist.
-- Live geprüft (2026-12-01): Doctor Who (TVmaze 210) S01 → „Das Ende der Welt“,
-  „Die rastlosen Toten“, „Aliens in London“; Breaking Bad S01 vollständig deutsch.
-- In der Linux-Cloud-Umgebung lassen sich `src-tauri` und FFmpeg-Tests nicht ausführen
-  (GTK fehlt, kein Sidecar, kein `cmd`); `cargo test -p plattenbau-core` ohne diese
-  Tests ist grün. Vollständige Suite unter Windows laufen lassen.
+- `tests/unreadable_titles.rs`: Analyse (Datei beschädigt, Kopierschutz, Lesefehler),
+  Platzhalter in der Zuordnung, Film-Plan, Nummerierung ohne Episodenliste, Startepisode,
+  Dateiname mit eigenem Titel, kein Export nicht lesbarer Titel, NFO-Titel, JSON-Form.
+- `tests/ui/planManual.test.ts`, `tests/ui/MatchTableManual.svelte.test.ts`,
+  `tests/ui/TitleTableUnreadable.svelte.test.ts`, `tests/ui/ManualMedia.test.ts`.
+- Bestehende Tests unverändert.
 
 ## Manuelles Prüfprotokoll
 
-1. Einstellungen: kein TMDB-Schlüssel, Metadatensprache `de-DE`.
-2. „Doctor Who“ suchen, TVmaze-Treffer wählen → Staffel 1 zeigt deutsche Episodentitel.
-3. Metadatensprache `en-US` → englische Titel, keine Wikidata-Anfrage.
+1. Ordner mit `Folge 01.mkv` … `Folge 05.mkv` anlegen, `Folge 04.mkv` durch eine
+   Textdatei ersetzen, einlesen: Zeile 04 ausgegraut, „Nicht lesbar“ + „Die Datei ist
+   beschädigt …“, Checkbox gesperrt.
+2. Zuordnung: Serie wählen → Titel 05 ist S01E05, Zeile 04 ausgegraut ohne Dropdown,
+   Dateispalte „wird nicht exportiert“.
+3. Episodentitel eintippen → Dateiname in der Vorschau ändert sich; nach dem Export steht
+   der Titel auch in der `.nfo`.
+4. „Nicht gefunden? … von Hand benennen“ → Serie „Meine Serie“, 1999 → Titel werden
+   S01E01… nummeriert; Pfad `Serien/Meine Serie (1999)/Season 01/…`.
+
+## Erkenntnisse für Folge-Agenten
+
+- Neue Felder an `PlanItem`, `ArchiveItem` oder `ItemEpisode` würden die Struct-Literale in
+  bestehenden Tests brechen; deshalb laufen eigener Titel und „nicht lesbar“ über neue
+  `Assignment`-Varianten und der NFO-Titel über eine angepasste `Season`-Kopie.
+- Überall, wo bisher `assignment != Ignore` geprüft wurde, gilt jetzt
+  `assignment.is_exported()`; Episodeninhalt immer über `assignment.episodes()` lesen.
+- Nicht lesbare Titel am Anfang oder Ende einer Disc belegen bewusst keinen Episodenplatz
+  (könnten Menüs/Extras sein); der Nutzer korrigiert über „Erste Episode“ oder die
+  Nummernfelder.

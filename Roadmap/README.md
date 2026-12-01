@@ -18,7 +18,7 @@ Plattenbau ist ein Windows-Desktopprogramm (Rust + Tauri), mit dem eine private 
 
 ## Aktueller Status
 
-Stand: 2026-12-01 – **Roadmap abgeschlossen**: alle 18 Tasks erledigt (Nachträge: Task_17 CSS-Entschlüsselung, Task_18 deutsche Titel über Wikidata). Offene manuelle Prüfungen siehe „Auffälligkeiten & Details“.
+Stand: 2026-12-01 – **Roadmap abgeschlossen**: alle 19 Tasks erledigt (Nachträge: Task_17 CSS-Entschlüsselung, Task_18 nicht lesbare Titel & manuelle Benennung, Task_19 deutsche Titel über Wikidata). Offene manuelle Prüfungen siehe „Auffälligkeiten & Details“.
 
 | Task | Titel | Status |
 |---|---|---|
@@ -39,7 +39,8 @@ Stand: 2026-12-01 – **Roadmap abgeschlossen**: alle 18 Tasks erledigt (Nachtr�
 | 15 | Einstellungen & Abschluss-Komfort | erledigt |
 | 16 | Windows-Installer | erledigt |
 | 17 | Kopierschutz (CSS) entschlüsseln | erledigt |
-| 18 | Lokalisierte Titel ohne API-Schlüssel (Wikidata) | erledigt |
+| 18 | Nicht lesbare Titel & manuelle Benennung | erledigt |
+| 19 | Lokalisierte Titel ohne API-Schlüssel (Wikidata) | erledigt |
 
 Status ist `offen`, `läuft` (Datei trägt das Präfix `RUN_`) oder `erledigt` (Datei liegt in `Archiv/`). Die Tabelle wird beim Archivieren eines Tasks aktualisiert.
 
@@ -117,7 +118,7 @@ Globale Informationen, Architekturentscheidungen und Wissen, das für das gesamt
 **Aus Task_16:**
 - Installer per `npm run tauri build` (NSIS, pro Benutzer), Prüfung mit `scripts/verify-bundle.ps1`; Lizenzdateien unter `licenses/` im Installationsordner.
 
-**Aus Task_18:**
+**Aus Task_19:**
 - `metadata::WikidataLocalizer` (SPARQL, ohne Schlüssel) übersetzt englische TVmaze-Titel in die Metadatensprache; `MetadataService::with_localizer`. Zuordnung über den englischen Titel, weil Wikidata Staffeln teils anders zählt (Doctor Who 2005 = Staffel 27 ff.). Beschreibungen bleiben ohne TMDB Englisch. Episoden mit übersetztem Titel tragen `source` `…+wikidata`.
 
 ## Auffälligkeiten & Details

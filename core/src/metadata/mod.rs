@@ -1,7 +1,7 @@
 //! Metadata from online databases behind a provider-neutral model.
 //!
 //! Providers: TMDB (main), TVmaze and Fanart.tv (Task_06), Wikidata for
-//! localized titles without a key (Task_18). All are free;
+//! localized titles without a key (Task_19). All are free;
 //! paid sources may be added as further [`MetadataProvider`] implementations.
 
 mod fanart;

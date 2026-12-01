@@ -2,8 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::metadata::Episode;
-use crate::source::Title;
+use crate::metadata::{Episode, Season};
+use crate::source::{Title, UnreadableTitle};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,12 +22,42 @@ pub enum Assignment {
         season: u32,
         numbers: Vec<u32>,
     },
+    /// Like `Episodes`, but with a title typed by the user (overrides the metadata).
+    NamedEpisodes {
+        season: u32,
+        numbers: Vec<u32>,
+        title: String,
+    },
     Extra {
         extra: ExtraKind,
         name: String,
     },
     Movie,
     Ignore,
+    /// The title could not be read; it is shown greyed out and never exported.
+    Unreadable {
+        reason: String,
+    },
+}
+
+impl Assignment {
+    /// Season, episode numbers and the custom title (if typed by the user).
+    pub fn episodes(&self) -> Option<(u32, &[u32], Option<&str>)> {
+        match self {
+            Assignment::Episodes { season, numbers } => Some((*season, numbers, None)),
+            Assignment::NamedEpisodes {
+                season,
+                numbers,
+                title,
+            } => Some((*season, numbers, Some(title.as_str()))),
+            _ => None,
+        }
+    }
+
+    /// Does this item produce a file?
+    pub fn is_exported(&self) -> bool {
+        !matches!(self, Assignment::Ignore | Assignment::Unreadable { .. })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -79,9 +109,15 @@ pub const CONFIDENT: f64 = 0.7;
 
 /// First episode number on disc `disc`, assuming every disc carries as many
 /// episodes as this one has selected titles.
+/// `season_len` 0 = unknown (no episode list): no upper bound.
 pub fn estimate_start_episode(titles: &[Title], disc: u32, season_len: u32) -> u32 {
     let per_disc = titles.iter().filter(|t| t.selected).count().max(1) as u32;
-    (disc.saturating_sub(1) * per_disc + 1).clamp(1, season_len.max(1))
+    let start = disc.saturating_sub(1) * per_disc + 1;
+    if season_len == 0 {
+        start.max(1)
+    } else {
+        start.clamp(1, season_len)
+    }
 }
 
 fn tolerance(expected: f64, rules: &MatchRules) -> f64 {
@@ -117,6 +153,35 @@ pub fn propose_series(
     start_episode: u32,
     rules: &MatchRules,
 ) -> MatchPlan {
+    propose_series_with_unreadable(titles, &[], episodes, season, start_episode, rules)
+}
+
+/// Item shown for a title that could not be read.
+fn unreadable_item(u: &UnreadableTitle) -> PlanItem {
+    PlanItem {
+        title_number: u.number,
+        part: None,
+        range: None,
+        duration_secs: 0.0,
+        assignment: Assignment::Unreadable {
+            reason: u.reason.clone(),
+        },
+        confidence: 1.0,
+        deviation_secs: None,
+    }
+}
+
+/// Like [`propose_series`]; unreadable titles appear in the plan (title order) and,
+/// when they lie between two selected titles, keep one episode slot free so the
+/// numbering of the following titles stays right.
+pub fn propose_series_with_unreadable(
+    titles: &[Title],
+    unreadable: &[UnreadableTitle],
+    episodes: &[Episode],
+    season: u32,
+    start_episode: u32,
+    rules: &MatchRules,
+) -> MatchPlan {
     let mut eps: Vec<&Episode> = episodes.iter().filter(|e| e.season == season).collect();
     eps.sort_by_key(|e| e.number);
     let known: Vec<f64> = eps
@@ -137,9 +202,43 @@ pub fn propose_series(
         .unwrap_or(eps.len());
     let mut items = Vec::new();
     let mut extra_no = 0;
+    // No episode list at all (named by hand): number sequentially from the start episode.
+    let mut next_manual = start_episode.max(1);
 
-    for t in titles.iter().filter(|t| t.selected) {
+    let selected: Vec<&Title> = titles.iter().filter(|t| t.selected).collect();
+    let first_sel = selected.iter().map(|t| t.number).min();
+    let last_sel = selected.iter().map(|t| t.number).max();
+    let mut pending: Vec<&UnreadableTitle> = unreadable.iter().collect();
+    pending.sort_by_key(|u| u.number);
+    let mut pending = pending.into_iter().peekable();
+
+    for t in selected.iter().copied() {
+        while let Some(u) = pending.next_if(|u| u.number < t.number) {
+            items.push(unreadable_item(u));
+            let inside =
+                first_sel.is_some_and(|f| u.number > f) && last_sel.is_some_and(|l| u.number < l);
+            if inside {
+                cursor += 1;
+                next_manual += 1;
+            }
+        }
         let dur = t.duration_secs;
+        if eps.is_empty() {
+            items.push(PlanItem {
+                title_number: t.number,
+                part: None,
+                range: None,
+                duration_secs: dur,
+                assignment: Assignment::Episodes {
+                    season,
+                    numbers: vec![next_manual],
+                },
+                confidence: 0.5,
+                deviation_secs: None,
+            });
+            next_manual += 1;
+            continue;
+        }
         let Some(first) = eps.get(cursor) else {
             extra_no += 1;
             items.push(PlanItem {
@@ -268,7 +367,48 @@ pub fn propose_series(
             }
         }
     }
+    items.extend(pending.map(unreadable_item));
     MatchPlan { items }
+}
+
+/// Copy of `season` whose episode titles are replaced by the titles typed by the user
+/// (for NFO files); unknown episode numbers are added.
+pub fn season_with_custom_titles(plan: &MatchPlan, season: &Season) -> Season {
+    let mut out = season.clone();
+    for item in &plan.items {
+        let Assignment::NamedEpisodes {
+            season: s,
+            numbers,
+            title,
+        } = &item.assignment
+        else {
+            continue;
+        };
+        if title.trim().is_empty() {
+            continue;
+        }
+        for n in numbers {
+            match out
+                .episodes
+                .iter_mut()
+                .find(|e| e.season == *s && e.number == *n)
+            {
+                Some(e) => e.title = title.trim().to_string(),
+                None => out.episodes.push(Episode {
+                    season: *s,
+                    number: *n,
+                    title: title.trim().to_string(),
+                    overview: String::new(),
+                    air_date: None,
+                    runtime_mins: None,
+                    still: None,
+                    source: "manuell".into(),
+                }),
+            }
+        }
+    }
+    out.episodes.sort_by_key(|e| (e.season, e.number));
+    out
 }
 
 /// Movie disc: the longest selected title is the movie, other selected titles are extras.
@@ -302,6 +442,17 @@ pub fn propose_movie(titles: &[Title]) -> MatchPlan {
     MatchPlan { items }
 }
 
+/// Like [`propose_movie`]; unreadable titles are inserted in title order.
+pub fn propose_movie_with_unreadable(
+    titles: &[Title],
+    unreadable: &[UnreadableTitle],
+) -> MatchPlan {
+    let mut plan = propose_movie(titles);
+    plan.items.extend(unreadable.iter().map(unreadable_item));
+    plan.items.sort_by_key(|i| (i.title_number, i.part));
+    plan
+}
+
 /// Export jobs for every item that is not ignored; `output_for` decides the file path.
 pub fn jobs_from_plan(
     plan: &MatchPlan,
@@ -310,7 +461,7 @@ pub fn jobs_from_plan(
 ) -> Vec<crate::export::ExportJob> {
     plan.items
         .iter()
-        .filter(|i| i.assignment != Assignment::Ignore)
+        .filter(|i| i.assignment.is_exported())
         .filter_map(|i| {
             let title = titles.iter().find(|t| t.number == i.title_number)?;
             Some(crate::export::ExportJob {

@@ -194,17 +194,25 @@ pub fn item_path(
             &sanitize_file_name(name),
             ext,
         )),
-        (Assignment::Episodes { season, numbers }, MediaRef::Series { title, year }) => {
-            let titles: Vec<&str> = numbers
-                .iter()
-                .filter_map(|n| {
-                    episodes
-                        .iter()
-                        .find(|e| e.season == *season && e.number == *n)
-                })
-                .map(|e| e.title.as_str())
-                .filter(|t| !t.is_empty())
-                .collect();
+        (Assignment::Unreadable { .. }, _) => None,
+        (
+            a @ (Assignment::Episodes { .. } | Assignment::NamedEpisodes { .. }),
+            MediaRef::Series { title, year },
+        ) => {
+            let (season, numbers, custom) = a.episodes()?;
+            let titles: Vec<&str> = match custom.map(str::trim).filter(|c| !c.is_empty()) {
+                Some(c) => vec![c],
+                None => numbers
+                    .iter()
+                    .filter_map(|n| {
+                        episodes
+                            .iter()
+                            .find(|e| e.season == season && e.number == *n)
+                    })
+                    .map(|e| e.title.as_str())
+                    .filter(|t| !t.is_empty())
+                    .collect(),
+            };
             let ep_title = sanitize_file_name(&titles.join(" & "));
             let ep_title = if titles.is_empty() {
                 String::new()
@@ -215,7 +223,7 @@ pub fn item_path(
                 &cfg.series_template,
                 title,
                 *year,
-                *season,
+                season,
                 numbers,
                 &ep_title,
             );

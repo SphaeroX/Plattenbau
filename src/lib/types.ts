@@ -78,6 +78,16 @@ export interface SourceAnalysis {
   path: string;
   titles: Title[];
   warnings: string[];
+  /** Titles/files that could not be read (shown greyed out with the reason). */
+  unreadable?: UnreadableTitle[];
+}
+
+/** Mirrors `plattenbau_core::source::UnreadableTitle`. */
+export interface UnreadableTitle {
+  number: number;
+  /** `Titel N` or the file name. */
+  name: string;
+  reason: string;
 }
 
 /** Payload of the `export-progress` event. */
@@ -254,9 +264,13 @@ export type ExtraKind = "featurette" | "behindTheScenes" | "trailer" | "other";
 /** Mirrors `plattenbau_core::matching::Assignment`. */
 export type Assignment =
   | { kind: "episodes"; season: number; numbers: number[] }
+  /** Episode(s) with a title typed by the user. */
+  | { kind: "namedEpisodes"; season: number; numbers: number[]; title: string }
   | { kind: "extra"; extra: ExtraKind; name: string }
   | { kind: "movie" }
-  | { kind: "ignore" };
+  | { kind: "ignore" }
+  /** The title could not be read – greyed out, never exported. */
+  | { kind: "unreadable"; reason: string };
 
 export interface PlanItem {
   titleNumber: number;
