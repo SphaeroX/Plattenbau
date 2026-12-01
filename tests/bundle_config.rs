@@ -172,3 +172,66 @@ fn diagnostics_script_collects_facts_without_decrypting() {
         assert!(DIAG.contains(needle), "{needle} fehlt");
     }
 }
+
+const FETCH_SCRIPTS: [(&str, &str); 2] = [
+    ("fetch-ffmpeg.ps1", FETCH),
+    ("fetch-bluray.ps1", FETCH_BLURAY),
+];
+
+fn workflows() -> [(&'static str, &'static str); 2] {
+    [
+        ("ci.yml", include_str!("../.github/workflows/ci.yml")),
+        (
+            "release.yml",
+            include_str!("../.github/workflows/release.yml"),
+        ),
+    ]
+}
+
+/// tauri-build refuses to compile when a bundle resource is missing, so every
+/// file below `binaries/` needs a fetch script that both workflows really run.
+#[test]
+fn workflows_fetch_every_bundled_binary() {
+    for key in resources().keys().filter(|k| k.starts_with("binaries/")) {
+        let file = key.trim_start_matches("binaries/");
+        let (script, _) = FETCH_SCRIPTS
+            .iter()
+            .find(|(_, text)| text.contains(file))
+            .unwrap_or_else(|| panic!("kein Fetch-Skript legt {file} ab"));
+        for (name, workflow) in workflows() {
+            assert!(
+                workflow.contains(&format!("run: ./scripts/{script}")),
+                "{name} führt {script} nicht aus, {file} fehlt dann im Build"
+            );
+        }
+    }
+}
+
+#[test]
+fn workflow_cache_key_covers_every_fetch_script() {
+    for (name, workflow) in workflows() {
+        let key = workflow
+            .lines()
+            .find(|l| l.trim_start().starts_with("key:"))
+            .unwrap_or_else(|| panic!("{name} hat keinen Cache-Schlüssel"));
+        for (script, _) in FETCH_SCRIPTS {
+            assert!(
+                key.contains(script),
+                "{name}: Cache-Schlüssel ignoriert {script}"
+            );
+        }
+    }
+}
+
+/// GitHub's pwsh wrapper ends a step with the last native exit code. The load
+/// check with `aacs_info.exe` is informational and must not fail the step.
+#[test]
+fn bluray_fetch_script_does_not_leak_the_load_check_exit_code() {
+    let call = FETCH_BLURAY
+        .find("& $info.FullName")
+        .expect("Ladeprüfung mit aacs_info.exe fehlt");
+    assert!(
+        FETCH_BLURAY[call..].contains("$global:LASTEXITCODE = 0"),
+        "Exitcode der Ladeprüfung wird nicht zurückgesetzt"
+    );
+}

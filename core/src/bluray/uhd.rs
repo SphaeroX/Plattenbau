@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 pub use super::inspect;
 use super::makemkv::RobotEvent;
-use super::{UNIT_KEY_FILE, keydb};
+use super::{AacsGeneration, CONTENT_CERT_FILE, UNIT_KEY_FILE, keydb};
 
 /// HDR format found in the video stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,15 +49,26 @@ pub struct UhdInfo {
 /// Markers: MKB generation ≥ 0x40, `AACS/Content000.cer`, or a Unit Key file
 /// whose size is a plausible multiple of the 64-byte AACS 2 record. `BDMV`
 /// must exist in every case.
+///
+/// A real MKB and a real content certificate name the AACS generation and
+/// decide alone: every AACS disc has `Content000.cer`, and normal Blu-rays
+/// reach MKB versions far above 0x40. The markers above only count for trees
+/// without such a head.
 pub fn is_uhd(root: &Path) -> bool {
     let info = inspect(root);
     if !info.has_bdmv {
         return false;
     }
+    if let Some(generation) = super::mkb_header(root)
+        .and_then(|h| h.generation)
+        .or_else(|| super::content_cert_generation(root))
+    {
+        return generation == AacsGeneration::Aacs2;
+    }
     if info.mkb_version.is_some_and(|v| v >= 0x40) {
         return true;
     }
-    if root.join("AACS/Content000.cer").is_file() {
+    if root.join(CONTENT_CERT_FILE).is_file() {
         return true;
     }
     std::fs::metadata(root.join(UNIT_KEY_FILE))
@@ -89,6 +100,18 @@ pub fn inspect_with(root: &Path, keydb_path: Option<&Path>) -> Option<UhdInfo> {
         libredrive: LibreDriveState::Unknown,
         hdr: None,
     })
+}
+
+/// [`inspect_with`], with the KEYDB found the way libaacs finds it: the
+/// override, then `%APPDATA%\aacs`, then `%ProgramData%\aacs`.
+pub fn inspect_resolved(
+    root: &Path,
+    keydb_override: Option<&Path>,
+    appdata: Option<&Path>,
+    programdata: Option<&Path>,
+) -> Option<UhdInfo> {
+    let path = keydb::resolve_keydb_path(keydb_override, appdata, programdata);
+    inspect_with(root, path.as_deref())
 }
 
 /// HDR from ffprobe `color_transfer` plus side-data text.

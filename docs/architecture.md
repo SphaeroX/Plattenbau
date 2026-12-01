@@ -14,7 +14,7 @@
 ## Architektur
 
 - **Core-Library** (`plattenbau-core`): gesamte Fachlogik – Quellanalyse, Metadaten-Provider, Episodenzuordnung, Benennung, NFO, Befehlsaufbau für FFmpeg, Warteschlange. Keine Abhängigkeit zu Tauri.
-- **Tauri-App** (`src-tauri/`): dünne Schicht aus Commands und Events, die den Core aufruft. Keine Fachlogik.
+- **Tauri-App** (`src-tauri/`): dünne Schicht aus Commands und Events, die den Core aufruft. Keine Fachlogik. Commands, die Prozesse starten, Dateien durchsuchen oder das Netz nutzen (`ffmpeg_status`, `bluray_status`, `bluray_diagnostics`, `bluray_keydb_update`, Analyse, Export), sind `async` und lagern die Arbeit in einen Blocking-Task aus (`blocking`/`spawn_blocking`). Tauri führt Commands ohne `async` auf dem Haupt-Thread aus, das Fenster friert sonst ein; `tests/tauri_commands.rs` prüft das.
 - **Frontend** (`src/`): Svelte-Oberfläche, spricht nur über Tauri-Commands/Events mit dem Kern.
 - **Grenzen hinter Traits:** externe Prozesse (FFmpeg), HTTP (Metadaten-Provider), Laufwerke/Windows-APIs, Dateisystem-Abfragen (freier Speicher). Grund: Tests laufen ohne Internet, Laufwerk und echte FFmpeg-Seiteneffekte.
 - **Reine Funktionen bevorzugen** für Befehlsaufbau, Parser, Zuordnung und Benennung – dort liegt das meiste Risiko, und so ist es direkt testbar.

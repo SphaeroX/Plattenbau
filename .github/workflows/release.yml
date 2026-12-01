@@ -30,17 +30,23 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: FFmpeg-Cache
+      # tauri.conf.json bündelt alles aus src-tauri/binaries; fehlt eine Datei, bricht der Build ab.
+      - name: Sidecar-Cache (FFmpeg, libdvdcss, libaacs, libbdplus)
         id: ffmpeg-cache
         uses: actions/cache@v4
         with:
           path: src-tauri/binaries
-          key: ffmpeg-${{ hashFiles('scripts/fetch-ffmpeg.ps1') }}
+          key: sidecar-${{ hashFiles('scripts/fetch-ffmpeg.ps1', 'scripts/fetch-bluray.ps1') }}
 
-      - name: FFmpeg holen
+      - name: FFmpeg und libdvdcss holen
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: ./scripts/fetch-ffmpeg.ps1
+
+      - name: libaacs und libbdplus holen
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: ./scripts/fetch-bluray.ps1
 
       - run: npm ci
 
@@ -65,7 +71,7 @@ jobs:
 
             **Installation:** `Plattenbau_*_x64-setup.exe` herunterladen und ausführen. Windows SmartScreen kann warnen, weil der Installer nicht signiert ist: „Weitere Informationen → Trotzdem ausführen“.
 
-            Enthält FFmpeg (gyan.dev, GPL v3) und libdvdcss (GPL v2+, mitgelieferte DLL). CSS-geschützte DVDs werden entschlüsselt. This product uses the TMDB API but is not endorsed or certified by TMDB.
+            Enthält FFmpeg (gyan.dev, GPL v3), libdvdcss (GPL v2+) sowie libaacs und libbdplus (LGPL v2.1+) als mitgelieferte DLLs. CSS-geschützte DVDs werden entschlüsselt; Blu-rays brauchen zusätzlich eine Schlüsseldatenbank (KEYDB). This product uses the TMDB API but is not endorsed or certified by TMDB.
           releaseDraft: false
           prerelease: false
 

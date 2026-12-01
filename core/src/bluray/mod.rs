@@ -31,6 +31,7 @@ pub const STREAM_DIR: &str = "BDMV/STREAM";
 pub const AACS_DIR: &str = "AACS";
 pub const MKB_FILE: &str = "AACS/MKB_RO.inf";
 pub const UNIT_KEY_FILE: &str = "AACS/Unit_Key_RO.inf";
+pub const CONTENT_CERT_FILE: &str = "AACS/Content000.cer";
 pub const BDSVM_DIR: &str = "BDSVM";
 pub const DISC_INF: &str = "disc.inf";
 
@@ -92,11 +93,77 @@ fn has_svm(root: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn mkb_version(root: &Path) -> Option<u16> {
-    let mut head = [0u8; 4];
+/// AACS generation a file on the disc belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AacsGeneration {
+    /// AACS 1: every normal Blu-ray.
+    Aacs1,
+    /// AACS 2.x: UHD Blu-ray.
+    Aacs2,
+}
+
+/// Head of `AACS/MKB_RO.inf`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MkbHeader {
+    pub version: u16,
+    /// `None` when the file does not start with a Type-and-Version record.
+    pub generation: Option<AacsGeneration>,
+}
+
+/// First record of a real MKB: record type 0x10, record length 12.
+const MKB_TYPE_AND_VERSION: [u8; 4] = [0x10, 0x00, 0x00, 0x0C];
+/// MKB types of AACS 2.0/2.1 (category C); everything else is AACS 1.
+const MKB_TYPES_AACS2: [u32; 2] = [0x4814_1003, 0x4815_1003];
+
+/// Read the MKB head. A real file starts with the Type-and-Version record
+/// (MKB type at byte 4, version at byte 8, as in libaacs `mkb.c`). Anything
+/// else is read as a bare 4-byte version without a known generation.
+pub fn mkb_header(root: &Path) -> Option<MkbHeader> {
+    let mut head = [0u8; 12];
     let mut f = File::open(root.join(MKB_FILE)).ok()?;
-    f.read_exact(&mut head).ok()?;
-    Some(u16::from_be_bytes([head[2], head[3]]))
+    let mut filled = 0;
+    while filled < head.len() {
+        match f.read(&mut head[filled..]) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => filled += n,
+        }
+    }
+    if filled == head.len() && head[..4] == MKB_TYPE_AND_VERSION {
+        let kind = u32::from_be_bytes([head[4], head[5], head[6], head[7]]);
+        let version = u32::from_be_bytes([head[8], head[9], head[10], head[11]]);
+        return Some(MkbHeader {
+            version: u16::try_from(version).unwrap_or(u16::MAX),
+            generation: Some(if MKB_TYPES_AACS2.contains(&kind) {
+                AacsGeneration::Aacs2
+            } else {
+                AacsGeneration::Aacs1
+            }),
+        });
+    }
+    (filled >= 4).then(|| MkbHeader {
+        version: u16::from_be_bytes([head[2], head[3]]),
+        generation: None,
+    })
+}
+
+fn mkb_version(root: &Path) -> Option<u16> {
+    mkb_header(root).map(|h| h.version)
+}
+
+/// Generation named by the content certificate `AACS/Content000.cer`. Every
+/// AACS disc has one; its first byte is the certificate type (0x00 = AACS 1,
+/// 0x10 = AACS 2). `None` without a file or with an unknown type.
+pub fn content_cert_generation(root: &Path) -> Option<AacsGeneration> {
+    let mut kind = [0u8; 1];
+    File::open(root.join(CONTENT_CERT_FILE))
+        .ok()?
+        .read_exact(&mut kind)
+        .ok()?;
+    match kind[0] {
+        0x00 => Some(AacsGeneration::Aacs1),
+        0x10 => Some(AacsGeneration::Aacs2),
+        _ => None,
+    }
 }
 
 /// SHA-1 over `AACS/Unit_Key_RO.inf`.

@@ -1,8 +1,21 @@
 //! Minimal read-only parser for `BDMV/PLAYLIST/*.mpls`.
 //!
-//! Only the main path is evaluated: clip ids, times, angles and the STN stream
-//! table. Sub-paths and extension data are skipped. The format is public;
-//! libbluray (`mpls_parse.c`, LGPL) documents the layout.
+//! Only the main path is evaluated: clip ids, times, angles and the primary
+//! streams of the STN table. Sub-paths, secondary streams and extension data
+//! are skipped. The format is public; the layout follows libbluray
+//! (`mpls_parse.c`, LGPL):
+//!
+//! ```text
+//! header        "MPLS" + version, PlayList / PlayListMark / ExtensionData offsets
+//! PlayList      u32 length, u16 reserved, u16 playitems, u16 subpaths, playitems
+//! PlayItem      u16 length, clip (5), codec (4), flags (u16), STC id, IN, OUT,
+//!               UO mask (8), random access, still mode, still time (u16),
+//!               [angle count, angle flags, (clip, codec, STC id) per extra angle],
+//!               STN table
+//! STN table     u16 length, u16 reserved, 7 stream counts, 5 reserved, streams
+//! stream        u8 length + stream_entry, u8 length + stream_attributes
+//! PlayListMark  u32 length, u16 count, 14 bytes per mark
+//! ```
 //!
 //! Times are 45,000 ticks per second. Stream data read here is provisional and
 //! gets replaced by the ffprobe result once a title is really opened.
@@ -13,6 +26,17 @@ use serde::Serialize;
 pub const TICKS_PER_SEC: f64 = 45_000.0;
 pub const MAX_PLAYITEMS: usize = 1000;
 pub const MAX_STREAMS: usize = 100;
+
+/// 0100 = early discs, 0200 = Blu-ray, 0300 = UHD; same layout for what is read here.
+const VERSIONS: [&[u8; 4]; 3] = [b"0100", b"0200", b"0300"];
+/// Signature, version and the three section offsets.
+const HEADER_LEN: usize = 20;
+/// Fixed part of one PlayListMark entry.
+const MARK_LEN: usize = 14;
+/// Each extra angle: clip (5), codec (4), STC id (1).
+const ANGLE_LEN: usize = 10;
+/// Mark type of a chapter entry (2 = link point).
+const MARK_ENTRY: u8 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MplsError {
@@ -76,6 +100,7 @@ pub struct PlayItem {
 #[serde(rename_all = "camelCase")]
 pub struct Mark {
     pub kind: u8,
+    /// Seconds from the start of the playlist.
     pub secs: f64,
 }
 
@@ -89,16 +114,20 @@ pub struct Mpls {
 impl Mpls {
     /// Sum of all playitem lengths (guards against negative ranges).
     pub fn duration_secs(&self) -> f64 {
-        self.playitems
-            .iter()
-            .map(|p| (p.out_secs - p.in_secs).max(0.0))
-            .sum()
+        self.playitems.iter().map(item_secs).sum()
     }
 
     /// Chapter starts (mark type 1) in ascending order, in seconds.
     pub fn chapter_secs(&self) -> impl Iterator<Item = f64> + '_ {
-        self.marks.iter().filter(|m| m.kind == 1).map(|m| m.secs)
+        self.marks
+            .iter()
+            .filter(|m| m.kind == MARK_ENTRY)
+            .map(|m| m.secs)
     }
+}
+
+fn item_secs(p: &PlayItem) -> f64 {
+    (p.out_secs - p.in_secs).max(0.0)
 }
 
 struct Cur<'a> {
@@ -139,68 +168,96 @@ impl<'a> Cur<'a> {
         self.take(n).map(|_| ())
     }
 
-    fn secs(&mut self) -> Result<f64, MplsError> {
-        Ok(f64::from(self.u32()?) / TICKS_PER_SEC)
+    fn remaining(&self) -> usize {
+        self.b.len() - self.p
     }
 }
 
-fn stream_kind(t: u8) -> StreamKind {
-    match t {
-        0x01..=0x02 | 0x1B | 0xEA => StreamKind::Video,
-        0x80..=0x8A => StreamKind::Audio,
+/// Kind of a stream from the coding type of its attribute block.
+fn stream_kind(coding: u8) -> StreamKind {
+    match coding {
+        // MPEG-1/2, AVC, MVC, HEVC, VC-1
+        0x01 | 0x02 | 0x1B | 0x20 | 0x24 | 0xEA => StreamKind::Video,
+        // MPEG audio, LPCM, AC-3, DTS, TrueHD, E-AC-3, DTS-HD, secondary audio
+        0x03 | 0x04 | 0x80..=0x86 | 0xA1 | 0xA2 => StreamKind::Audio,
+        // Presentation graphics and text subtitles
         0x90 | 0x92 => StreamKind::Subtitle,
+        // Interactive graphics (menus)
         0x91 => StreamKind::Graphics,
         other => StreamKind::Other(other),
     }
 }
 
-/// Normalize the 3 language bytes of a stream coding entry.
-fn lang_of(kind: &StreamKind, coding: &[u8]) -> String {
-    if !matches!(
-        kind,
-        StreamKind::Audio | StreamKind::Subtitle | StreamKind::Graphics
-    ) {
-        return "und".into();
-    }
-    let raw = coding.get(1..4).unwrap_or_default();
-    if raw.len() == 3 && raw.iter().all(|b| b.is_ascii_alphabetic() || *b == b' ') {
-        let s: String = raw
-            .iter()
-            .map(|b| b.to_ascii_lowercase() as char)
-            .filter(|c| *c != ' ')
-            .collect();
-        if s.len() == 3 {
-            return s;
-        }
+/// Normalize three language bytes; anything else is `und`.
+fn lang_of(raw: Option<&[u8]>) -> String {
+    if let Some(raw) = raw
+        && raw.len() == 3
+        && raw.iter().all(u8::is_ascii_alphabetic)
+    {
+        return raw.iter().map(|b| b.to_ascii_lowercase() as char).collect();
     }
     "und".into()
 }
 
-fn parse_streams(cur: &mut Cur) -> Result<Vec<StreamEntry>, MplsError> {
-    let block_len = cur.u16()? as usize;
-    let block = cur.take(block_len)?;
-    let mut inner = Cur::new(block, 0)?;
-    let counts = inner.take(6)?;
-    let total: usize = counts.iter().map(|c| *c as usize).sum();
-    if total > MAX_STREAMS {
-        return Err(MplsError::Limits);
-    }
-    let mut streams = Vec::with_capacity(total);
+/// One stream: `stream_entry` (PID) followed by `stream_attributes` (coding
+/// type and language), each with its own length byte.
+fn parse_stream(cur: &mut Cur) -> Result<StreamEntry, MplsError> {
+    let entry_len = cur.u8()? as usize;
+    let entry = cur.take(entry_len)?;
+    // The PID closes the address part: after the type byte (type 1), after
+    // sub-path and sub-clip id (type 2) or after the sub-path id (types 3, 4).
+    let pid_at = match entry.first() {
+        Some(1) => 1,
+        Some(2) => 3,
+        Some(3 | 4) => 2,
+        _ => return Err(MplsError::Invalid("unbekannter Stream-Typ".into())),
+    };
+    let pid = entry
+        .get(pid_at..pid_at + 2)
+        .map(|b| u16::from_be_bytes([b[0], b[1]]))
+        .ok_or(MplsError::Truncated)?;
+
+    let attr_len = cur.u8()? as usize;
+    let attr = cur.take(attr_len)?;
+    let coding = *attr.first().ok_or(MplsError::Truncated)?;
+    let kind = stream_kind(coding);
+    let lang = match (&kind, coding) {
+        // Audio: format/rate byte first. Text subtitles: character code first.
+        (StreamKind::Audio, _) | (_, 0x92) => lang_of(attr.get(2..5)),
+        (StreamKind::Subtitle | StreamKind::Graphics, _) => lang_of(attr.get(1..4)),
+        _ => "und".into(),
+    };
+    Ok(StreamEntry { kind, pid, lang })
+}
+
+/// Primary streams of one STN table, in table order: video, audio,
+/// subtitles (PG including picture-in-picture PG), menus (IG). Secondary
+/// audio and video follow in the file and are not read.
+///
+/// The list is provisional, so a damaged table yields what was read up to
+/// the damage instead of an error.
+fn parse_streams(stn: &[u8]) -> Vec<StreamEntry> {
+    let mut streams = Vec::new();
+    let Ok(mut cur) = Cur::new(stn, 0) else {
+        return streams;
+    };
+    // 2 reserved bytes, 7 counts, 5 reserved bytes.
+    let Ok(head) = cur.take(14) else {
+        return streams;
+    };
+    let (video, audio, pg, ig, pip_pg) = (head[2], head[3], head[4], head[5], head[8]);
+    let total = [video, audio, pg, pip_pg, ig]
+        .iter()
+        .map(|c| *c as usize)
+        .sum::<usize>()
+        .min(MAX_STREAMS);
     for _ in 0..total {
-        let len = inner.u8()? as usize;
-        if len < 4 {
-            return Err(MplsError::Invalid("Stream-Eintrag zu kurz".into()));
+        match parse_stream(&mut cur) {
+            Ok(s) => streams.push(s),
+            Err(_) => break,
         }
-        let entry = inner.take(len)?;
-        let kind = stream_kind(entry[0]);
-        let pid = u16::from_be_bytes([entry[1], entry[2]]) & 0x7FFF;
-        let coding = entry
-            .get(4..4 + entry[3] as usize)
-            .ok_or(MplsError::Truncated)?;
-        let lang = lang_of(&kind, coding);
-        streams.push(StreamEntry { kind, pid, lang });
     }
-    Ok(streams)
+    streams
 }
 
 fn parse_playitem(cur: &mut Cur) -> Result<PlayItem, MplsError> {
@@ -209,53 +266,49 @@ fn parse_playitem(cur: &mut Cur) -> Result<PlayItem, MplsError> {
     let mut c = Cur::new(body, 0)?;
     let clip = String::from_utf8_lossy(c.take(5)?).into_owned();
     let codec = String::from_utf8_lossy(c.take(4)?).into_owned();
-    let flags = c.u16()?;
+    // 11 reserved bits, is_multi_angle, 4 bits connection_condition.
+    let multi_angle = c.u16()? & 0x10 != 0;
     c.skip(1)?; // STC id
     let in_ticks = c.u32()?;
     let out_ticks = c.u32()?;
-    let in_secs = in_ticks as f64 / 45_000.0;
-    let out_secs = out_ticks as f64 / 45_000.0;
-    c.skip(8 + 1 + 1 + 2)?; // UO mask, random access, still mode/time
-    let angles = if flags & 0x10 != 0 {
-        let n = c.u8()?;
-        if n > 1 {
-            c.skip((n as usize - 1) * 6)?;
-        }
-        n.max(1)
+    c.skip(8 + 1 + 1 + 2)?; // UO mask, random access, still mode, still time
+    let angles = if multi_angle {
+        let n = c.u8()?.max(1);
+        c.skip(1)?; // is_different_audios, is_seamless_angle_change
+        c.skip((n as usize - 1) * ANGLE_LEN)?;
+        n
     } else {
         1
     };
-    if c.p + 2 <= body.len() {
-        let streams = parse_streams(&mut c)?;
-        return Ok(PlayItem {
-            clip_id: clip,
-            codec,
-            in_secs,
-            out_secs,
-            in_ticks,
-            out_ticks,
-            angles,
-            streams,
-        });
-    }
+    // The STN table has its own length; a playitem without one has no streams.
+    let streams = if c.remaining() >= 2 {
+        let stn_len = c.u16()? as usize;
+        let stn = &body[c.p..body.len().min(c.p + stn_len)];
+        parse_streams(stn)
+    } else {
+        Vec::new()
+    };
     Ok(PlayItem {
         clip_id: clip,
         codec,
-        in_secs,
-        out_secs,
+        in_secs: f64::from(in_ticks) / TICKS_PER_SEC,
+        out_secs: f64::from(out_ticks) / TICKS_PER_SEC,
         in_ticks,
         out_ticks,
         angles,
-        streams: Vec::new(),
+        streams,
     })
 }
 
-fn parse_marks(b: &[u8], at: u32) -> Result<Vec<Mark>, MplsError> {
+/// Marks carry a time stamp on the clip of their playitem. Turn it into
+/// seconds from the start of the playlist: the lengths of all playitems
+/// before it plus the distance from that playitem's IN time.
+fn parse_marks(b: &[u8], at: u32, playitems: &[PlayItem]) -> Result<Vec<Mark>, MplsError> {
     if at == 0 {
         return Ok(Vec::new());
     }
     let mut cur = Cur::new(b, at as usize)?;
-    let len = cur.u16()? as usize;
+    let len = cur.u32()? as usize;
     let block = cur.take(len)?;
     let mut inner = Cur::new(block, 0)?;
     let count = inner.u16()? as usize;
@@ -264,12 +317,20 @@ fn parse_marks(b: &[u8], at: u32) -> Result<Vec<Mark>, MplsError> {
     }
     let mut marks = Vec::with_capacity(count);
     for _ in 0..count {
-        inner.skip(1)?; // reserved
-        let kind = inner.u8()?;
-        inner.skip(2)?; // playitem reference
-        let secs = inner.secs()?;
-        inner.skip(2 + 4)?; // pid, duration
-        marks.push(Mark { kind, secs });
+        let entry = inner.take(MARK_LEN)?;
+        let kind = entry[1];
+        let item = u16::from_be_bytes([entry[2], entry[3]]) as usize;
+        let ticks = u32::from_be_bytes([entry[4], entry[5], entry[6], entry[7]]);
+        // A mark that points outside the playlist cannot be placed.
+        let Some(target) = playitems.get(item) else {
+            continue;
+        };
+        let before: f64 = playitems[..item].iter().map(item_secs).sum();
+        let within = (f64::from(ticks) - f64::from(target.in_ticks)) / TICKS_PER_SEC;
+        marks.push(Mark {
+            kind,
+            secs: before + within.clamp(0.0, item_secs(target)),
+        });
     }
     marks.sort_by(|a, b| a.secs.total_cmp(&b.secs));
     Ok(marks)
@@ -277,11 +338,14 @@ fn parse_marks(b: &[u8], at: u32) -> Result<Vec<Mark>, MplsError> {
 
 /// Parse a playlist. Every length is bounds-checked; nothing panics.
 pub fn parse_mpls(bytes: &[u8]) -> Result<Mpls, MplsError> {
-    if bytes.len() < 20 || &bytes[0..4] != b"MPLS" {
+    if bytes.len() < 8 || &bytes[0..4] != b"MPLS" {
         return Err(MplsError::Signature);
     }
-    if &bytes[4..8] != b"0200" {
+    if !VERSIONS.iter().any(|v| bytes[4..8] == v[..]) {
         return Err(MplsError::Version);
+    }
+    if bytes.len() < HEADER_LEN {
+        return Err(MplsError::Truncated);
     }
     let playlist_start = u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
     let mark_start = u32::from_be_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]);
@@ -303,6 +367,6 @@ pub fn parse_mpls(bytes: &[u8]) -> Result<Mpls, MplsError> {
     for _ in 0..count {
         playitems.push(parse_playitem(&mut c)?);
     }
-    let marks = parse_marks(bytes, mark_start)?;
+    let marks = parse_marks(bytes, mark_start, &playitems)?;
     Ok(Mpls { playitems, marks })
 }

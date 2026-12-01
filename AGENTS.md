@@ -31,6 +31,7 @@ npm run tauri dev                            # App im Dev-Modus starten
 npm run tauri build                          # Installer (NSIS) bauen
 powershell -ExecutionPolicy Bypass -File scripts/verify-bundle.ps1  # Installer prüfen
 powershell -ExecutionPolicy Bypass -File scripts/fetch-ffmpeg.ps1  # FFmpeg-Sidecar holen (einmalig)
+powershell -ExecutionPolicy Bypass -File scripts/fetch-bluray.ps1  # libaacs/libbdplus holen (einmalig, sonst bricht der Rust-Build ab)
 ```
 
 Achtung: Die Projektwurzel ist das Core-Paket – ein nacktes `cargo test` testet nur den Core, deshalb immer `--workspace`. Integrationstests mit echtem FFmpeg brauchen den Sidecar in `src-tauri/binaries/`.

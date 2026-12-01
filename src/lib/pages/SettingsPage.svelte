@@ -19,19 +19,30 @@
 
   let settings: Settings | null = $state(null);
   let bluray: BlurayStatusData | null = $state(null);
+  let blurayError: string | null = $state(null);
   let errors: string[] = $state([]);
   let saved = $state(false);
   let keyCheck: { tmdb: string | null; fanart: string | null } | null = $state(null);
   let verifyText: string | null = $state(null);
 
   onMount(async () => {
-    bluray = await blurayStatus().catch(() => null);
+    // Not awaited: the Blu-ray check starts processes and must not delay the form.
+    void loadBluray();
     try {
       settings = await getSettings();
     } catch (e) {
       errors = [String(e)];
     }
   });
+
+  async function loadBluray() {
+    try {
+      bluray = await blurayStatus();
+      blurayError = null;
+    } catch (e) {
+      blurayError = String(e);
+    }
+  }
 
   async function refreshKeydb(): Promise<string> {
     const message = await blurayKeydbUpdate();
@@ -113,7 +124,12 @@
 </header>
 
 <FfmpegStatus {status} />
-<BlurayStatus status={bluray} onUpdateKeydb={refreshKeydb} onCopyDiagnostics={copyDiagnostics} />
+<BlurayStatus
+  status={bluray}
+  loadError={blurayError}
+  onUpdateKeydb={refreshKeydb}
+  onCopyDiagnostics={copyDiagnostics}
+/>
 <div class="row">
   <button type="button" class="btn" disabled={!settings} onclick={showHintAgain}>
     Kopier-Hinweis erneut zeigen

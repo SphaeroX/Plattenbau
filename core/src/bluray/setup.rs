@@ -15,6 +15,10 @@ use crate::metadata::HttpClient;
 /// Upper bound for a downloaded database (a real KEYDB is < 100 MiB).
 pub const MAX_KEYDB_BYTES: usize = 512 * 1024 * 1024;
 
+/// The database is tens of MiB from a slow community host; the 20 s limit of
+/// metadata requests would cut the download off.
+pub const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
 #[derive(Debug, Error)]
 pub enum SetupError {
     #[error("Die Schlüsseldatenbank ist zu groß (mehr als 512 MiB).")]
@@ -216,7 +220,7 @@ pub fn download_keydb(http: &HttpClient, url: &str, stale_days: u64, path: &Path
             age_days: age_days(modified),
         };
     }
-    match http.get_bytes(url) {
+    match http.get_bytes_with_timeout(url, DOWNLOAD_TIMEOUT) {
         Ok(bytes) => match install_keydb(&bytes, path) {
             Ok(entries) => KeydbUpdate::Updated { entries },
             Err(e) => KeydbUpdate::Failed(e.to_string()),

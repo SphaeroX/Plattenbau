@@ -306,53 +306,194 @@ pub fn write_iso_blob(name: &str, markers: &[&[u8]]) -> PathBuf {
     p
 }
 
-/// Minimal valid MPLS with one `length_secs` playitem and chapter marks.
-pub fn mpls_blob(length_secs: u32, chapters: &[u32]) -> Vec<u8> {
-    let in_ticks = 0u32;
-    let out_ticks = length_secs * 45_000;
+/// One playitem of a playlist fixture, in the real MPLS layout.
+#[derive(Debug, Clone)]
+pub struct MplsItem {
+    pub clip: String,
+    pub codec: String,
+    pub in_ticks: u32,
+    pub out_ticks: u32,
+    /// 0 or 1 = single angle; more writes the multi-angle block.
+    pub angles: u8,
+    /// `(coding type, PID, language)`, e.g. `(0x81, 0x1100, "deu")`.
+    pub streams: Vec<(u8, u16, String)>,
+}
 
-    let mut playitem = Vec::new();
-    playitem.extend_from_slice(b"00001");
-    playitem.extend_from_slice(b"M2TS");
-    playitem.extend_from_slice(&0u16.to_be_bytes());
-    playitem.push(0);
-    playitem.extend_from_slice(&in_ticks.to_be_bytes());
-    playitem.extend_from_slice(&out_ticks.to_be_bytes());
-    playitem.extend_from_slice(&0u64.to_be_bytes());
-    playitem.extend_from_slice(&[0, 0, 0, 0]);
-    playitem.extend_from_slice(&6u16.to_be_bytes()); // empty STN
-    playitem.extend_from_slice(&[0u8; 6]);
+impl MplsItem {
+    pub fn new(clip: &str, in_ticks: u32, out_ticks: u32) -> Self {
+        Self {
+            clip: clip.into(),
+            codec: "M2TS".into(),
+            in_ticks,
+            out_ticks,
+            angles: 1,
+            streams: Vec::new(),
+        }
+    }
+}
 
+/// One playlist mark: type (1 = chapter entry), playitem it belongs to, time
+/// stamp on that playitem's clip (45 kHz, same scale as IN/OUT time).
+#[derive(Debug, Clone, Copy)]
+pub struct MplsMark {
+    pub kind: u8,
+    pub playitem: u16,
+    pub ticks: u32,
+}
+
+fn is_video_coding(t: u8) -> bool {
+    matches!(t, 0x01 | 0x02 | 0x1B | 0x20 | 0x24 | 0xEA)
+}
+
+fn is_audio_coding(t: u8) -> bool {
+    matches!(t, 0x03 | 0x04 | 0x80..=0x86 | 0xA1 | 0xA2)
+}
+
+/// `stream_entry` + `stream_attributes` of one elementary stream.
+fn mpls_stream(coding: u8, pid: u16, lang: &str) -> Vec<u8> {
+    let mut out = vec![9u8, 1]; // entry length, type 1 = PID of the main clip
+    out.extend_from_slice(&pid.to_be_bytes());
+    out.extend_from_slice(&[0u8; 6]);
+    out.extend_from_slice(&[5u8, coding]); // attribute length, coding type
+    let lang = lang.as_bytes();
+    if is_video_coding(coding) {
+        out.extend_from_slice(&[0x61, 0, 0, 0]); // format/rate, reserved
+    } else if is_audio_coding(coding) {
+        out.push(0x61); // format/rate
+        out.extend_from_slice(lang);
+    } else if coding == 0x92 {
+        out.push(1); // character code
+        out.extend_from_slice(lang);
+    } else {
+        out.extend_from_slice(lang); // PG / IG
+        out.push(0);
+    }
+    out
+}
+
+/// STN table: 2 reserved bytes, 7 stream counts, 5 reserved bytes, then the
+/// streams in the fixed order video, audio, PG (with text subtitles), IG.
+fn mpls_stn(streams: &[(u8, u16, String)]) -> Vec<u8> {
+    let class = |t: u8| {
+        if is_video_coding(t) {
+            0
+        } else if is_audio_coding(t) {
+            1
+        } else if t == 0x91 {
+            3
+        } else {
+            2
+        }
+    };
+    let mut counts = [0u8; 4];
+    let mut body = Vec::new();
+    for (wanted, count) in counts.iter_mut().enumerate() {
+        for (coding, pid, lang) in streams.iter().filter(|s| class(s.0) == wanted) {
+            *count += 1;
+            body.extend_from_slice(&mpls_stream(*coding, *pid, lang));
+        }
+    }
+    let mut stn = vec![0u8, 0]; // reserved
+    stn.extend_from_slice(&counts);
+    stn.extend_from_slice(&[0u8; 3]); // secondary audio/video, PiP PG
+    stn.extend_from_slice(&[0u8; 5]); // reserved
+    stn.extend_from_slice(&body);
+    let mut out = (stn.len() as u16).to_be_bytes().to_vec();
+    out.extend_from_slice(&stn);
+    out
+}
+
+fn mpls_playitem(i: &MplsItem) -> Vec<u8> {
+    let multi = i.angles > 1;
+    let mut body = Vec::new();
+    body.extend_from_slice(i.clip.as_bytes());
+    body.extend_from_slice(i.codec.as_bytes());
+    // 11 reserved bits, is_multi_angle, connection_condition (1 = normal).
+    let flags: u16 = if multi { 0x11 } else { 0x01 };
+    body.extend_from_slice(&flags.to_be_bytes());
+    body.push(0); // ref_to_STC_id
+    body.extend_from_slice(&i.in_ticks.to_be_bytes());
+    body.extend_from_slice(&i.out_ticks.to_be_bytes());
+    body.extend_from_slice(&0u64.to_be_bytes()); // UO mask
+    body.push(0); // random access flag
+    body.push(0); // still mode
+    body.extend_from_slice(&0u16.to_be_bytes()); // still time
+    if multi {
+        body.push(i.angles);
+        body.push(0); // is_different_audios / is_seamless_angle_change
+        for n in 1..i.angles {
+            body.extend_from_slice(format!("{:05}", 100 + n as u32).as_bytes());
+            body.extend_from_slice(b"M2TS");
+            body.push(0);
+        }
+    }
+    body.extend_from_slice(&mpls_stn(&i.streams));
+    let mut out = (body.len() as u16).to_be_bytes().to_vec();
+    out.extend_from_slice(&body);
+    out
+}
+
+/// A playlist file as real discs carry it (layout as parsed by libbluray's
+/// `mpls_parse.c`): 40-byte header, AppInfoPlayList, PlayList, PlayListMark.
+pub fn mpls_bytes(items: &[MplsItem], marks: &[MplsMark]) -> Vec<u8> {
     let mut playlist = Vec::new();
-    playlist.extend_from_slice(&0u16.to_be_bytes());
-    playlist.extend_from_slice(&1u16.to_be_bytes());
-    playlist.extend_from_slice(&0u16.to_be_bytes());
-    playlist.extend_from_slice(&(playitem.len() as u16).to_be_bytes());
-    playlist.extend_from_slice(&playitem);
-
-    let mut mark_block = Vec::new();
-    mark_block.extend_from_slice(&(chapters.len() as u16).to_be_bytes());
-    for c in chapters {
-        mark_block.extend_from_slice(&[0, 1]);
-        mark_block.extend_from_slice(&0u16.to_be_bytes());
-        mark_block.extend_from_slice(&(c * 45_000).to_be_bytes());
-        mark_block.extend_from_slice(&0u16.to_be_bytes());
-        mark_block.extend_from_slice(&0u32.to_be_bytes());
+    playlist.extend_from_slice(&0u16.to_be_bytes()); // reserved
+    playlist.extend_from_slice(&(items.len() as u16).to_be_bytes());
+    playlist.extend_from_slice(&0u16.to_be_bytes()); // sub paths
+    for i in items {
+        playlist.extend_from_slice(&mpls_playitem(i));
     }
 
-    let playlist_start = 20u32;
+    let mut mark_block = (marks.len() as u16).to_be_bytes().to_vec();
+    for m in marks {
+        mark_block.extend_from_slice(&[0, m.kind]);
+        mark_block.extend_from_slice(&m.playitem.to_be_bytes());
+        mark_block.extend_from_slice(&m.ticks.to_be_bytes());
+        mark_block.extend_from_slice(&0xFFFFu16.to_be_bytes()); // entry ES PID
+        mark_block.extend_from_slice(&0u32.to_be_bytes()); // duration
+    }
+
+    let app_info = [0u8, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; // playback type 1
+    let playlist_start = 40 + 4 + app_info.len() as u32;
     let mark_start = playlist_start + 4 + playlist.len() as u32;
+
     let mut out = Vec::new();
     out.extend_from_slice(b"MPLS");
     out.extend_from_slice(b"0200");
     out.extend_from_slice(&playlist_start.to_be_bytes());
     out.extend_from_slice(&mark_start.to_be_bytes());
-    out.extend_from_slice(&0u32.to_be_bytes());
+    out.extend_from_slice(&0u32.to_be_bytes()); // extension data
+    out.extend_from_slice(&[0u8; 20]); // reserved
+    out.extend_from_slice(&(app_info.len() as u32).to_be_bytes());
+    out.extend_from_slice(&app_info);
     out.extend_from_slice(&(playlist.len() as u32).to_be_bytes());
     out.extend_from_slice(&playlist);
-    out.extend_from_slice(&(mark_block.len() as u16).to_be_bytes());
+    out.extend_from_slice(&(mark_block.len() as u32).to_be_bytes());
     out.extend_from_slice(&mark_block);
     out
+}
+
+/// Where the clip of [`mpls_blob`] starts. Real clips do not start at zero
+/// (usually at 600 s), so chapter marks are only right relative to it.
+pub const MPLS_BLOB_IN_TICKS: u32 = 600 * 45_000;
+
+/// Valid MPLS with one `length_secs` playitem and chapter marks at the given
+/// seconds from the start of the playlist.
+pub fn mpls_blob(length_secs: u32, chapters: &[u32]) -> Vec<u8> {
+    let item = MplsItem::new(
+        "00001",
+        MPLS_BLOB_IN_TICKS,
+        MPLS_BLOB_IN_TICKS + length_secs * 45_000,
+    );
+    let marks: Vec<MplsMark> = chapters
+        .iter()
+        .map(|c| MplsMark {
+            kind: 1,
+            playitem: 0,
+            ticks: MPLS_BLOB_IN_TICKS + c * 45_000,
+        })
+        .collect();
+    mpls_bytes(&[item], &marks)
 }
 
 /// Blu-ray tree with the given playlists (`NNNNN.mpls` name, bytes).

@@ -24,9 +24,9 @@ const BDPLUS_FALLBACK: &str = "BD+ ohne Material – MakeMKV als Ausweichweg gen
 
 #[derive(Debug, Error)]
 pub enum SourceError {
-    #[error("Der Pfad â€ž{0}â€œ existiert nicht.")]
+    #[error("Der Pfad „{0}“ existiert nicht.")]
     NotFound(PathBuf),
-    #[error("Keine DVD- oder Blu-ray-Struktur und keine Videodateien gefunden in â€ž{0}â€œ.")]
+    #[error("Keine DVD- oder Blu-ray-Struktur und keine Videodateien gefunden in „{0}“.")]
     Unsupported(String),
     #[error("Die DVD-Steuerdatei (VIDEO_TS.IFO) ist ungültig: {0}")]
     InvalidIfo(String),
@@ -83,7 +83,7 @@ pub fn bluray_protected_message(disc_id: Option<&str>, reason: &BlurayProtection
             "Keine Schlüsseldatenbank gefunden{id}. Richten Sie die KEYDB in den Einstellungen ein."
         ),
         BlurayProtectionReason::AacsUnavailable => {
-            format!("libaacs.dll fehlt{id} â€“ die Blu-ray kann nicht entschlüsselt werden.")
+            format!("libaacs.dll fehlt{id} – die Blu-ray kann nicht entschlüsselt werden.")
         }
         BlurayProtectionReason::HostCertRevoked => format!(
             "Das AACS-Host-Zertifikat ist gesperrt{id}; der passende VUK fehlt in der Schlüsseldatenbank."
@@ -92,7 +92,7 @@ pub fn bluray_protected_message(disc_id: Option<&str>, reason: &BlurayProtection
             format!("BD+ erkannt{id}, aber VM-Dateien und Konvertierungstabellen fehlen.")
         }
         BlurayProtectionReason::BusEncryption => format!(
-            "Bus-Verschlüsselung erkannt{id} â€“ dafür braucht es Unit Keys oder ein LibreDrive-Laufwerk."
+            "Bus-Verschlüsselung erkannt{id} – dafür braucht es Unit Keys oder ein LibreDrive-Laufwerk."
         ),
         BlurayProtectionReason::Generic => {
             format!("Die Blu-ray konnte nicht entschlüsselt werden{id}.")
@@ -491,7 +491,7 @@ pub fn unreadable_reason(e: &SourceError) -> String {
                 || m.contains("i/o error")
                 || m.contains("read error")
             {
-                format!("Lesefehler â€“ die Disc ist evtl. verkratzt oder verschmutzt.{detail}")
+                format!("Lesefehler – die Disc ist evtl. verkratzt oder verschmutzt.{detail}")
             } else if m.contains("permission denied") {
                 format!("Kein Zugriff auf die Datei.{detail}")
             } else if message.trim().is_empty() {
@@ -501,7 +501,7 @@ pub fn unreadable_reason(e: &SourceError) -> String {
             }
         }
         SourceError::Json(_) => {
-            "Unerwartete Antwort von ffprobe â€“ der Titel ist vermutlich defekt.".into()
+            "Unerwartete Antwort von ffprobe – der Titel ist vermutlich defekt.".into()
         }
         other => other.to_string(),
     }
@@ -599,7 +599,7 @@ fn looks_copy_protected(stderr: &str) -> bool {
 
 fn structural_warning(number: u32) -> String {
     format!(
-        "Titel {number}: Strukturschutz erkannt (ARccOS/PuppetLock/RipGuard) â€“ beschädigte Stellen werden übersprungen, der Titel kann Lücken haben."
+        "Titel {number}: Strukturschutz erkannt (ARccOS/PuppetLock/RipGuard) – beschädigte Stellen werden übersprungen, der Titel kann Lücken haben."
     )
 }
 
@@ -848,9 +848,28 @@ fn segment_files(root: &Path, info: &BlurayTitleInfo) -> Option<Vec<PathBuf>> {
     (!files.is_empty()).then_some(files)
 }
 
+/// UHD facts of a disc; the KEYDB is found like libaacs finds it.
+fn read_uhd_info(root: &Path, options: &AnalyzeOptions) -> Option<crate::bluray::uhd::UhdInfo> {
+    let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
+    let programdata = std::env::var_os("PROGRAMDATA").map(PathBuf::from);
+    crate::bluray::uhd::inspect_resolved(
+        root,
+        options.keydb.as_deref(),
+        appdata.as_deref(),
+        programdata.as_deref(),
+    )
+}
+
+/// libbluray loads `libbdplus.dll` from the folder of the FFmpeg binaries.
+fn has_bdplus_dll(ffprobe: &Path) -> bool {
+    let dirs: Vec<&Path> = ffprobe.parent().into_iter().collect();
+    crate::bluray::find_dll(&[crate::bluray::BDPLUS_DLL], &dirs).is_some()
+}
+
 /// Analyse through MakeMKV; caller guarantees a folder and a binary.
 fn analyze_makemkv(
     runner: &dyn ProcessRunner,
+    ffprobe: &Path,
     root: &Path,
     exe: &Path,
     rules: &FlagRules,
@@ -876,9 +895,7 @@ fn analyze_makemkv(
     flag_titles(&mut titles, rules);
 
     let info = crate::bluray::inspect(root);
-    let bdplus_dll = runner
-        .run(&crate::process::CommandSpec::new("ffmpeg").arg("-version"))
-        .is_ok();
+    let bdplus_dll = has_bdplus_dll(ffprobe);
     let bd_state = crate::bluray::bdplus::state(
         root,
         &std::env::var_os("APPDATA")
@@ -1145,8 +1162,8 @@ pub fn analyze_source_options(
         let folder = matches!(kind, SourceKind::BlurayFolder { .. });
         if options.backend == crate::bluray::makemkv::Backend::Makemkv {
             if folder && let Some(exe) = options.makemkv_exe.as_deref() {
-                let uhd = crate::bluray::uhd::inspect_with(root, options.keydb.as_deref());
-                return analyze_makemkv(runner, root, exe, rules, uhd);
+                let uhd = read_uhd_info(root, options);
+                return analyze_makemkv(runner, ffprobe, root, exe, rules, uhd);
             }
             warnings.push(if folder {
                 "MakeMKV ist nicht eingerichtet – nutze den freien Weg.".into()
@@ -1167,7 +1184,7 @@ pub fn analyze_source_options(
             if info.bdplus {
                 warnings.push("BD+ erkannt.".into());
             }
-            if let Some(mut u) = crate::bluray::uhd::inspect_with(root, options.keydb.as_deref()) {
+            if let Some(mut u) = read_uhd_info(root, options) {
                 if let Some(exe) = options.makemkv_exe.as_deref()
                     && folder
                 {
@@ -1182,7 +1199,7 @@ pub fn analyze_source_options(
                     && let Some(exe) = options.makemkv_exe.as_deref()
                     && folder
                 {
-                    let mut a = analyze_makemkv(runner, root, exe, rules, Some(u))?;
+                    let mut a = analyze_makemkv(runner, ffprobe, root, exe, rules, Some(u))?;
                     a.warnings
                         .push("UHD: über MakeMKV entschlüsselt (experimentell).".into());
                     return Ok(a);
@@ -1226,10 +1243,7 @@ pub fn analyze_source_options(
                 .bdplus_dir
                 .clone()
                 .or_else(|| std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("bdplus")));
-            let bdplus_dll = {
-                let dirs: Vec<&Path> = ffprobe.parent().into_iter().collect();
-                crate::bluray::find_dll(&[crate::bluray::BDPLUS_DLL], &dirs).is_some()
-            };
+            let bdplus_dll = has_bdplus_dll(ffprobe);
             let bd_state = crate::bluray::bdplus::state(
                 root,
                 bdplus_dir.as_deref().unwrap_or(Path::new("")),
@@ -1241,7 +1255,7 @@ pub fn analyze_source_options(
                 if !options.allow_bdplus_risk && blocked.is_none() {
                     if let Some(exe) = options.makemkv_exe.as_deref()
                         && folder
-                        && let Ok(mut a) = analyze_makemkv(runner, root, exe, rules, None)
+                        && let Ok(mut a) = analyze_makemkv(runner, ffprobe, root, exe, rules, None)
                     {
                         a.warnings.push(BDPLUS_FALLBACK.into());
                         return Ok(a);
@@ -1252,7 +1266,7 @@ pub fn analyze_source_options(
                     });
                 }
                 warnings.push(
-                    "BD+ erkannt, aber VM oder Konvertierungstabellen fehlen â€“ das Bild kann Fehler haben."
+                    "BD+ erkannt, aber VM oder Konvertierungstabellen fehlen – das Bild kann Fehler haben."
                         .into(),
                 );
             }
@@ -1308,7 +1322,7 @@ pub fn analyze_source_options(
                     warnings.extend(notes);
                 } else if let Some(exe) = options.makemkv_exe.as_deref()
                     && folder
-                    && let Ok(mut a) = analyze_makemkv(runner, root, exe, rules, None)
+                    && let Ok(mut a) = analyze_makemkv(runner, ffprobe, root, exe, rules, None)
                 {
                     a.warnings.push(
                         "Freier Weg kam nicht weiter – MakeMKV als Ausweichweg genutzt.".into(),

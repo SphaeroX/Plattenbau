@@ -1,4 +1,7 @@
-//! MakeMKV export path: `.part`, cleanup, cancellation, encoding hand-off.
+//! MakeMKV export path: `.part` work folder, cleanup, cancellation, encoding hand-off.
+//!
+//! `makemkvcon mkv <source> <title> <destination folder>` writes a file it
+//! names itself into an existing folder; it never takes a target file name.
 
 mod common;
 
@@ -15,6 +18,12 @@ use plattenbau_core::source::{Title, TitleInput};
 #[derive(Default)]
 struct Fake {
     fail: bool,
+    /// Robot lines printed before the process ends.
+    lines: Vec<&'static str>,
+    /// Exit code 1 without anything on stderr, like makemkvcon in robot mode.
+    silent_failure: bool,
+    /// Report success without writing a title.
+    no_file: bool,
     calls: Mutex<Vec<Vec<String>>>,
     cancel: CancelToken,
 }
@@ -45,9 +54,39 @@ impl ProcessRunner for Fake {
             });
         }
         let out = PathBuf::from(a.last().unwrap());
-        std::fs::write(&out, b"rip").unwrap();
-        on_line("PRGV:50,0,100");
-        on_line("PRGV:100,100,100");
+        if a.get(2).map(String::as_str) != Some("mkv") {
+            // FFmpeg (cut after the rip) writes the file it is given.
+            std::fs::write(&out, b"cut").unwrap();
+            return Ok(ProcessOutput {
+                exit_code: Some(0),
+                ..Default::default()
+            });
+        }
+        // makemkvcon refuses a destination that is not an existing folder.
+        if !out.is_dir() {
+            return Ok(ProcessOutput {
+                exit_code: Some(1),
+                stderr: format!("Failed to open output directory {}", out.display()),
+                ..Default::default()
+            });
+        }
+        for line in &self.lines {
+            on_line(line);
+        }
+        if self.silent_failure {
+            return Ok(ProcessOutput {
+                exit_code: Some(1),
+                ..Default::default()
+            });
+        }
+        if !self.no_file {
+            // MakeMKV picks the file name itself.
+            std::fs::write(out.join("title_t07.mkv"), b"rip").unwrap();
+        }
+        if self.lines.is_empty() {
+            on_line("PRGV:50,0,100");
+            on_line("PRGV:100,100,100");
+        }
         Ok(ProcessOutput {
             exit_code: Some(0),
             ..Default::default()
@@ -105,7 +144,7 @@ fn part(p: &Path) -> PathBuf {
 }
 
 #[test]
-fn stage_rips_through_makemkv_into_a_part_file() {
+fn stage_rips_through_makemkv_into_a_part_folder() {
     let f = Fake::default();
     let exe = tool();
     let j = job(&exe, 7);
@@ -120,7 +159,8 @@ fn stage_rips_through_makemkv_into_a_part_file() {
     )
     .unwrap();
     assert!(j.output.is_file());
-    assert!(!part(&j.output).exists());
+    assert_eq!(std::fs::read(&j.output).unwrap(), b"rip");
+    assert!(!part(&j.output).exists(), "work folder is removed");
     let calls = f.calls.lock().unwrap();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0][2], "mkv");
@@ -238,4 +278,88 @@ fn queue_roundtrip_keeps_the_backend_input() {
             ..
         }
     ));
+}
+
+#[test]
+fn a_stale_part_file_does_not_block_the_work_folder() {
+    let f = Fake::default();
+    let j = job(&tool(), 7);
+    std::fs::write(part(&j.output), b"alt").unwrap();
+    run_stage(
+        &f,
+        Path::new("ffmpeg"),
+        &j,
+        Box::new(|_| {}),
+        CancelToken::new(),
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(&j.output).unwrap(), b"rip");
+    assert!(!part(&j.output).exists());
+}
+
+#[test]
+fn success_without_a_title_is_an_error() {
+    let f = Fake {
+        no_file: true,
+        ..Default::default()
+    };
+    let j = job(&tool(), 7);
+    let err = run_stage(
+        &f,
+        Path::new("ffmpeg"),
+        &j,
+        Box::new(|_| {}),
+        CancelToken::new(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("keine Datei"), "{err}");
+    assert!(!part(&j.output).exists());
+    assert!(!j.output.exists());
+}
+
+/// `PRGV:current,total,max`: both bars count up to `max`.
+#[test]
+fn progress_is_measured_against_the_maximum() {
+    let f = Fake {
+        lines: vec!["PRGV:32768,16384,65536", "PRGV:65536,65536,65536"],
+        ..Default::default()
+    };
+    let j = job(&tool(), 7);
+    let updates = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let sink = updates.clone();
+    run_stage(
+        &f,
+        Path::new("ffmpeg"),
+        &j,
+        Box::new(move |u| sink.lock().unwrap().push((u.percent, u.done))),
+        CancelToken::new(),
+    )
+    .unwrap();
+    assert_eq!(*updates.lock().unwrap(), vec![(25.0, false), (100.0, true)]);
+}
+
+/// In robot mode makemkvcon reports errors as `MSG` lines on stdout.
+#[test]
+fn a_silent_failure_reports_the_last_robot_message() {
+    let f = Fake {
+        silent_failure: true,
+        lines: vec![
+            "MSG:1005,0,1,\"MakeMKV v1.17.7 win(x64-release) started\",\"%1 started\",\"MakeMKV v1.17.7\"",
+            "MSG:5021,260,1,\"Evaluation period has expired.\",\"Evaluation period has expired.\"",
+        ],
+        ..Default::default()
+    };
+    let j = job(&tool(), 7);
+    let err = run_stage(
+        &f,
+        Path::new("ffmpeg"),
+        &j,
+        Box::new(|_| {}),
+        CancelToken::new(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("Evaluation period has expired"), "{err}");
+    assert!(!part(&j.output).exists());
 }

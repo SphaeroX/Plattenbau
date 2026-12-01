@@ -90,7 +90,8 @@ pub fn part_path(output: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// Remove leftover `*.part` files below `dir` (crashes, power loss). Returns the count.
+/// Remove leftover `*.part` files and MakeMKV work folders (`*.part`
+/// directories) below `dir` (crashes, power loss). Returns the count.
 pub fn cleanup_parts(dir: &Path) -> usize {
     let mut removed = 0;
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -98,9 +99,14 @@ pub fn cleanup_parts(dir: &Path) -> usize {
     };
     for e in entries.flatten() {
         let p = e.path();
+        let is_part = p.extension().is_some_and(|x| x == "part");
         if p.is_dir() {
-            removed += cleanup_parts(&p);
-        } else if p.extension().is_some_and(|x| x == "part") && std::fs::remove_file(&p).is_ok() {
+            if is_part {
+                removed += usize::from(std::fs::remove_dir_all(&p).is_ok());
+            } else {
+                removed += cleanup_parts(&p);
+            }
+        } else if is_part && std::fs::remove_file(&p).is_ok() {
             removed += 1;
         }
     }

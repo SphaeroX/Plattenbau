@@ -156,13 +156,29 @@ impl HttpClient {
 
     /// Download binary content (images); no cache, retries like `get_json`.
     pub fn get_bytes(&self, url: &str) -> Result<Vec<u8>, MetadataError> {
+        self.fetch_bytes(url, None)
+    }
+
+    /// Like [`Self::get_bytes`] for big files: `timeout` replaces the short
+    /// default that fits metadata requests.
+    pub fn get_bytes_with_timeout(
+        &self,
+        url: &str,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, MetadataError> {
+        self.fetch_bytes(url, Some(timeout))
+    }
+
+    fn fetch_bytes(&self, url: &str, timeout: Option<Duration>) -> Result<Vec<u8>, MetadataError> {
         let mut attempt = 0;
         loop {
             attempt += 1;
             self.throttle();
-            let resp = self
-                .client
-                .get(url)
+            let mut req = self.client.get(url);
+            if let Some(t) = timeout {
+                req = req.timeout(t);
+            }
+            let resp = req
                 .send()
                 .map_err(|e| MetadataError::Network(e.without_url().to_string()))?;
             let status = resp.status().as_u16();

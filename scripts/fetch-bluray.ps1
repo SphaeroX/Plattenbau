@@ -79,6 +79,9 @@ Write-License "BDPLUS-LICENSE.txt" "libbdplus"
 $info = Find-File "aacs_info.exe"
 if ($info) {
   & $info.FullName -v | Select-Object -First 3
+  # Nur eine Ladeprüfung: ohne Disc kann aacs_info mit einem Fehlercode enden. Der darf
+  # den Aufrufer (CI beendet den Schritt mit dem letzten Exitcode) nicht scheitern lassen.
+  $global:LASTEXITCODE = 0
 } else {
   "aacs_info.exe nicht im Archiv – Ladeprüfung übersprungen."
 }

@@ -347,7 +347,40 @@ fn shared_sink(sink: std::sync::Arc<std::sync::Mutex<ProgressSink>>) -> Progress
     })
 }
 
-/// Rip one title through MakeMKV into `<output>.part`, rename on success.
+/// Remove a work folder or a stale part file; the tool may hold it for a moment.
+fn remove_part(part: &Path) {
+    for _ in 0..20 {
+        if part.is_dir() {
+            let _ = std::fs::remove_dir_all(part);
+        } else {
+            let _ = std::fs::remove_file(part);
+        }
+        if !part.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// The title MakeMKV wrote into its destination folder (it names the file itself).
+fn ripped_file(dir: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.extension()
+                    .and_then(|x| x.to_str())
+                    .is_some_and(|x| x.eq_ignore_ascii_case("mkv"))
+        })
+        .max_by_key(|p| p.metadata().map(|m| m.len()).unwrap_or(0))
+}
+
+/// Rip one title through MakeMKV, rename on success.
+///
+/// `makemkvcon mkv` takes a destination folder, not a file: the work folder is
+/// `<output>.part`, and the single title written there becomes `output`.
 fn rip_with_makemkv(
     runner: &dyn ProcessRunner,
     job: &ExportJob,
@@ -369,79 +402,73 @@ fn rip_with_makemkv(
         return Err(ExportError::Target(dir.display().to_string()));
     }
     let part = crate::archive::part_path(&job.output);
+    remove_part(&part);
+    std::fs::create_dir_all(&part)
+        .map_err(|e| ExportError::Target(format!("{}: {e}", part.display())))?;
     let cmd = crate::bluray::makemkv::mkv_command(exe, *disc_index, *title_id, &part);
     let total = job.duration_secs().max(1.0);
-    let mut current = 0.0_f64;
+    // In robot mode errors arrive as `MSG` lines on stdout, not on stderr.
+    let last_message = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+    let message_sink = last_message.clone();
     let result = runner.spawn(
         &cmd,
         Box::new(move |line| {
-            let Some((tag, rest)) = line.split_once(':') else {
-                return;
-            };
-            if tag != "PRGV" {
+            if let Some(share) = crate::bluray::makemkv::rip_progress(line) {
+                on_progress(ProgressUpdate {
+                    out_secs: total * share,
+                    percent: share * 100.0,
+                    speed: None,
+                    eta_secs: None,
+                    done: share >= 1.0,
+                });
                 return;
             }
-            let mut f = rest.split(',');
-            if let Some(c) = f.next().and_then(|v| v.trim().parse::<f64>().ok()) {
-                current = c;
+            for event in crate::bluray::makemkv::parse_robot(line) {
+                if let crate::bluray::makemkv::RobotEvent::Message(text) = event
+                    && let Ok(mut slot) = message_sink.lock()
+                {
+                    *slot = Some(text);
+                }
             }
-            let total_units = f
-                .next()
-                .and_then(|v| v.trim().parse::<f64>().ok())
-                .filter(|t| *t > 0.0)
-                .unwrap_or(100.0);
-            on_progress(ProgressUpdate {
-                out_secs: total * (current / total_units).clamp(0.0, 1.0),
-                percent: (current / total_units * 100.0).clamp(0.0, 100.0),
-                speed: None,
-                eta_secs: None,
-                done: current >= total_units,
-            });
         }),
         cancel,
     );
-    let cleanup = || {
-        for _ in 0..20 {
-            let _ = std::fs::remove_file(&part);
-            if !part.exists() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-    };
     let out = match result {
         Ok(o) => o,
         Err(e) => {
-            cleanup();
+            remove_part(&part);
             return Err(e.into());
         }
     };
     if out.cancelled {
-        cleanup();
+        remove_part(&part);
         return Err(ExportError::Cancelled);
     }
     if !out.success() {
-        cleanup();
+        remove_part(&part);
         let msg = out
             .stderr
             .lines()
             .rev()
             .find(|l| !l.trim().is_empty())
-            .unwrap_or("MakeMKV ist fehlgeschlagen.")
-            .trim()
-            .to_string();
+            .map(|l| l.trim().to_string())
+            .or_else(|| last_message.lock().ok().and_then(|m| m.clone()))
+            .unwrap_or_else(|| "MakeMKV ist fehlgeschlagen.".into());
         return Err(ExportError::Ffmpeg(msg));
     }
-    if !part.is_file() {
+    let Some(ripped) = ripped_file(&part) else {
+        remove_part(&part);
         return Err(ExportError::Ffmpeg(
             "MakeMKV hat keine Datei erzeugt.".into(),
         ));
-    }
+    };
     if job.output.exists() {
         let _ = std::fs::remove_file(&job.output);
     }
-    std::fs::rename(&part, &job.output)
-        .map_err(|e| ExportError::Target(format!("{}: {e}", job.output.display())))
+    let renamed = std::fs::rename(&ripped, &job.output)
+        .map_err(|e| ExportError::Target(format!("{}: {e}", job.output.display())));
+    remove_part(&part);
+    renamed
 }
 
 /// Lossless export of one job.

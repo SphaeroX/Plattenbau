@@ -188,3 +188,18 @@ fn archived_episodes_drive_the_next_start_episode() {
     assert_eq!(next_unarchived_episode(&done, 2), 1);
     assert!(archived_episodes(&root.join("gibt-es-nicht")).is_empty());
 }
+
+/// MakeMKV rips into a `<file>.part` folder; a crash leaves the folder behind.
+#[test]
+fn cleanup_removes_leftover_part_folders() {
+    let d = common::scratch_dir("archive-part-folder");
+    let season = d.join("Serie/Season 01");
+    let work = season.join("Folge.mkv.part");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("title_t00.mkv"), b"halb").unwrap();
+    std::fs::write(season.join("Fertig.mkv"), b"ganz").unwrap();
+
+    assert_eq!(plattenbau_core::archive::cleanup_parts(&d), 1);
+    assert!(!work.exists());
+    assert!(season.join("Fertig.mkv").is_file());
+}

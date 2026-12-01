@@ -182,6 +182,16 @@ Fähigkeitsmodell:
    und liest Disc-Merkmale (AACS, BD+, MKB-Version, Disc-ID) ohne Schlüssel.
 2. **Playlist-Modell**: eigene MPLS-Auswertung liefert Titel, Längen, Kapitel,
    Spuren und Segmentkarten. Damit ist die Analyse auch ohne Schlüssel möglich.
+   Der Parser (`bluray::mpls`) folgt dem echten Dateiaufbau, wie ihn libbluray
+   (`mpls_parse.c`) liest: Versionen `0100`/`0200`/`0300` (UHD), PlayItem mit
+   Winkelblock (Flag-Byte plus 10 Byte je Zusatzwinkel), STN-Tabelle mit zwei
+   reservierten Bytes, sieben Zählern und fünf reservierten Bytes, Streams als
+   `stream_entry` + `stream_attributes` (Art aus dem Coding-Typ), PlayListMark
+   mit 32-Bit-Länge. Kapitelzeiten sind relativ zum Playlist-Anfang: Längen der
+   vorherigen PlayItems plus Abstand zur IN-Zeit des eigenen Clips. Eine
+   beschädigte STN-Tabelle kostet nur die vorläufige Spurliste, nicht den Titel.
+   Test-Fixtures baut `tests/common` (`mpls_bytes`, `mpls_blob`) in genau
+   diesem Aufbau.
 3. **Fähigkeitsstufen** pro Installation: `keine`, `nur Metadaten`, `AACS`,
    `AACS+BD+`, `vollständig`. Zusätzlich pro Disc: Schlüssel vorhanden, BD+
    nötig, BD+ nutzbar, verschleiert. Die Stufe wird nie schöngeredet.
@@ -211,8 +221,14 @@ MakeMKV wird nicht mitgeliefert, sondern nur erkannt (`makemkvcon64.exe` /
   mit `MKV`-Kennzeichnung, Playlist und Quelle aus der Roboterausgabe.
 
 Grenzen: ISO-Abbilder öffnet MakeMKV nicht, dort bleibt es beim freien Weg.
-Rippen schreibt `<ziel>.mkv.part` und benennt erst bei Erfolg um; Abbruch und
-Fehler löschen die Teil-Datei. Komprimierte Profile lesen die gerippte Datei wie
+`makemkvcon mkv <quelle> <titel> <zielordner>` nimmt einen Zielordner und
+benennt die Datei selbst. Rippen legt deshalb den Arbeitsordner
+`<ziel>.mkv.part` an, übernimmt die dort geschriebene MKV bei Erfolg als Ziel
+und löscht den Ordner; Abbruch und Fehler löschen ihn ebenfalls, liegen
+gebliebene Arbeitsordner räumt `archive::cleanup_parts` weg. Der Fortschritt
+kommt aus `PRGV:aktuell,gesamt,max` (Gesamtbalken gegen `max`), Fehlertexte aus
+der letzten `MSG`-Zeile, weil makemkvcon im Robot-Modus nichts auf stderr
+schreibt. Komprimierte Profile lesen die gerippte Datei wie
 jede andere Quelldatei, ein zusätzliches `backup --decrypt` gibt es noch nicht.
 MakeMKV ist Shareware (Blu-ray-Entschlüsselung kostenpflichtig, Trial zeitweise
 frei, Lizenzstand sichtbar in Statuskarte und Diagnose); es kontaktiert eigene
@@ -230,12 +246,32 @@ Verworfene Alternativen:
 
 ## 6b. UHD-Blu-ray (experimentell)
 
-UHD bleibt eine eigene, ausdrücklich experimentelle Stufe. Erkannt wird an
-`BDMV` plus mindestens einem Marker: `AACS/Content000.cer`, ein nichtleeres
-`Unit_Key_RO.inf` mit 64-Byte-Sätzen (AACS 2.x) oder eine MKB-Generation ab
-`0x40`. Ein genulltes Schlüsselfile allein genügt nicht. UHD-Fakten
-(`aacsVersion`, `busEncryptionRisk`, `unitKeysKnown`, LibreDrive-Zustand, HDR)
-stehen in der Analyse, die Stufe heißt dann `uhd`.
+UHD bleibt eine eigene, ausdrücklich experimentelle Stufe. Maßgeblich ist die
+AACS-Generation, die die Disc selbst nennt (`is_uhd`, `mkb_header`,
+`content_cert_generation`):
+
+- `AACS/MKB_RO.inf` beginnt mit dem Type-and-Version-Record (`10 00 00 0C`,
+  MKB-Typ ab Byte 4, Version ab Byte 8, wie in libaacs `mkb.c`). MKB-Typ
+  `0x48141003`/`0x48151003` heißt AACS 2.x und damit UHD, jeder andere Typ
+  AACS 1 und damit normale Blu-ray.
+- Fehlt ein solcher MKB-Kopf, entscheidet das erste Byte von
+  `AACS/Content000.cer`: `0x00` = AACS 1, `0x10` = AACS 2.
+- Nur wenn beides nichts Eindeutiges sagt, greifen die groben Marker: eine
+  vorhandene `Content000.cer`, ein nichtleeres `Unit_Key_RO.inf` mit
+  64-Byte-Sätzen oder eine MKB-Generation ab `0x40`. Ein genulltes
+  Schlüsselfile allein genügt nicht.
+
+Die groben Marker allein reichen nicht: jede AACS-Disc trägt eine
+`Content000.cer`, und normale Blu-rays erreichen MKB-Versionen weit über
+`0x40` (in der KEYDB z. B. „MKBv68“). Ohne die Generationsprüfung würde jede
+gekaufte Blu-ray als UHD gelten und mit `BlurayProtected(BusEncryption)`
+abgelehnt.
+
+UHD-Fakten (`aacsVersion`, `busEncryptionRisk`, `unitKeysKnown`,
+LibreDrive-Zustand, HDR) stehen in der Analyse, die Stufe heißt dann `uhd`. Der
+Unit Key wird in derselben KEYDB gesucht, die auch libaacs benutzt: Pfad aus
+den Einstellungen, sonst `%APPDATA%\aacs`, sonst `%ProgramData%\aacs`
+(`uhd::inspect_resolved`).
 
 - **Nur zwei Wege gelten als gangbar:** LibreDrive-Laufwerk (MakeMKV schaltet
   Bus Encryption ab) oder ein Unit Key für die Disc in der KEYDB. Fehlt beides,

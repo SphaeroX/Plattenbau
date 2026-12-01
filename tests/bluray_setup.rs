@@ -200,3 +200,29 @@ fn download_failure_keeps_the_old_file() {
     assert!(msg.contains("503"), "{msg}");
     assert!(fs::read_to_string(&keydb).unwrap().contains("Alt"));
 }
+
+/// The community database is tens of MiB from a slow host; the short timeout
+/// for metadata requests must not apply to it.
+#[test]
+fn slow_download_is_not_cut_off_by_the_metadata_timeout() {
+    let p = paths("setup-download-slow");
+    p.ensure_dirs().unwrap();
+    let keydb = p.target_keydb_path();
+    let body = zip_with(&[("KEYDB.cfg", &line("Langsam"))]);
+    let server = TestServer::start(move |_| {
+        std::thread::sleep(Duration::from_millis(700));
+        Response::bytes(200, body.clone())
+    });
+    let impatient = HttpClient::new(HttpConfig {
+        cache_dir: None,
+        min_interval: Duration::ZERO,
+        retry_base: Duration::from_millis(1),
+        timeout: Duration::from_millis(150),
+        ..Default::default()
+    });
+    let status = download_keydb(&impatient, &server.base, 0, &keydb);
+    assert!(
+        matches!(status, KeydbUpdate::Updated { entries: 1 }),
+        "{status:?}"
+    );
+}

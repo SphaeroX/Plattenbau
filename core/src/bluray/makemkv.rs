@@ -310,14 +310,31 @@ pub fn info_command(exe: &Path, disc: u32) -> CommandSpec {
         .arg(format!("disc:{disc}"))
 }
 
-pub fn mkv_command(exe: &Path, disc: u32, title: u32, output: &Path) -> CommandSpec {
+/// Share of the rip that is done, from a `PRGV:current,total,max` line: the
+/// overall bar, or the current one while the overall bar is still at zero.
+/// Both bars count up to `max`. `None` for every other line.
+pub fn rip_progress(line: &str) -> Option<f64> {
+    let mut f = line.strip_prefix("PRGV:")?.split(',');
+    let current: f64 = num(f.next()?)?;
+    let overall: f64 = num(f.next()?)?;
+    let max: f64 = num(f.next()?)?;
+    if max <= 0.0 {
+        return None;
+    }
+    let value = if overall > 0.0 { overall } else { current };
+    Some((value / max).clamp(0.0, 1.0))
+}
+
+/// `makemkvcon mkv <source> <title id> <destination folder>`: MakeMKV names the
+/// file itself and writes it into the (existing) folder.
+pub fn mkv_command(exe: &Path, disc: u32, title: u32, dest_dir: &Path) -> CommandSpec {
     CommandSpec::new(exe)
         .arg("--robot")
         .arg(MESSAGES)
         .arg("mkv")
         .arg(format!("disc:{disc}"))
         .arg(title.to_string())
-        .arg(output.as_os_str())
+        .arg(dest_dir.as_os_str())
 }
 
 pub fn info(

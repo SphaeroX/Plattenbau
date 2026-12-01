@@ -124,6 +124,12 @@ describe("BlurayStatus", () => {
     expect(screen.getByText("Blu-ray-Status wird geprüft …")).toBeTruthy();
   });
 
+  it("zeigt einen Fehler statt endlos zu laden", () => {
+    render(BlurayStatus, { status: null, loadError: "FFmpeg wurde nicht gefunden." });
+    expect(screen.queryByText("Blu-ray-Status wird geprüft …")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("FFmpeg wurde nicht gefunden.");
+  });
+
   it("kopiert die Diagnose standardmäßig anonymisiert", async () => {
     const onCopyDiagnostics = vi.fn().mockResolvedValue("Diagnose gespeichert.");
     render(BlurayStatus, { status: status(), onCopyDiagnostics });

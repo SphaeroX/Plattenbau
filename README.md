@@ -30,7 +30,7 @@ Voraussetzungen: Rust (rustup, `rust-toolchain.toml`), Node ≥ 26, MSVC Build T
 ```powershell
 npm install
 powershell -ExecutionPolicy Bypass -File scripts/fetch-ffmpeg.ps1   # FFmpeg-Sidecar + libdvdcss (einmalig)
-powershell -ExecutionPolicy Bypass -File scripts/fetch-bluray.ps1   # libaacs/libbdplus (optional, für Blu-ray)
+powershell -ExecutionPolicy Bypass -File scripts/fetch-bluray.ps1   # libaacs/libbdplus (einmalig, sonst bricht der Rust-Build ab)
 powershell -ExecutionPolicy Bypass -File scripts/fetch-keydb.ps1    # Schlüsseldatenbank (optional, für Blu-ray)
 powershell -ExecutionPolicy Bypass -File scripts/bluray-diagnostics.ps1  # Supportbericht (liest nur)
 node scripts/third-party-licenses.mjs                                 # Lizenzliste (einmalig, sonst bricht der Rust-Build ab)

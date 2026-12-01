@@ -12,6 +12,9 @@ export interface FfmpegStatusData {
 export type TitleInput =
   | { kind: "dvdTitle"; path: string; title: number }
   | { kind: "blurayTitle"; path: string; playlist: number }
+  // Field names stay snake_case: serde renames the variants only.
+  | { kind: "makeMkvTitle"; exe: string; disc_index: number; title_id: number }
+  | { kind: "bluraySegments"; files: string[] }
   | { kind: "file"; path: string };
 
 export interface Chapter {

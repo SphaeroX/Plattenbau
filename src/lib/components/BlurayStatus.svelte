@@ -3,11 +3,14 @@
 
   let {
     status,
+    loadError = null,
     onUpdateKeydb,
     onOpenSettings,
     onCopyDiagnostics,
   }: {
     status: BlurayStatus | null;
+    /** Why the status could not be read; without it `null` means "still loading". */
+    loadError?: string | null;
     onUpdateKeydb?: () => Promise<unknown>;
     onOpenSettings?: () => void;
     onCopyDiagnostics?: (anonymize: boolean) => Promise<string>;
@@ -78,7 +81,13 @@
   </header>
 
   {#if status === null}
-    <p class="muted">Blu-ray-Status wird geprüft …</p>
+    {#if loadError}
+      <p class="alert" role="alert">
+        Blu-ray-Status konnte nicht ermittelt werden: {loadError}
+      </p>
+    {:else}
+      <p class="muted">Blu-ray-Status wird geprüft …</p>
+    {/if}
   {:else}
     <dl>
       <dt>libbluray</dt>

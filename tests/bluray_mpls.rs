@@ -2,112 +2,29 @@ mod common;
 
 use plattenbau_core::bluray::mpls::{MplsError, parse_mpls};
 
-/// Build one playitem: clip, codec, flags, in/out ticks, stream list.
-struct Item<'a> {
-    clip: &'a str,
-    codec: &'a str,
-    flags: u16,
-    in_ticks: u32,
-    out_ticks: u32,
-    angles: u8,
-    streams: Vec<(u8, u16, &'a str)>,
+use common::{MplsItem, MplsMark, mpls_bytes};
+
+fn item(clip: &str, in_ticks: u32, out_ticks: u32) -> MplsItem {
+    MplsItem::new(clip, in_ticks, out_ticks)
 }
 
-fn item(clip: &str, in_ticks: u32, out_ticks: u32) -> Item<'_> {
-    Item {
-        clip,
-        codec: "M2TS",
-        flags: 0,
-        in_ticks,
-        out_ticks,
-        angles: 0,
-        streams: vec![],
-    }
-}
-
-fn playitem_bytes(i: &Item) -> Vec<u8> {
-    let mut body = Vec::new();
-    body.extend_from_slice(i.clip.as_bytes());
-    body.extend_from_slice(i.codec.as_bytes());
-    body.extend_from_slice(&i.flags.to_be_bytes());
-    body.push(0); // STC id
-    body.extend_from_slice(&i.in_ticks.to_be_bytes());
-    body.extend_from_slice(&i.out_ticks.to_be_bytes());
-    body.extend_from_slice(&0u64.to_be_bytes()); // UO mask
-    body.push(0); // random access
-    body.push(0); // still mode
-    body.extend_from_slice(&0u16.to_be_bytes()); // still time
-    if i.flags & 0x10 != 0 {
-        body.push(i.angles);
-        for _ in 1..i.angles {
-            body.extend_from_slice(&[0u8; 6]);
-        }
-    }
-    // STN: length + counts + streams
-    let mut stn = vec![0u8; 6]; // counts, filled below
-    for (kind, pid, lang) in &i.streams {
-        let mut entry = vec![*kind];
-        entry.extend_from_slice(&pid.to_be_bytes());
-        entry.push(4); // coding info length
-        entry.push(0); // audio format / placeholder
-        entry.extend_from_slice(lang.as_bytes());
-        stn.push(entry.len() as u8);
-        stn.extend_from_slice(&entry);
-        match kind {
-            0x80..=0x86 => stn[0] += 1,
-            0x90 => stn[1] += 1,
-            0x91 => stn[2] += 1,
-            _ => {}
-        }
-    }
-    body.extend_from_slice(&(stn.len() as u16).to_be_bytes());
-    body.extend_from_slice(&stn);
-
-    let mut out = Vec::new();
-    out.extend_from_slice(&(body.len() as u16).to_be_bytes());
-    out.extend_from_slice(&body);
-    out
-}
-
-fn mpls(items: &[Item], marks: &[(u8, u32)]) -> Vec<u8> {
-    let mut playlist = Vec::new();
-    playlist.extend_from_slice(&0u16.to_be_bytes()); // reserved
-    playlist.extend_from_slice(&(items.len() as u16).to_be_bytes());
-    playlist.extend_from_slice(&0u16.to_be_bytes()); // sub paths
-    for i in items {
-        playlist.extend_from_slice(&playitem_bytes(i));
-    }
-
-    let mut mark_block = Vec::new();
-    mark_block.extend_from_slice(&(marks.len() as u16).to_be_bytes());
-    for (kind, ts) in marks {
-        mark_block.extend_from_slice(&[0, *kind]);
-        mark_block.extend_from_slice(&0u16.to_be_bytes());
-        mark_block.extend_from_slice(&ts.to_be_bytes());
-        mark_block.extend_from_slice(&0u16.to_be_bytes());
-        mark_block.extend_from_slice(&0u32.to_be_bytes());
-    }
-
-    let playlist_start = 20u32;
-    let mark_start = playlist_start + 4 + playlist.len() as u32;
-
-    let mut out = Vec::new();
-    out.extend_from_slice(b"MPLS");
-    out.extend_from_slice(b"0200");
-    out.extend_from_slice(&playlist_start.to_be_bytes());
-    out.extend_from_slice(&mark_start.to_be_bytes());
-    out.extend_from_slice(&0u32.to_be_bytes()); // extension data
-    out.extend_from_slice(&(playlist.len() as u32).to_be_bytes());
-    out.extend_from_slice(&playlist);
-    out.extend_from_slice(&(mark_block.len() as u16).to_be_bytes());
-    out.extend_from_slice(&mark_block);
-    out
+/// Playlist whose marks all belong to the first playitem.
+fn mpls(items: &[MplsItem], marks: &[(u8, u32)]) -> Vec<u8> {
+    let marks: Vec<MplsMark> = marks
+        .iter()
+        .map(|(kind, ticks)| MplsMark {
+            kind: *kind,
+            playitem: 0,
+            ticks: *ticks,
+        })
+        .collect();
+    mpls_bytes(items, &marks)
 }
 
 #[test]
 fn parses_playitems_durations_and_streams() {
     let mut a = item("00001", 0, 45_000);
-    a.streams = vec![(0x80, 0x1100, "ger"), (0x90, 0x1200, "eng")];
+    a.streams = vec![(0x80, 0x1100, "ger".into()), (0x90, 0x1200, "eng".into())];
     let bytes = mpls(&[a, item("00002", 45_000, 90_000)], &[]);
     let p = parse_mpls(&bytes).unwrap();
     assert_eq!(p.playitems.len(), 2);
@@ -132,16 +49,20 @@ fn chapter_marks_become_seconds() {
 #[test]
 fn multi_angle_is_reported() {
     let mut i = item("00001", 0, 45_000);
-    i.flags = 0x10;
     i.angles = 3;
+    i.streams = vec![(0x81, 0x1100, "deu".into())];
     let p = parse_mpls(&mpls(&[i], &[])).unwrap();
     assert_eq!(p.playitems[0].angles, 3);
+    // The stream table follows the angle block; it is only found when the
+    // block (flag byte plus 10 bytes per extra angle) is skipped correctly.
+    assert_eq!(p.playitems[0].streams.len(), 1);
+    assert_eq!(p.playitems[0].streams[0].lang, "deu");
 }
 
 #[test]
 fn unknown_codec_is_kept() {
     let mut i = item("00001", 0, 45_000);
-    i.codec = "XXXX";
+    i.codec = "XXXX".into();
     let p = parse_mpls(&mpls(&[i], &[])).unwrap();
     assert_eq!(p.playitems[0].codec, "XXXX");
 }
@@ -154,16 +75,26 @@ fn wrong_signature_is_an_error() {
 }
 
 #[test]
-fn wrong_version_is_an_error() {
+fn unknown_version_is_an_error() {
     let mut bytes = mpls(&[item("00001", 0, 45_000)], &[]);
-    bytes[4..8].copy_from_slice(b"0300");
+    bytes[4..8].copy_from_slice(b"9999");
     assert!(matches!(parse_mpls(&bytes), Err(MplsError::Version)));
+}
+
+/// 0100 (early discs), 0200 (Blu-ray) and 0300 (UHD) share the layout read here.
+#[test]
+fn all_released_versions_are_read() {
+    for version in [b"0100", b"0200", b"0300"] {
+        let mut bytes = mpls(&[item("00001", 0, 45_000)], &[]);
+        bytes[4..8].copy_from_slice(version);
+        assert!(parse_mpls(&bytes).is_ok(), "{version:?}");
+    }
 }
 
 #[test]
 fn truncated_data_is_an_error() {
     let bytes = mpls(&[item("00001", 0, 45_000)], &[]);
-    for cut in [18, 24, 30, bytes.len() - 4] {
+    for cut in [18, 24, 30, 50, 70, bytes.len() - 4] {
         assert!(parse_mpls(&bytes[..cut]).is_err(), "cut at {cut}");
     }
 }
@@ -175,7 +106,7 @@ fn zero_playitems_is_an_error() {
 
 #[test]
 fn too_many_playitems_is_an_error() {
-    let items: Vec<Item> = (1..=1001).map(|_| item("00001", 0, 45_000)).collect();
+    let items: Vec<MplsItem> = (1..=1001).map(|_| item("00001", 0, 45_000)).collect();
     assert!(matches!(
         parse_mpls(&mpls(&items, &[])),
         Err(MplsError::Limits)
@@ -186,4 +117,91 @@ fn too_many_playitems_is_an_error() {
 fn out_time_before_in_time_gives_zero_duration() {
     let p = parse_mpls(&mpls(&[item("00001", 45_000, 0)], &[])).unwrap();
     assert_eq!(p.duration_secs(), 0.0);
+}
+
+/// Mark time stamps count on the clip of their playitem, not from the start
+/// of the playlist: clips start at an offset and playlists chain several.
+#[test]
+fn chapters_are_relative_to_the_playlist_start() {
+    let offset = 600 * 45_000;
+    let first = item("00001", offset, offset + 100 * 45_000);
+    let second = item("00002", offset, offset + 50 * 45_000);
+    let marks = [
+        MplsMark {
+            kind: 1,
+            playitem: 0,
+            ticks: offset,
+        },
+        MplsMark {
+            kind: 1,
+            playitem: 0,
+            ticks: offset + 40 * 45_000,
+        },
+        MplsMark {
+            kind: 1,
+            playitem: 1,
+            ticks: offset + 10 * 45_000,
+        },
+    ];
+    let p = parse_mpls(&mpls_bytes(&[first, second], &marks)).unwrap();
+    let chapters: Vec<f64> = p.chapter_secs().collect();
+    assert_eq!(chapters, vec![0.0, 40.0, 110.0]);
+}
+
+/// Streams come in table order (video, audio, subtitles, menus) and take
+/// their kind from the coding type of the attribute block.
+#[test]
+fn stream_kinds_follow_the_coding_type() {
+    use plattenbau_core::bluray::mpls::StreamKind;
+
+    let mut i = item("00001", 0, 45_000);
+    i.streams = vec![
+        (0x90, 0x1200, "eng".into()),
+        (0x1B, 0x1011, String::new()),
+        (0x91, 0x1400, "eng".into()),
+        (0x86, 0x1100, "deu".into()),
+        (0x92, 0x1800, "fra".into()),
+    ];
+    let p = parse_mpls(&mpls(&[i], &[])).unwrap();
+    let kinds: Vec<(StreamKind, u16, &str)> = p.playitems[0]
+        .streams
+        .iter()
+        .map(|s| (s.kind.clone(), s.pid, s.lang.as_str()))
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            (StreamKind::Video, 0x1011, "und"),
+            (StreamKind::Audio, 0x1100, "deu"),
+            (StreamKind::Subtitle, 0x1200, "eng"),
+            (StreamKind::Subtitle, 0x1800, "fra"),
+            (StreamKind::Graphics, 0x1400, "eng"),
+        ]
+    );
+}
+
+/// The stream list is provisional (ffprobe replaces it). A broken table must
+/// not cost the playlist its clip and its times.
+#[test]
+fn broken_stream_table_keeps_the_playitem() {
+    let mut i = item("00001", 0, 90_000);
+    i.streams = vec![(0x81, 0x1100, "deu".into())];
+    let good = mpls(&[i], &[]);
+    let p = parse_mpls(&good).unwrap();
+    assert_eq!(p.playitems[0].streams.len(), 1);
+
+    // Claim more audio streams than the table holds.
+    let mut bad = good.clone();
+    // The playitem body starts at the clip id: 32 fixed bytes, the STN length
+    // (2), two reserved bytes, the video count, then the audio count.
+    let body = bad
+        .windows(9)
+        .position(|w| w == b"00001M2TS")
+        .expect("playitem");
+    let audio_count = body + 32 + 2 + 2 + 1;
+    assert_eq!(bad[audio_count], 1, "fixture layout changed");
+    bad[audio_count] = 9;
+    let p = parse_mpls(&bad).unwrap();
+    assert_eq!(p.playitems[0].clip_id, "00001");
+    assert!((p.duration_secs() - 2.0).abs() < 1e-6);
 }
