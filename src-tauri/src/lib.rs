@@ -17,7 +17,7 @@ use plattenbau_core::naming::{self, Collision, MediaRef, NamingConfig};
 use plattenbau_core::nfo::{self, ArchiveItem, MetadataInput};
 use plattenbau_core::process::{CancelToken, SystemRunner};
 use plattenbau_core::queue::{ItemEpisode, Job, JobItem, JobMetadata};
-use plattenbau_core::source::{self, SourceAnalysis, Title};
+use plattenbau_core::source::{self, SourceAnalysis, Title, UnreadableTitle};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -347,18 +347,18 @@ async fn export_plan(
                     .titles
                     .iter()
                     .find(|t| t.number == item.title_number)?;
-                match &item.assignment {
-                    Assignment::Episodes { season, numbers } => archive_items.push(ArchiveItem {
+                if let Some((season, numbers, _)) = item.assignment.episodes() {
+                    archive_items.push(ArchiveItem {
                         video: target.clone(),
-                        season: *season,
-                        episodes: numbers.clone(),
-                    }),
-                    Assignment::Movie => archive_items.push(ArchiveItem {
+                        season,
+                        episodes: numbers.to_vec(),
+                    });
+                } else if item.assignment == Assignment::Movie {
+                    archive_items.push(ArchiveItem {
                         video: target.clone(),
                         season: 0,
                         episodes: Vec::new(),
-                    }),
-                    _ => {}
+                    });
                 }
                 Some(ExportJob {
                     title: title.clone(),
@@ -376,7 +376,9 @@ async fn export_plan(
         let input = match (request.series, request.movie) {
             (Some(series), _) => Some(MetadataInput::Series {
                 series,
-                season: request.season,
+                season: request
+                    .season
+                    .map(|s| matching::season_with_custom_titles(&request.plan, &s)),
             }),
             (None, Some(movie)) => Some(MetadataInput::Movie { movie }),
             _ => None,
@@ -434,12 +436,12 @@ fn queue_add(
                 .iter()
                 .find(|t| t.number == item.title_number)?
                 .clone();
-            let episode = match &item.assignment {
-                Assignment::Episodes { season, numbers } => Some(ItemEpisode {
-                    season: *season,
-                    episodes: numbers.clone(),
+            let episode = match (&item.assignment, item.assignment.episodes()) {
+                (_, Some((season, numbers, _))) => Some(ItemEpisode {
+                    season,
+                    episodes: numbers.to_vec(),
                 }),
-                Assignment::Movie => Some(ItemEpisode {
+                (Assignment::Movie, _) => Some(ItemEpisode {
                     season: 0,
                     episodes: Vec::new(),
                 }),
@@ -475,7 +477,9 @@ fn queue_add(
     archive::cleanup_parts(&PathBuf::from(&r.target_dir));
     let metadata = JobMetadata {
         series: r.series,
-        season: r.season,
+        season: r
+            .season
+            .map(|s| matching::season_with_custom_titles(&r.plan, &s)),
         movie: r.movie,
     };
     let id = queue_cmds::add_job(
@@ -533,7 +537,7 @@ fn estimate_size(request: EstimateRequest) -> f64 {
         .plan
         .items
         .iter()
-        .filter(|i| i.assignment != Assignment::Ignore)
+        .filter(|i| i.assignment.is_exported())
         .filter_map(|i| {
             let t = request.titles.iter().find(|t| t.number == i.title_number)?;
             let full = encode::estimate_size_mb(t, request.profile.as_ref());
@@ -555,6 +559,9 @@ struct ProposeRequest {
     /// For the archive index (already archived episodes → next start episode).
     target_dir: Option<String>,
     media: Option<MediaRef>,
+    /// Titles that could not be read: shown in the plan, keep their episode slot.
+    #[serde(default)]
+    unreadable: Vec<UnreadableTitle>,
 }
 
 #[derive(Serialize)]
@@ -568,7 +575,7 @@ struct ProposeResult {
 fn propose_plan(meta: State<'_, meta::MetaState>, request: ProposeRequest) -> ProposeResult {
     if request.movie {
         return ProposeResult {
-            plan: matching::propose_movie(&request.titles),
+            plan: matching::propose_movie_with_unreadable(&request.titles, &request.unreadable),
             start_episode: 0,
         };
     }
@@ -592,8 +599,9 @@ fn propose_plan(meta: State<'_, meta::MetaState>, request: ProposeRequest) -> Pr
         }
     });
     ProposeResult {
-        plan: matching::propose_series(
+        plan: matching::propose_series_with_unreadable(
             &request.titles,
+            &request.unreadable,
             &request.episodes,
             request.season,
             start,

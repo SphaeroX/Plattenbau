@@ -38,7 +38,7 @@
 
 ## Module im Core (Stand Roadmap-Ende)
 
-`process` (externe Programme, inkl. Umgebungsvariablen) · `ffmpeg` (Suche/Fähigkeiten) · `source` (Quellen, Titel, Heuristik, CSS-Retry) · `dvd` (libdvdcss-Methoden, Fähigkeits-/DLL-Erkennung) · `drives` (Laufwerke, Kopierschutz-Erkennung) · `export` (Remux, Staging, `.part`-Schreiben, Fortschritt) · `encode` (Profile, HW-Encoder) · `tracks` (Spurenauswahl) · `metadata` (TMDB/TVmaze/Fanart.tv, `MetadataService`) · `disclabel` · `matching` (Titel → Episode) · `naming` (Jellyfin-Pfade) · `nfo` (NFO/Artwork) · `archive` (Speicherplatz, Manifest, Prüfsummen) · `queue` (Warteschlange) · `report` · `settings`.
+`process` (externe Programme, inkl. Umgebungsvariablen) · `ffmpeg` (Suche/Fähigkeiten) · `source` (Quellen, Titel, Heuristik, CSS-Retry, nicht lesbare Titel mit Begründung in `SourceAnalysis.unreadable`) · `dvd` (libdvdcss-Methoden, Fähigkeits-/DLL-Erkennung) · `drives` (Laufwerke, Kopierschutz-Erkennung) · `export` (Remux, Staging, `.part`-Schreiben, Fortschritt) · `encode` (Profile, HW-Encoder) · `tracks` (Spurenauswahl) · `metadata` (TMDB/TVmaze/Fanart.tv, `MetadataService`) · `disclabel` · `matching` (Titel → Episode; `Assignment::NamedEpisodes` = von Hand getippter Titel, `Assignment::Unreadable` = nicht lesbarer Titel, hält seinen Episodenplatz frei; ohne Episodenliste fortlaufende Nummern) · `naming` (Jellyfin-Pfade) · `nfo` (NFO/Artwork) · `archive` (Speicherplatz, Manifest, Prüfsummen) · `queue` (Warteschlange) · `report` · `settings`.
 
 Tauri-Schicht: `src-tauri/src/lib.rs` (Quellen, Export/Plan, Encoder), `meta.rs` (Einstellungen, Metadaten), `queue_cmds.rs` (Warteschlange, Benachrichtigungen, Auto-Auswerfen).
 

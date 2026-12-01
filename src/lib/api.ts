@@ -24,6 +24,7 @@ import type {
   FfmpegStatusData,
   SourceAnalysis,
   Title,
+  UnreadableTitle,
 } from "./types";
 
 /** Thin wrappers around Tauri commands (src-tauri/src/lib.rs). */
@@ -120,6 +121,8 @@ export function proposePlan(request: {
   movie: boolean;
   targetDir: string | null;
   media: MediaRef | null;
+  /** Unreadable titles: shown in the plan and keep their episode slot. */
+  unreadable?: UnreadableTitle[];
 }): Promise<{ plan: MatchPlan; startEpisode: number }> {
   return invoke("propose_plan", { request });
 }

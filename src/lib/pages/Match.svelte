@@ -11,6 +11,7 @@
     seriesDetails,
   } from "../api";
   import HitList from "../components/HitList.svelte";
+  import ManualMedia from "../components/ManualMedia.svelte";
   import MatchTable from "../components/MatchTable.svelte";
   import { session } from "../session.svelte";
   import type { MediaKind, MediaRef, SearchHit, TargetInfo } from "../types";
@@ -80,6 +81,7 @@
         movie: sel.kind === "movie",
         targetDir: session.targetDir || null,
         media: { kind: sel.kind, title: sel.title, year: sel.year },
+        unreadable: $state.snapshot(analysis.unreadable ?? []),
       });
       session.plan = r.plan;
       session.startEpisode = r.startEpisode;
@@ -176,6 +178,30 @@
     }
   }
 
+  let manualOpen = $state(false);
+
+  /** Series/movie named by hand – no search hit, no metadata (episodes numbered by hand). */
+  async function applyManual(m: { kind: MediaKind; title: string; year: number | null }) {
+    error = null;
+    warnings = [];
+    kind = m.kind;
+    session.selection = {
+      kind: m.kind,
+      provider: "manual",
+      id: `manual:${m.title}`,
+      title: m.title,
+      year: m.year,
+      season: m.kind === "series" ? season : null,
+      disc: m.kind === "series" ? disc : null,
+      series: null,
+      movie: null,
+    };
+    session.season = null;
+    session.plan = null;
+    manualOpen = false;
+    await propose(null);
+  }
+
   // Keep season/disc of the selection in sync with the inputs.
   $effect(() => {
     const s = session.selection;
@@ -185,7 +211,12 @@
     }
   });
 
-  let seasonOptions = $derived(session.selection?.series?.seasons.map((s) => s.number) ?? [season]);
+  let seasonOptions = $derived.by(() => {
+    const known = session.selection?.series?.seasons.map((s) => s.number);
+    if (known && known.length > 0) return known;
+    // No metadata (named by hand): any season 0–30.
+    return Array.from({ length: 31 }, (_, i) => i);
+  });
 </script>
 
 <header class="head">
@@ -245,6 +276,19 @@
       <HitList {hits} selectedId={session.selection?.id ?? null} onPick={pick} />
     {/if}
     {#if loadingDetails}<p class="muted" role="status">Lade Details …</p>{/if}
+
+    <details class="manual" bind:open={manualOpen}>
+      <summary>Nicht gefunden? Serie oder Film von Hand benennen</summary>
+      <p class="muted small">
+        Ohne Online-Daten: Episoden werden ab der ersten Episode durchnummeriert, Titel lassen sich
+        in der Zuordnung eintippen.
+      </p>
+      <ManualMedia
+        initialTitle={session.selection?.title ?? query}
+        initialKind={kind === "movie" ? "movie" : "series"}
+        onApply={applyManual}
+      />
+    </details>
   </section>
 
   {#if session.selection}
@@ -260,6 +304,8 @@
         {:else}
           Film
         {/if}
+        {#if session.selection.provider === "manual"}
+          · von Hand benannt (ohne Metadaten){/if}
       </p>
     </section>
   {/if}
@@ -390,6 +436,19 @@
     border: 1px solid var(--line);
     background: transparent;
     cursor: pointer;
+  }
+  .manual summary {
+    cursor: pointer;
+    font-size: 13px;
+    color: var(--ac-ink);
+  }
+  .manual[open] {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .small {
+    font-size: 13px;
   }
   .foot {
     display: flex;

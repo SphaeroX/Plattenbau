@@ -26,7 +26,7 @@ npx vitest run -t "zeigt Fortschritt"   # einzelner UI-Test nach Name
 npm run test:watch                 # Watch-Modus
 ```
 
-Ein nacktes `cargo test` testet nur das Root-Paket (Core), nicht die Tauri-App. Vor dem ersten Rust-Build auf einem frischen Klon einmal `node scripts/third-party-licenses.mjs` ausführen (tauri-build verlangt die Bundle-Ressource `src-tauri/licenses/THIRD_PARTY_LICENSES.txt`). Integrationstests mit echtem FFmpeg erwarten den Sidecar in `src-tauri/binaries/` (einmalig `scripts/fetch-ffmpeg.ps1`) oder `PLATTENBAU_FFMPEG_DIR`.
+Ein nacktes `cargo test` testet nur das Root-Paket (Core), nicht die Tauri-App. Unter Linux braucht der Build der Tauri-App die GTK/WebKit-Entwicklungspakete (`libwebkit2gtk-4.1-dev`, `libgtk-3-dev`) und Dateien in `src-tauri/binaries/` mit Linux-Zielsuffix (Platzhalter genügen für `cargo check`/`clippy`); Tests in `tests/process.rs` und `real_sidecar_supports_dvd_video` setzen Windows bzw. FFmpeg mit `dvdvideo` voraus. Vor dem ersten Rust-Build auf einem frischen Klon einmal `node scripts/third-party-licenses.mjs` ausführen (tauri-build verlangt die Bundle-Ressource `src-tauri/licenses/THIRD_PARTY_LICENSES.txt`). Integrationstests mit echtem FFmpeg erwarten den Sidecar in `src-tauri/binaries/` (einmalig `scripts/fetch-ffmpeg.ps1`) oder `PLATTENBAU_FFMPEG_DIR`.
 
 ## Welche Tests wann ausführen
 
@@ -58,6 +58,7 @@ Eine Aufgabe ist fertig, wenn mechanisch prüfbar gilt:
 - Offline-HTTP: `tests/common/http.rs::TestServer` (eigener Mini-Server, Fixtures in `tests/fixtures/tmdb|tvmaze|fanart`).
 - Gemeinsame Test-Helfer: `tests/common/mod.rs` (`mod common;` in der Testdatei) – `ffmpeg_paths()`, `VideoSpec` + `generate_video()` für synthetische Videos (Spuren mit Sprache, Kapitel, Untertitel, interlaced, MKV oder MPEG-2), `ffprobe_json()`, `scratch_dir()`.
 - Prozess-Mocks: eigenes `ProcessRunner`-Fake in der Testdatei (Beispiel `tests/ffmpeg_status.rs`, `tests/dvd_css.rs` prüft `CommandSpec.env`).
+- Nicht lesbare Titel & manuelle Benennung: `tests/unreadable_titles.rs` (Core) sowie `tests/ui/planManual.test.ts`, `tests/ui/MatchTableManual.svelte.test.ts`, `tests/ui/TitleTableUnreadable.svelte.test.ts`, `tests/ui/ManualMedia.test.ts`.
 - Bundle-Konfiguration: `tests/bundle_config.rs` prüft, dass FFmpeg, libdvdcss-DLL und Lizenzen in `tauri.conf.json` bzw. den Skripten verankert bleiben.
 - Testdaten: kleine handgeschriebene Fixtures (ffprobe-JSON, API-Antworten) in `tests/fixtures/`; synthetische Videos/DVD-Strukturen werden per FFmpeg nach `tests/fixtures/generated/` erzeugt (ignoriert).
 - Nur manuell Prüfbares (echte Disc, GPU-Encoder, Optik) wird als Prüfprotokoll in der Task-Datei notiert – zusätzlich, nie anstelle automatischer Tests.

@@ -18,7 +18,7 @@ Plattenbau ist ein Windows-Desktopprogramm (Rust + Tauri), mit dem eine private 
 
 ## Aktueller Status
 
-Stand: 2026-11-30 – **Roadmap abgeschlossen**: alle 17 Tasks erledigt (Task_17 als Nachtrag: CSS-Entschlüsselung). Offene manuelle Prüfungen siehe „Auffälligkeiten & Details“.
+Stand: 2026-12-01 – **Roadmap abgeschlossen**: alle 18 Tasks erledigt (Nachträge: Task_17 CSS-Entschlüsselung, Task_18 nicht lesbare Titel & manuelle Benennung). Offene manuelle Prüfungen siehe „Auffälligkeiten & Details“.
 
 | Task | Titel | Status |
 |---|---|---|
@@ -39,6 +39,7 @@ Stand: 2026-11-30 – **Roadmap abgeschlossen**: alle 17 Tasks erledigt (Task_17
 | 15 | Einstellungen & Abschluss-Komfort | erledigt |
 | 16 | Windows-Installer | erledigt |
 | 17 | Kopierschutz (CSS) entschlüsseln | erledigt |
+| 18 | Nicht lesbare Titel & manuelle Benennung | erledigt |
 
 Status ist `offen`, `läuft` (Datei trägt das Präfix `RUN_`) oder `erledigt` (Datei liegt in `Archiv/`). Die Tabelle wird beim Archivieren eines Tasks aktualisiert.
 
