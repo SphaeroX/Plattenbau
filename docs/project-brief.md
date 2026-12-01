@@ -10,7 +10,7 @@ Plattenbau archiviert eine private DVD-Sammlung (Serien wie Doctor Who sowie Fil
 
 - Quellen: lesbares DVD-Laufwerk oder Ordner mit `VIDEO_TS`, ISO oder MKV.
 - Titelanalyse: Laufzeit, Kapitel, Ton- und Untertitelspuren; unwichtige Titel markieren.
-- Metadaten kostenlos aus TMDB (Deutsch, Fallback Englisch), TVmaze und Fanart.tv.
+- Metadaten kostenlos aus TMDB (Deutsch, Fallback Englisch), TVmaze und Fanart.tv; ohne TMDB-Schlüssel kommen deutsche (bzw. eingestellte) Titel von Wikidata.
 - Episodenzuordnung als Vorschlag, vom Nutzer bestätigt oder korrigiert; Mehrfachfolgen und Extras.
 - Benennung nach Jellyfin-Schema (`Serie (Jahr) - S01E01 - Titel`), `.nfo`-Dateien, Poster, Fanart, Thumbs.
 - Ausgabe: MKV verlustfrei, H.265/H.264 in MKV/MP4 mit Qualitätsstufen, Hardware-Encoder mit CPU-Fallback.

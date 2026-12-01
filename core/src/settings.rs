@@ -23,7 +23,7 @@ pub enum SettingsError {
 pub struct Settings {
     pub tmdb_api_key: String,
     pub fanart_api_key: String,
-    /// TMDB language code for titles and descriptions.
+    /// Language for titles and descriptions (TMDB; Wikidata titles without TMDB).
     pub metadata_language: String,
     pub fallback_language: String,
     /// Default archive root.

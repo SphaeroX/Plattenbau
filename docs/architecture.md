@@ -8,7 +8,7 @@
 - Desktop-Hülle: Tauri v2 (WebView2 unter Windows).
 - Frontend: Svelte + TypeScript, gebaut mit Vite; Node ≥ 26, Paketmanager npm.
 - Video: FFmpeg/ffprobe als externe Prozesse (Tauri-Sidecar, `externalBin`). Ziel: FFmpeg ≥ 7.1 mit `dvdvideo`-Demuxer (libdvdnav/libdvdread). CSS-Entschlüsselung über libdvdcss (statisch im Build bzw. `libdvdcss-2.dll` als Sidecar).
-- Metadaten: TMDB (Hauptquelle), TVmaze (Fallback, ohne Key), Fanart.tv (optional). Kein kostenpflichtiger Dienst.
+- Metadaten: TMDB (Hauptquelle), TVmaze (Fallback, ohne Key, nur Englisch), Wikidata (ohne Key: übersetzt englische TVmaze-Serien- und Episodentitel in die Metadatensprache, Zuordnung über den englischen Titel), Fanart.tv (optional). Kein kostenpflichtiger Dienst.
 - Datenhaltung: lokal im App-Datenordner (Einstellungen, Metadaten-Cache, Warteschlange); das Archiv selbst sind Dateien auf dem Ziel-Laufwerk.
 
 ## Architektur
@@ -38,7 +38,7 @@
 
 ## Module im Core (Stand Roadmap-Ende)
 
-`process` (externe Programme, inkl. Umgebungsvariablen) · `ffmpeg` (Suche/Fähigkeiten) · `source` (Quellen, Titel, Heuristik, CSS-Retry) · `dvd` (libdvdcss-Methoden, Fähigkeits-/DLL-Erkennung) · `drives` (Laufwerke, Kopierschutz-Erkennung) · `export` (Remux, Staging, `.part`-Schreiben, Fortschritt) · `encode` (Profile, HW-Encoder) · `tracks` (Spurenauswahl) · `metadata` (TMDB/TVmaze/Fanart.tv, `MetadataService`) · `disclabel` · `matching` (Titel → Episode) · `naming` (Jellyfin-Pfade) · `nfo` (NFO/Artwork) · `archive` (Speicherplatz, Manifest, Prüfsummen) · `queue` (Warteschlange) · `report` · `settings`.
+`process` (externe Programme, inkl. Umgebungsvariablen) · `ffmpeg` (Suche/Fähigkeiten) · `source` (Quellen, Titel, Heuristik, CSS-Retry) · `dvd` (libdvdcss-Methoden, Fähigkeits-/DLL-Erkennung) · `drives` (Laufwerke, Kopierschutz-Erkennung) · `export` (Remux, Staging, `.part`-Schreiben, Fortschritt) · `encode` (Profile, HW-Encoder) · `tracks` (Spurenauswahl) · `metadata` (TMDB/TVmaze/Fanart.tv, Wikidata-Titel, `MetadataService`) · `disclabel` · `matching` (Titel → Episode) · `naming` (Jellyfin-Pfade) · `nfo` (NFO/Artwork) · `archive` (Speicherplatz, Manifest, Prüfsummen) · `queue` (Warteschlange) · `report` · `settings`.
 
 Tauri-Schicht: `src-tauri/src/lib.rs` (Quellen, Export/Plan, Encoder), `meta.rs` (Einstellungen, Metadaten), `queue_cmds.rs` (Warteschlange, Benachrichtigungen, Auto-Auswerfen).
 

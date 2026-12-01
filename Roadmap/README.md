@@ -6,7 +6,7 @@ Projektübergreifendes Gedächtnis. Agenten lesen diese Datei vor jedem Task und
 
 Plattenbau ist ein Windows-Desktopprogramm (Rust + Tauri), mit dem eine private DVD-Sammlung (Serien wie Doctor Who sowie Filme) sauber benannt, mit Metadaten und Artwork versehen und Jellyfin/Kodi-kompatibel auf einer externen Festplatte archiviert wird. Das Programm soll performant sein und viele Discs hintereinander über eine Warteschlange abarbeiten können.
 
-**Was die Software tut:** Der Nutzer wählt eine Quelle (lesbares DVD-Laufwerk oder ein Ordner mit `VIDEO_TS`-Struktur, ISO oder MKV-Dateien) und einen Zielordner. Plattenbau analysiert die Titel (Laufzeit, Kapitel, Ton- und Untertitelspuren), sucht die Serie bzw. den Film in kostenlosen Online-Datenbanken (TMDB als Hauptquelle, TVmaze als Fallback, Fanart.tv optional für Artwork), schlägt eine Zuordnung DVD-Titel → Episode vor, die der Nutzer bestätigt oder korrigiert, und exportiert dann – wahlweise verlustfrei als MKV (Remux) oder komprimiert als H.265/H.264 in MKV/MP4 mit Qualitätsstufen und Hardware-Beschleunigung. Dateien werden nach Jellyfin-Schema benannt (`Doctor Who (2005)/Season 01/Doctor Who (2005) - S01E01 - Rose.mkv`), dazu kommen `.nfo`-Dateien, Poster, Fanart und Vorschaubilder. Eine GUI zeigt Auswahl, Zuordnung, Warteschlange und Fortschritt.
+**Was die Software tut:** Der Nutzer wählt eine Quelle (lesbares DVD-Laufwerk oder ein Ordner mit `VIDEO_TS`-Struktur, ISO oder MKV-Dateien) und einen Zielordner. Plattenbau analysiert die Titel (Laufzeit, Kapitel, Ton- und Untertitelspuren), sucht die Serie bzw. den Film in kostenlosen Online-Datenbanken (TMDB als Hauptquelle, TVmaze als Fallback, Wikidata für übersetzte Titel ohne Schlüssel, Fanart.tv optional für Artwork), schlägt eine Zuordnung DVD-Titel → Episode vor, die der Nutzer bestätigt oder korrigiert, und exportiert dann – wahlweise verlustfrei als MKV (Remux) oder komprimiert als H.265/H.264 in MKV/MP4 mit Qualitätsstufen und Hardware-Beschleunigung. Dateien werden nach Jellyfin-Schema benannt (`Doctor Who (2005)/Season 01/Doctor Who (2005) - S01E01 - Rose.mkv`), dazu kommen `.nfo`-Dateien, Poster, Fanart und Vorschaubilder. Eine GUI zeigt Auswahl, Zuordnung, Warteschlange und Fortschritt.
 
 **Zielgruppe:** Ein einzelner Privatnutzer unter Windows ohne Fachkenntnisse zu Video-Codecs, der seine eigene DVD-Sammlung digitalisieren möchte. Die Oberfläche muss deshalb verständliche Standardwerte und klare Meldungen bieten.
 
@@ -18,7 +18,7 @@ Plattenbau ist ein Windows-Desktopprogramm (Rust + Tauri), mit dem eine private 
 
 ## Aktueller Status
 
-Stand: 2026-11-30 – **Roadmap abgeschlossen**: alle 17 Tasks erledigt (Task_17 als Nachtrag: CSS-Entschlüsselung). Offene manuelle Prüfungen siehe „Auffälligkeiten & Details“.
+Stand: 2026-12-01 – **Roadmap abgeschlossen**: alle 18 Tasks erledigt (Nachträge: Task_17 CSS-Entschlüsselung, Task_18 deutsche Titel über Wikidata). Offene manuelle Prüfungen siehe „Auffälligkeiten & Details“.
 
 | Task | Titel | Status |
 |---|---|---|
@@ -39,6 +39,7 @@ Stand: 2026-11-30 – **Roadmap abgeschlossen**: alle 17 Tasks erledigt (Task_17
 | 15 | Einstellungen & Abschluss-Komfort | erledigt |
 | 16 | Windows-Installer | erledigt |
 | 17 | Kopierschutz (CSS) entschlüsseln | erledigt |
+| 18 | Lokalisierte Titel ohne API-Schlüssel (Wikidata) | erledigt |
 
 Status ist `offen`, `läuft` (Datei trägt das Präfix `RUN_`) oder `erledigt` (Datei liegt in `Archiv/`). Die Tabelle wird beim Archivieren eines Tasks aktualisiert.
 
@@ -115,6 +116,9 @@ Globale Informationen, Architekturentscheidungen und Wissen, das für das gesamt
 
 **Aus Task_16:**
 - Installer per `npm run tauri build` (NSIS, pro Benutzer), Prüfung mit `scripts/verify-bundle.ps1`; Lizenzdateien unter `licenses/` im Installationsordner.
+
+**Aus Task_18:**
+- `metadata::WikidataLocalizer` (SPARQL, ohne Schlüssel) übersetzt englische TVmaze-Titel in die Metadatensprache; `MetadataService::with_localizer`. Zuordnung über den englischen Titel, weil Wikidata Staffeln teils anders zählt (Doctor Who 2005 = Staffel 27 ff.). Beschreibungen bleiben ohne TMDB Englisch. Episoden mit übersetztem Titel tragen `source` `…+wikidata`.
 
 ## Auffälligkeiten & Details
 

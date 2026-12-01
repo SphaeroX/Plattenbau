@@ -1,6 +1,7 @@
 //! Metadata from online databases behind a provider-neutral model.
 //!
-//! Providers: TMDB (main), later TVmaze and Fanart.tv (Task_06). All are free;
+//! Providers: TMDB (main), TVmaze and Fanart.tv (Task_06), Wikidata for
+//! localized titles without a key (Task_18). All are free;
 //! paid sources may be added as further [`MetadataProvider`] implementations.
 
 mod fanart;
@@ -8,6 +9,7 @@ mod http;
 mod service;
 mod tmdb;
 mod tvmaze;
+mod wikidata;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -17,6 +19,7 @@ pub use http::{HttpClient, HttpConfig};
 pub use service::{MetadataService, MovieOutcome, SearchOutcome, SeasonOutcome, SeriesOutcome};
 pub use tmdb::TmdbProvider;
 pub use tvmaze::TvmazeProvider;
+pub use wikidata::{LocalizedEpisode, LocalizedSeries, WikidataLocalizer};
 
 #[derive(Debug, Error)]
 pub enum MetadataError {

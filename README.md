@@ -1,6 +1,6 @@
 # Plattenbau
 
-Windows-Programm zum Archivieren einer privaten DVD-Sammlung: Titel einlesen, Serie oder Film online erkennen (TMDB, TVmaze, Fanart.tv), Episoden zuordnen und Jellyfin/Kodi-gerecht auf eine externe Festplatte schreiben – verlustfrei als MKV oder platzsparend als H.265/H.264, mit `.nfo`-Dateien, Postern und Prüfsummen.
+Windows-Programm zum Archivieren einer privaten DVD-Sammlung: Titel einlesen, Serie oder Film online erkennen (TMDB, TVmaze, Wikidata, Fanart.tv), Episoden zuordnen und Jellyfin/Kodi-gerecht auf eine externe Festplatte schreiben – verlustfrei als MKV oder platzsparend als H.265/H.264, mit `.nfo`-Dateien, Postern und Prüfsummen.
 
 > CSS-geschützte Discs werden mit libdvdcss entschlüsselt und archiviert. Nur wenn die Entschlüsselung scheitert, erscheint eine verständliche Meldung.
 
@@ -12,7 +12,7 @@ Den aktuellen Installer gibt es unter [Releases](https://github.com/SphaeroX/Pla
 
 1. `Plattenbau_<version>_x64-setup.exe` ausführen (Installation nur für den aktuellen Benutzer, keine Administratorrechte nötig).
 2. Windows SmartScreen kann warnen („Unbekannter Herausgeber“), weil der Installer nicht kostenpflichtig signiert ist: **Weitere Informationen → Trotzdem ausführen**.
-3. Plattenbau starten → **Einstellungen**: Archivordner auf der externen Festplatte wählen und optional einen kostenlosen TMDB-API-Schlüssel eintragen (ohne Schlüssel sucht Plattenbau über TVmaze, nur englische Texte).
+3. Plattenbau starten → **Einstellungen**: Archivordner auf der externen Festplatte wählen und optional einen kostenlosen TMDB-API-Schlüssel eintragen (ohne Schlüssel sucht Plattenbau über TVmaze; Serien- und Episodentitel kommen dann über Wikidata in der eingestellten Sprache, Beschreibungen bleiben Englisch).
 
 Beim Deinstallieren bleiben Archiv, Einstellungen und Warteschlange erhalten.
 

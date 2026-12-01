@@ -1,0 +1,136 @@
+{
+  "head": {
+    "vars": ["show", "showLabel", "article", "ep", "epLabel", "epEn", "season", "number"]
+  },
+  "results": {
+    "bindings": [
+      {
+        "season": {
+          "type": "literal",
+          "value": "27"
+        },
+        "ep": {
+          "type": "uri",
+          "value": "http://www.wikidata.org/entity/Q2052558"
+        },
+        "number": {
+          "type": "literal",
+          "value": "1"
+        },
+        "epEn": {
+          "xml:lang": "en",
+          "type": "literal",
+          "value": "Rose"
+        },
+        "epLabel": {
+          "xml:lang": "de",
+          "type": "literal",
+          "value": "Rose"
+        },
+        "show": {
+          "type": "uri",
+          "value": "http://www.wikidata.org/entity/Q39243484"
+        },
+        "showLabel": {
+          "xml:lang": "de",
+          "type": "literal",
+          "value": "Doctor Who"
+        }
+      },
+      {
+        "season": {
+          "type": "literal",
+          "value": "27"
+        },
+        "ep": {
+          "type": "uri",
+          "value": "http://www.wikidata.org/entity/Q28854"
+        },
+        "number": {
+          "type": "literal",
+          "value": "2"
+        },
+        "epEn": {
+          "xml:lang": "en",
+          "type": "literal",
+          "value": "The End of the World"
+        },
+        "epLabel": {
+          "xml:lang": "de",
+          "type": "literal",
+          "value": "Das Ende der Welt"
+        },
+        "show": {
+          "type": "uri",
+          "value": "http://www.wikidata.org/entity/Q39243484"
+        },
+        "showLabel": {
+          "xml:lang": "de",
+          "type": "literal",
+          "value": "Doctor Who"
+        }
+      },
+      {
+        "season": {
+          "type": "literal",
+          "value": "27"
+        },
+        "ep": {
+          "type": "uri",
+          "value": "http://www.wikidata.org/entity/Q2477742"
+        },
+        "number": {
+          "type": "literal",
+          "value": "3"
+        },
+        "epEn": {
+          "xml:lang": "en",
+          "type": "literal",
+          "value": "The Unquiet Dead"
+        },
+        "epLabel": {
+          "xml:lang": "de",
+          "type": "literal",
+          "value": "Die rastlosen Toten"
+        },
+        "show": {
+          "type": "uri",
+          "value": "http://www.wikidata.org/entity/Q39243484"
+        },
+        "showLabel": {
+          "xml:lang": "de",
+          "type": "literal",
+          "value": "Doctor Who"
+        }
+      },
+      {
+        "season": {
+          "type": "literal",
+          "value": "27"
+        },
+        "ep": {
+          "type": "uri",
+          "value": "http://www.wikidata.org/entity/Q2477751"
+        },
+        "number": {
+          "type": "literal",
+          "value": "4"
+        },
+        "epEn": {
+          "xml:lang": "en",
+          "type": "literal",
+          "value": "Aliens of London"
+        },
+        "show": {
+          "type": "uri",
+          "value": "http://www.wikidata.org/entity/Q39243484"
+        },
+        "showLabel": {
+          "xml:lang": "de",
+          "type": "literal",
+          "value": "Doctor Who"
+        }
+      }
+    ]
+  }
+}

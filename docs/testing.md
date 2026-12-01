@@ -55,7 +55,7 @@ Eine Aufgabe ist fertig, wenn mechanisch prüfbar gilt:
 - Unit-Tests: im Rust-Modul (`#[cfg(test)] mod tests`) für private Logik.
 - Integrationstests (Rust): `tests/<bereich>.rs` im Hauptverzeichnis, z. B. `tests/naming.rs`, `tests/episode_matching.rs`.
 - UI-Tests: `tests/ui/<Komponente>.test.ts` (per `include` in `vitest.config.ts`); Tests mit Runes-Zustand (`$state` für `$bindable`-Props) heißen `*.svelte.test.ts`, `$state` nur als Variablen-Initialisierer. `tests/ui/setup.ts` räumt nach jedem Test auf.
-- Offline-HTTP: `tests/common/http.rs::TestServer` (eigener Mini-Server, Fixtures in `tests/fixtures/tmdb|tvmaze|fanart`).
+- Offline-HTTP: `tests/common/http.rs::TestServer` (eigener Mini-Server, Fixtures in `tests/fixtures/tmdb|tvmaze|fanart|wikidata`).
 - Gemeinsame Test-Helfer: `tests/common/mod.rs` (`mod common;` in der Testdatei) – `ffmpeg_paths()`, `VideoSpec` + `generate_video()` für synthetische Videos (Spuren mit Sprache, Kapitel, Untertitel, interlaced, MKV oder MPEG-2), `ffprobe_json()`, `scratch_dir()`.
 - Prozess-Mocks: eigenes `ProcessRunner`-Fake in der Testdatei (Beispiel `tests/ffmpeg_status.rs`, `tests/dvd_css.rs` prüft `CommandSpec.env`).
 - Bundle-Konfiguration: `tests/bundle_config.rs` prüft, dass FFmpeg, libdvdcss-DLL und Lizenzen in `tauri.conf.json` bzw. den Skripten verankert bleiben.

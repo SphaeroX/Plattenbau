@@ -1,12 +1,13 @@
 //! Combines providers by fixed priorities:
 //! texts TMDB (de → en) → TVmaze (en); episode lists TMDB, gaps from TVmaze;
-//! artwork TMDB + Fanart.tv. A failing secondary source only yields a warning.
+//! artwork TMDB + Fanart.tv; English TVmaze titles are translated via Wikidata.
+//! A failing secondary source only yields a warning.
 
 use serde::Serialize;
 
 use super::{
     ArtworkProvider, ImageKind, MediaKind, MetadataError, MetadataProvider, Movie, SearchHit,
-    Season, Series, TvmazeProvider,
+    Season, Series, TvmazeProvider, WikidataLocalizer,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -41,6 +42,8 @@ pub struct MetadataService {
     primary: Box<dyn MetadataProvider>,
     tvmaze: Option<Box<TvmazeProvider>>,
     artwork: Vec<Box<dyn ArtworkProvider>>,
+    /// Translates English TVmaze titles (no key needed).
+    localizer: Option<WikidataLocalizer>,
     /// Preferred artwork language (ISO 639-1).
     lang: String,
 }
@@ -57,8 +60,14 @@ impl MetadataService {
             primary,
             tvmaze,
             artwork,
+            localizer: None,
             lang: "de".into(),
         }
+    }
+
+    pub fn with_localizer(mut self, localizer: WikidataLocalizer) -> Self {
+        self.localizer = Some(localizer);
+        self
     }
 
     pub fn with_artwork_language(mut self, lang: impl Into<String>) -> Self {
@@ -129,6 +138,13 @@ impl MetadataService {
             .ok_or_else(|| MetadataError::NotFound("TVmaze".into()))?;
         let mut warnings = Vec::new();
         let mut series = t.series(id)?;
+        if let Some(l) = &self.localizer {
+            match l.lookup(&series.ids) {
+                Ok(Some(loc)) => loc.apply_to_series(&mut series),
+                Ok(None) => {}
+                Err(e) => warnings.push(format!("Wikidata: {e}")),
+            }
+        }
         self.add_series_art(&mut series, &mut warnings);
         Ok(SeriesOutcome { series, warnings })
     }
@@ -211,6 +227,16 @@ impl MetadataService {
         }
         if season.episodes.is_empty() {
             return Err(MetadataError::NotFound(format!("Staffel {number}")));
+        }
+        let english = season.episodes.iter().any(|e| e.source.contains("tvmaze"));
+        if let (Some(l), true) = (&self.localizer, english) {
+            match l.lookup(&series.ids) {
+                Ok(Some(loc)) => {
+                    loc.apply_to_season(&mut season);
+                }
+                Ok(None) => {}
+                Err(e) => warnings.push(format!("Wikidata: {e}")),
+            }
         }
         Ok(SeasonOutcome { season, warnings })
     }

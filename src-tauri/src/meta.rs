@@ -7,6 +7,7 @@ use plattenbau_core::disclabel::{self, DiscGuess};
 use plattenbau_core::metadata::{
     FanartProvider, HttpClient, HttpConfig, MediaKind, MetadataService, MovieOutcome,
     SearchOutcome, SeasonOutcome, Series, SeriesOutcome, TmdbProvider, TvmazeProvider,
+    WikidataLocalizer,
 };
 use plattenbau_core::settings::Settings;
 use tauri::State;
@@ -77,11 +78,13 @@ impl MetaState {
             ),
             Some(Box::new(TvmazeProvider::new(http.clone()))),
             vec![Box::new(FanartProvider::new(
-                http,
+                http.clone(),
                 s.fanart_api_key.clone(),
             ))],
         )
-        .with_artwork_language(lang2))
+        .with_artwork_language(lang2)
+        // Localized titles without a key when TMDB is missing (TVmaze is English only).
+        .with_localizer(WikidataLocalizer::new(http, s.metadata_language.clone())))
     }
 }
 
