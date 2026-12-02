@@ -19,7 +19,7 @@ Plattenbau ist ein Windows-Desktopprogramm (Rust + Tauri), mit dem eine private 
 
 ## Aktueller Status
 
-Stand: 2026-12-01 - **Phase 1 (DVD) abgeschlossen**: alle 19 Tasks erledigt (Nachträge: Task_17 CSS-Entschlüsselung, Task_18 nicht lesbare Titel & manuelle Benennung, Task_19 deutsche Titel über Wikidata). **Phase 2 (Blu-ray/UHD)** ist als Task_20-31 angelegt; Task_20 (Erkennung und Fähigkeitsstatus), Task_21 (Playlists lesen), Task_22 (Schlüsselbibliotheken, KEYDB-Abruf), Task_23 (AACS entschlüsseln), Task_24 (BD+), Task_25 (Verschleierung auflösen), Task_26 (Blu-ray-Oberfläche), Task_27 (DVD-Strukturschutz), Task_28 (Prüfmatrix, Diagnose, Kurzhinweis) und Task_29 (MakeMKV als optionales Backend) sowie Task_30 (UHD, experimentell) und Task_31 (Hintergrund-Entschlüsseler) sind erledigt; die Roadmap ist abgeschlossen. Grundlage ist die Recherche in [../docs/bluray.md](../docs/bluray.md). Offene manuelle Prüfungen siehe "Auffälligkeiten & Details".
+Stand: 2026-12-02 - **Phase 1 (DVD) abgeschlossen**: alle 19 Tasks erledigt (Nachträge: Task_17 CSS-Entschlüsselung, Task_18 nicht lesbare Titel & manuelle Benennung, Task_19 deutsche Titel über Wikidata). **Phase 2 (Blu-ray/UHD)** ist als Task_20-31 angelegt; Task_20 (Erkennung und Fähigkeitsstatus), Task_21 (Playlists lesen), Task_22 (Schlüsselbibliotheken, KEYDB-Abruf), Task_23 (AACS entschlüsseln), Task_24 (BD+), Task_25 (Verschleierung auflösen), Task_26 (Blu-ray-Oberfläche), Task_27 (DVD-Strukturschutz), Task_28 (Prüfmatrix, Diagnose, Kurzhinweis) und Task_29 (MakeMKV als optionales Backend) sowie Task_30 (UHD, experimentell) und Task_31 (Hintergrund-Entschlüsseler) sind erledigt. **Phase 3 (Rettungsmodus für verkratzte Discs)**: Task_32-34, Grundlage ist die Recherche vom 2026-12-02 (in Task_32/33 zusammengefasst); Task_34 nur bei Bedarf nach der manuellen Prüfung von Task_33. Grundlage ist die Recherche in [../docs/bluray.md](../docs/bluray.md). Offene manuelle Prüfungen siehe "Auffälligkeiten & Details".
 
 | Task | Titel | Status |
 |---|---|---|
@@ -54,6 +54,9 @@ Stand: 2026-12-01 - **Phase 1 (DVD) abgeschlossen**: alle 19 Tasks erledigt (Nac
 | 29 | MakeMKV als optionales Backend | erledigt |
 | 30 | UHD (AACS 2.x, HDR) – experimentell | erledigt |
 | 31 | Hintergrund-Entschlüsseler erkennen | erledigt |
+| 32 | Lesefehler beim Export erkennen (Rettungsmodus 1) | erledigt |
+| 33 | Rettungsexport mit Segment-Neustart (Rettungsmodus 2) | erledigt |
+| 34 | Sektorgenaue Rettung (Rettungsmodus 3) | offen |
 
 Status ist `offen`, `läuft` (Datei trägt das Präfix `RUN_`) oder `erledigt` (Datei liegt in `Archiv/`). Die Tabelle wird beim Archivieren eines Tasks aktualisiert.
 

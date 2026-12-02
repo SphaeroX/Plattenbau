@@ -2,7 +2,7 @@
 
 Windows-Programm zum Archivieren einer privaten DVD- und Blu-ray-Sammlung: Titel einlesen, Serie oder Film online erkennen (TMDB, TVmaze, Wikidata, Fanart.tv), Episoden zuordnen und Jellyfin/Kodi-gerecht auf eine externe Festplatte schreiben - verlustfrei als MKV oder platzsparend als H.265/H.264, mit `.nfo`-Dateien, Postern und Prüfsummen.
 
-> CSS-geschützte DVDs werden mit libdvdcss entschlüsselt, Blu-rays über libaacs/libbdplus und die Community-Schlüsseldatenbank (optional MakeMKV). DVD-Strukturschutz (ARccOS/PuppetLock/RipGuard) wird mit Fehlertoleranz übersprungen und sichtbar gemeldet. Plattenbau macht legale Privatkopien eigener Discs – wie DVDFab, nur als offenes Tool. Details und Grenzen in [docs/bluray.md](docs/bluray.md), Abdeckung in [docs/bluray-verification.md](docs/bluray-verification.md).
+> CSS-geschützte DVDs werden mit libdvdcss entschlüsselt, Blu-rays über libaacs/libbdplus und die Community-Schlüsseldatenbank (optional MakeMKV). DVD-Strukturschutz (ARccOS/PuppetLock/RipGuard) wird mit Fehlertoleranz übersprungen und sichtbar gemeldet. Verkratzte Discs brechen nicht mehr stillschweigend ab: Plattenbau meldet die Fehlstelle und rettet den Titel auf Wunsch mit Lücken („Mit Lücken retten“ in der Warteschlange). Plattenbau macht legale Privatkopien eigener Discs – wie DVDFab, nur als offenes Tool. Details und Grenzen in [docs/bluray.md](docs/bluray.md), Abdeckung in [docs/bluray-verification.md](docs/bluray-verification.md).
 
 ## Download
 

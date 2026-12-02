@@ -16,8 +16,43 @@ pub enum ExportError {
     Target(String),
     #[error("FFmpeg meldet einen Fehler: {0}")]
     Ffmpeg(String),
+    /// The source could not be read any further (scratch, dirt). Never a
+    /// truncated "success" (Task_32).
+    #[error(
+        "{READ_ERROR_PREFIX} bei {} von {} – die Disc ist vermutlich verkratzt oder verschmutzt. Mit „Mit Lücken retten“ in der Warteschlange springt Plattenbau über die Fehlstellen.",
+        clock(*reached_secs),
+        clock(*total_secs)
+    )]
+    ReadError { reached_secs: f64, total_secs: f64 },
     #[error(transparent)]
     Process(#[from] ProcessError),
+}
+
+/// Every [`ExportError::ReadError`] message starts with this; the queue uses
+/// it to offer the rescue mode.
+pub const READ_ERROR_PREFIX: &str = "Lesefehler";
+
+/// `h:mm:ss` for messages.
+pub fn clock(secs: f64) -> String {
+    let s = secs.max(0.0).round() as u64;
+    format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+}
+
+/// Read-error markers of FFmpeg, libdvdnav and the OS (lower case).
+const READ_ERROR_MARKERS: [&str; 7] = [
+    "error during demuxing",
+    "unable to read next block",
+    "error reading from dvd",
+    "error reading nav packet",
+    "input/output error",
+    "i/o error",
+    "read error",
+];
+
+/// True when FFmpeg's stderr shows that the source stopped being readable.
+pub fn has_read_error(stderr: &str) -> bool {
+    let lower = stderr.to_lowercase();
+    READ_ERROR_MARKERS.iter().any(|m| lower.contains(m))
 }
 
 /// One export: a title (optionally only `range` = (start, end) seconds) into `output`.
@@ -378,8 +413,33 @@ pub(crate) fn run_ffmpeg_with_progress(
     cmd: &CommandSpec,
     output: &Path,
     total_secs: f64,
+    on_progress: ProgressSink,
+    cancel: CancelToken,
+) -> Result<(), ExportError> {
+    run_ffmpeg(runner, cmd, output, total_secs, on_progress, cancel, false)
+}
+
+/// Like [`run_ffmpeg_with_progress`], but after a read error the part read so
+/// far becomes `output` (rescue export, Task_33). The error is still returned.
+pub(crate) fn run_ffmpeg_keep_partial(
+    runner: &dyn ProcessRunner,
+    cmd: &CommandSpec,
+    output: &Path,
+    total_secs: f64,
+    on_progress: ProgressSink,
+    cancel: CancelToken,
+) -> Result<(), ExportError> {
+    run_ffmpeg(runner, cmd, output, total_secs, on_progress, cancel, true)
+}
+
+fn run_ffmpeg(
+    runner: &dyn ProcessRunner,
+    cmd: &CommandSpec,
+    output: &Path,
+    total_secs: f64,
     mut on_progress: ProgressSink,
     cancel: CancelToken,
+    keep_partial: bool,
 ) -> Result<(), ExportError> {
     match output.parent() {
         Some(dir) if !dir.as_os_str().is_empty() && !dir.is_dir() => {
@@ -394,10 +454,15 @@ pub(crate) fn run_ffmpeg_with_progress(
         _ => cmd.args.push(part.as_os_str().to_owned()),
     }
     let mut parser = ProgressParser::new(total_secs);
+    let reached = std::sync::Arc::new(std::sync::Mutex::new(0.0_f64));
+    let reached_sink = reached.clone();
     let result = runner.spawn(
         &cmd,
         Box::new(move |line| {
             if let Some(u) = parser.feed(line) {
+                if let Ok(mut r) = reached_sink.lock() {
+                    *r = r.max(u.out_secs);
+                }
                 on_progress(u);
             }
         }),
@@ -424,6 +489,22 @@ pub(crate) fn run_ffmpeg_with_progress(
         }
         return Err(ExportError::Cancelled);
     }
+    if has_read_error(&out.stderr) {
+        // FFmpeg ends with exit code 0 after a demuxing error: the file would be
+        // cut off at the scratch. Never pass that off as a finished title.
+        if keep_partial && part.is_file() {
+            let _ = std::fs::remove_file(output);
+            if std::fs::rename(&part, output).is_err() {
+                cleanup();
+            }
+        } else {
+            cleanup();
+        }
+        return Err(ExportError::ReadError {
+            reached_secs: reached.lock().map(|r| *r).unwrap_or(0.0),
+            total_secs,
+        });
+    }
     if !out.success() {
         cleanup();
         return Err(ExportError::Ffmpeg(summarize_ffmpeg_error(&out.stderr)));
@@ -442,7 +523,7 @@ pub(crate) fn run_ffmpeg_with_progress(
 }
 
 /// Share one progress sink between two sequential stages.
-fn shared_sink(sink: std::sync::Arc<std::sync::Mutex<ProgressSink>>) -> ProgressSink {
+pub(crate) fn shared_sink(sink: std::sync::Arc<std::sync::Mutex<ProgressSink>>) -> ProgressSink {
     Box::new(move |u| {
         if let Ok(mut s) = sink.lock() {
             s(u);
@@ -451,7 +532,7 @@ fn shared_sink(sink: std::sync::Arc<std::sync::Mutex<ProgressSink>>) -> Progress
 }
 
 /// Remove a work folder or a stale part file; the tool may hold it for a moment.
-fn remove_part(part: &Path) {
+pub(crate) fn remove_part(part: &Path) {
     for _ in 0..20 {
         if part.is_dir() {
             let _ = std::fs::remove_dir_all(part);
@@ -584,7 +665,7 @@ fn raw_rip_path(output: &Path) -> PathBuf {
 }
 
 /// Builds the FFmpeg call for one title: binary, title, output, range.
-type TitleCommand = fn(&Path, &Title, &Path, Option<(f64, f64)>) -> CommandSpec;
+pub type TitleCommand = fn(&Path, &Title, &Path, Option<(f64, f64)>) -> CommandSpec;
 
 /// Export a MakeMKV title: rip it, and cut it with FFmpeg when only a range
 /// is wanted. `command` builds that FFmpeg call (remux or staging).

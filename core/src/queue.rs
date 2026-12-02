@@ -110,6 +110,12 @@ pub struct Job {
     /// Human-readable job log (Task_14).
     #[serde(default)]
     pub log: Vec<String>,
+    /// The last failure was a read error: the rescue mode can help (Task_32).
+    #[serde(default)]
+    pub rescuable: bool,
+    /// Read past unreadable spots instead of failing (Task_33).
+    #[serde(default)]
+    pub rescue: bool,
 }
 
 impl Job {
@@ -138,6 +144,8 @@ impl Job {
             error: None,
             warnings: Vec::new(),
             log: Vec::new(),
+            rescuable: false,
+            rescue: false,
         }
     }
 
@@ -229,6 +237,18 @@ impl Queue {
             },
             None => false,
         }
+    }
+
+    /// Retry a failed job in rescue mode (gaps instead of failure).
+    pub fn retry_rescue(&mut self, id: u64) -> bool {
+        if !self.retry(id) {
+            return false;
+        }
+        if let Some(j) = self.job_mut(id) {
+            j.rescue = true;
+            j.rescuable = false;
+        }
+        true
     }
 
     pub fn overall_percent(&self) -> f64 {
@@ -334,15 +354,17 @@ impl QueueStore {
 
 /// Does the actual work for queue actions (real: FFmpeg; tests: fakes).
 pub trait JobExecutor: Send + Sync {
-    /// Read item `idx` losslessly into the work folder; returns the staged file.
+    /// Read item `idx` losslessly into the work folder; returns the staged file
+    /// and notes for the user (e.g. gaps of a rescue read).
     fn read_item(
         &self,
         job: &Job,
         idx: usize,
         sink: ProgressSink,
         cancel: &CancelToken,
-    ) -> Result<PathBuf, String>;
-    /// Produce the final archive file for item `idx` (from `input` if staged).
+    ) -> Result<(PathBuf, Vec<String>), String>;
+    /// Produce the final archive file for item `idx` (from `input` if staged);
+    /// returns notes for the user.
     fn encode_item(
         &self,
         job: &Job,
@@ -350,7 +372,7 @@ pub trait JobExecutor: Send + Sync {
         input: Option<&Path>,
         sink: ProgressSink,
         cancel: &CancelToken,
-    ) -> Result<(), String>;
+    ) -> Result<Vec<String>, String>;
     /// After the last item: metadata, cleanup. Returns warnings.
     fn finish(&self, job: &Job) -> Vec<String>;
 }
@@ -425,15 +447,20 @@ pub fn execute_action(
             ))
         });
         let result = if is_read {
-            exec.read_item(&current, idx, sink, cancel).map(Some)
+            exec.read_item(&current, idx, sink, cancel)
+                .map(|(path, notes)| (Some(path), notes))
         } else {
             let staged = current.staged.get(idx).cloned().flatten();
             exec.encode_item(&current, idx, staged.as_deref(), sink, cancel)
-                .map(|_| None)
+                .map(|notes| (None, notes))
         };
         match result {
-            Ok(staged) => {
+            Ok((staged, notes)) => {
                 apply(q, id, |j| {
+                    for note in notes {
+                        j.log.push(format!("  {note}"));
+                        j.warnings.push(note);
+                    }
                     if is_read {
                         j.staged[idx] = staged;
                         j.read_next = idx + 1;
@@ -454,6 +481,7 @@ pub fn execute_action(
                         j.status = JobStatus::Cancelled;
                     } else if let Ok(s) = transition(j.status, Event::Fail) {
                         j.status = s;
+                        j.rescuable = e.starts_with(crate::export::READ_ERROR_PREFIX);
                         j.error = Some(e);
                     }
                 });
@@ -499,6 +527,20 @@ pub fn run_until_idle(q: &'static Mutex<Queue>, exec: &dyn JobExecutor, max_enco
     }
 }
 
+/// Rescue mode applies to FFmpeg reads; MakeMKV cannot restart behind a gap.
+fn rescues(job: &Job, title: &Title) -> bool {
+    job.rescue && !matches!(title.input, TitleInput::MakeMkvTitle { .. })
+}
+
+/// Notes for the job after a rescue read: what is missing, or that nothing is.
+fn rescue_notes(title: &Title, report: &crate::rescue::RescueReport) -> Vec<String> {
+    vec![format!(
+        "Titel {} (Rettungsmodus): {}",
+        title.number,
+        report.summary()
+    )]
+}
+
 /// The real executor: FFmpeg for reading/encoding, NFO/artwork at the end.
 pub struct FfmpegExecutor {
     pub runner: Box<dyn crate::process::ProcessRunner>,
@@ -522,7 +564,7 @@ impl JobExecutor for FfmpegExecutor {
         idx: usize,
         sink: ProgressSink,
         cancel: &CancelToken,
-    ) -> Result<PathBuf, String> {
+    ) -> Result<(PathBuf, Vec<String>), String> {
         let item = &job.items[idx];
         let dir = self.work_dir(job);
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -532,6 +574,18 @@ impl JobExecutor for FfmpegExecutor {
             output: out.clone(),
             range: item.range,
         };
+        if rescues(job, &item.title) {
+            let report = crate::rescue::run_rescue(
+                self.runner.as_ref(),
+                &self.ffmpeg,
+                &export,
+                sink,
+                cancel.clone(),
+                crate::export::stage_command,
+            )
+            .map_err(|e| e.to_string())?;
+            return Ok((out, rescue_notes(&item.title, &report)));
+        }
         crate::export::run_stage(
             self.runner.as_ref(),
             &self.ffmpeg,
@@ -540,7 +594,7 @@ impl JobExecutor for FfmpegExecutor {
             cancel.clone(),
         )
         .map_err(|e| e.to_string())?;
-        Ok(out)
+        Ok((out, Vec::new()))
     }
 
     fn encode_item(
@@ -550,7 +604,7 @@ impl JobExecutor for FfmpegExecutor {
         input: Option<&Path>,
         sink: ProgressSink,
         cancel: &CancelToken,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<String>, String> {
         let item = &job.items[idx];
         let mut title = item.title.clone();
         let mut range = item.range;
@@ -583,14 +637,25 @@ impl JobExecutor for FfmpegExecutor {
                 &self.encoder,
                 sink,
                 cancel.clone(),
-            ),
+            )
+            .map(|()| Vec::new()),
+            None if input.is_none() && rescues(job, &export.title) => crate::rescue::run_rescue(
+                self.runner.as_ref(),
+                &self.ffmpeg,
+                &export,
+                sink,
+                cancel.clone(),
+                crate::export::remux_command,
+            )
+            .map(|report| rescue_notes(&item.title, &report)),
             None => crate::export::run_export(
                 self.runner.as_ref(),
                 &self.ffmpeg,
                 &export,
                 sink,
                 cancel.clone(),
-            ),
+            )
+            .map(|()| Vec::new()),
         };
         if result.is_err() {
             // Nothing was archived: do not leave the empty folders behind.

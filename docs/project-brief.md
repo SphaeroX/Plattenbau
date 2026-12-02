@@ -9,7 +9,7 @@ Plattenbau archiviert eine private DVD- **und Blu-ray-Sammlung** (Serien wie Doc
 ## Kernfunktionen
 
 - Quellen: lesbares DVD-/Blu-ray-Laufwerk oder Ordner mit `VIDEO_TS`/`BDMV`, ISO oder MKV.
-- Kopierschutz: CSS (libdvdcss) und Blu-ray AACS/BD+ (libaacs/libbdplus, KEYDB, optionale MakeMKV-/Hintergrund-Entschlüsseler-Unterstützung); DVD-Strukturschutz (ARccOS/PuppetLock/RipGuard) wird mit Fehlertoleranz übersprungen und als Lückenrisiko gemeldet. Legale Privatkopien eigener Discs, wie mit DVDFab.
+- Kopierschutz: CSS (libdvdcss) und Blu-ray AACS/BD+ (libaacs/libbdplus, KEYDB, optionale MakeMKV-/Hintergrund-Entschlüsseler-Unterstützung); DVD-Strukturschutz (ARccOS/PuppetLock/RipGuard) wird mit Fehlertoleranz übersprungen und als Lückenrisiko gemeldet. Verkratzte Discs: Lesefehler werden erkannt, der Rettungsmodus springt über Fehlstellen und meldet die Lücken. Legale Privatkopien eigener Discs, wie mit DVDFab.
 - Titelanalyse: Laufzeit, Kapitel, Ton- und Untertitelspuren; unwichtige Titel markieren.
 - Metadaten kostenlos aus TMDB (Deutsch, Fallback Englisch), TVmaze und Fanart.tv; ohne TMDB-Schlüssel kommen deutsche (bzw. eingestellte) Titel von Wikidata.
 - Episodenzuordnung als Vorschlag, vom Nutzer bestätigt oder korrigiert; Mehrfachfolgen und Extras.

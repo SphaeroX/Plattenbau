@@ -9,6 +9,7 @@
     queuePause,
     queueRemove,
     queueRetry,
+    queueRetryRescue,
     saveReport,
   } from "../api";
   import QueueView from "../components/QueueView.svelte";
@@ -73,6 +74,7 @@
   onRemove={(id) => guard(queueRemove(id))}
   onMove={(id, d) => guard(queueMove(id, d))}
   onRetry={(id) => guard(queueRetry(id))}
+  onRescue={(id) => guard(queueRetryRescue(id))}
 />
 
 <style>

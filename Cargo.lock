@@ -2805,7 +2805,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plattenbau-app"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "plattenbau-core",
  "serde",
@@ -2818,7 +2818,7 @@ dependencies = [
 
 [[package]]
 name = "plattenbau-core"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "blake3",
  "reqwest 0.12.28",

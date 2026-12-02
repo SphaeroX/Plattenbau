@@ -288,6 +288,17 @@ pub fn queue_retry(app: AppHandle, state: State<'_, QueueState>, id: u64) -> boo
     ok
 }
 
+/// Retry a job in rescue mode: unreadable spots become gaps (Task_32/33).
+#[tauri::command]
+pub fn queue_retry_rescue(app: AppHandle, state: State<'_, QueueState>, id: u64) -> bool {
+    let ok = queue()
+        .lock()
+        .map(|mut q| q.retry_rescue(id))
+        .unwrap_or(false);
+    changed(&state, &app);
+    ok
+}
+
 /// Comfort features after a step: auto-eject after reading, notifications (Task_15).
 fn after_action(app: &AppHandle, id: u64, action: Action) {
     let Ok(settings) = app.state::<MetaState>().load_settings() else {

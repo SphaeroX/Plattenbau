@@ -17,6 +17,7 @@ pub mod nfo;
 pub mod process;
 pub mod queue;
 pub mod report;
+pub mod rescue;
 pub mod settings;
 pub mod source;
 pub mod tracks;

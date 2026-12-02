@@ -10,6 +10,7 @@
     onRemove,
     onMove,
     onRetry,
+    onRescue = () => {},
   }: {
     queue: Queue;
     onPause: (paused: boolean) => void;
@@ -17,6 +18,7 @@
     onRemove: (id: number) => void;
     onMove: (id: number, delta: number) => void;
     onRetry: (id: number) => void;
+    onRescue?: (id: number) => void;
   } = $props();
 
   let overall = $derived(Math.round(overallPercent(queue)));
@@ -66,6 +68,7 @@
         </span>
       </div>
       <span class="chip {j.status}">{statusLabel(j.status)}</span>
+      {#if j.rescue}<span class="chip rescue">Rettungsmodus</span>{/if}
       <div class="actions">
         <button
           type="button"
@@ -93,6 +96,17 @@
             onclick={() => onRetry(j.id)}
           >
             Erneut
+          </button>
+        {/if}
+        {#if j.rescuable && (j.status === "failed" || j.status === "cancelled")}
+          <button
+            type="button"
+            class="ghost"
+            aria-label={`Job ${j.id} mit Lücken retten`}
+            title="Springt über unlesbare Stellen; die Datei kann kurze Lücken oder Bildfehler haben."
+            onclick={() => onRescue(j.id)}
+          >
+            Mit Lücken retten
           </button>
         {/if}
         {#if running(j.status) || j.status === "waiting" || j.status === "staged"}
@@ -230,6 +244,10 @@
   .chip.done {
     background: var(--ok-soft);
     color: var(--ok);
+  }
+  .chip.rescue {
+    background: var(--ac-soft);
+    color: var(--ac-ink);
   }
   .chip.failed {
     background: var(--err-soft);

@@ -40,7 +40,7 @@
 
 ## Module im Core (Stand Roadmap-Ende)
 
-`process` (externe Programme, inkl. Umgebungsvariablen) · `ffmpeg` (Suche/Fähigkeiten) · `source` (Quellen inkl. DVD/Blu-ray, Titel, Heuristik, CSS-Retry, nicht lesbare Titel mit Begründung in `SourceAnalysis.unreadable`) · `dvd` (libdvdcss-Methoden, Fähigkeits-/DLL-Erkennung, DVD-Strukturschutz) · `bluray` (BD-Erkennung, MPLS-Parser, Disc-ID, KEYDB-Parser, Fähigkeitsstufen, BD+, Playlist-Verschleierung, Diagnose, optionale MakeMKV-/UHD-Anbindung) · `drives` (Laufwerke, Kopierschutz-Erkennung, laufende Entschlüsseler) · `export` (Remux, Staging, `.part`-Schreiben, Fortschritt) · `encode` (Profile, HW-Encoder) · `tracks` (Spurenauswahl) · `metadata` (TMDB/TVmaze/Fanart.tv, Wikidata-Titel, `MetadataService`) · `disclabel` · `matching` (Titel → Episode; `Assignment::NamedEpisodes` = von Hand getippter Titel, `Assignment::Unreadable` = nicht lesbarer Titel, hält seinen Episodenplatz frei; ohne Episodenliste fortlaufende Nummern) · `naming` (Jellyfin-Pfade) · `nfo` (NFO/Artwork) · `archive` (Speicherplatz, Manifest, Prüfsummen) · `queue` (Warteschlange) · `report` · `settings`.
+`process` (externe Programme, inkl. Umgebungsvariablen) · `ffmpeg` (Suche/Fähigkeiten) · `source` (Quellen inkl. DVD/Blu-ray, Titel, Heuristik, CSS-Retry, nicht lesbare Titel mit Begründung in `SourceAnalysis.unreadable`) · `dvd` (libdvdcss-Methoden, Fähigkeits-/DLL-Erkennung, DVD-Strukturschutz) · `bluray` (BD-Erkennung, MPLS-Parser, Disc-ID, KEYDB-Parser, Fähigkeitsstufen, BD+, Playlist-Verschleierung, Diagnose, optionale MakeMKV-/UHD-Anbindung) · `drives` (Laufwerke, Kopierschutz-Erkennung, laufende Entschlüsseler) · `export` (Remux, Staging, `.part`-Schreiben, Fortschritt, Lesefehler-Erkennung) · `encode` (Profile, HW-Encoder) · `tracks` (Spurenauswahl) · `metadata` (TMDB/TVmaze/Fanart.tv, Wikidata-Titel, `MetadataService`) · `disclabel` · `matching` (Titel → Episode; `Assignment::NamedEpisodes` = von Hand getippter Titel, `Assignment::Unreadable` = nicht lesbarer Titel, hält seinen Episodenplatz frei; ohne Episodenliste fortlaufende Nummern) · `naming` (Jellyfin-Pfade) · `nfo` (NFO/Artwork) · `archive` (Speicherplatz, Manifest, Prüfsummen) · `queue` (Warteschlange, Rettungsmodus-Flags) · `rescue` (Rettungsexport über Fehlstellen) · `report` · `settings`.
 
 Tauri-Schicht: `src-tauri/src/lib.rs` (Quellen, Export/Plan, Encoder), `meta.rs` (Einstellungen, Metadaten), `queue_cmds.rs` (Warteschlange, Benachrichtigungen, Auto-Auswerfen).
 
@@ -55,6 +55,13 @@ Blu-ray ist kein Sonderpfad neben der Pipeline, sondern eine Quelle wie DVD: Erk
 - **Verschleierung:** `disc.inf`, BD-J-Einstieg, Heuristik, manueller Override pro Disc-ID.
 - **Optionale Backends:** MakeMKV (`makemkvcon`) für breite Abdeckung und UHD; laufende Hintergrund-Entschlüsseler werden erkannt und nur als Rückfall genutzt.
 - **UHD** ist experimentell: AACS 2.x, Bus Encryption, LibreDrive/Firmware, HDR-Erhalt. Standard ist Remux.
+
+## Rettungsmodus (verkratzte Discs, Task_32–34)
+
+- FFmpeg kann unlesbare Sektoren nicht überspringen: `dvdvideo` bricht bei „Unable to read next block of PGC“ ab, `bluray:` wertet zwei defekte AACS-Units hintereinander als Dateiende. Beides endet mit Exit-Code 0, deshalb erkennt `export` Lesefehler an stderr (`has_read_error`) und meldet `ExportError::ReadError` statt einer abgeschnittenen Datei.
+- `rescue::run_rescue` (Stufe 2) liest bis zur Fehlstelle, startet FFmpeg mit `-ss` dahinter neu (Sprünge 2, 5, 15, 60, 300 s, solange direkt wieder nichts lesbar ist) und fügt die Teile `<ziel>.rNN.part` mit dem concat-Demuxer (`-map 0 -c copy`) zusammen; Kapitel kommen per FFMETADATA, um die fehlende Zeit verschoben. Ergebnis: `RescueReport` mit Lücken, als Hinweis am Job.
+- Die Warteschlange nutzt den Weg bei `Job.rescue` für das Einlesen (Staging) und den verlustfreien Export; MakeMKV-Titel und Kodieren aus Dateien bleiben beim normalen Weg.
+- Sektorgenaue Rettung (Stufe 3, ddrescue-artig über libdvdcss bzw. Datei-Units) ist als Task_34 geplant und nur bei Bedarf umzusetzen.
 
 ## Auslieferung
 

@@ -475,6 +475,10 @@ export interface Job {
   error: string | null;
   warnings: string[];
   log: string[];
+  /** Last failure was a read error: the rescue mode can help. */
+  rescuable?: boolean;
+  /** Reads past unreadable spots instead of failing. */
+  rescue?: boolean;
 }
 
 export interface Queue {
