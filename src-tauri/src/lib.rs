@@ -934,6 +934,7 @@ pub fn run() {
             queue_cmds::queue_move,
             queue_cmds::queue_retry,
             queue_cmds::queue_retry_rescue,
+            queue_cmds::queue_retry_rescue_sectors,
             encoder_info,
             estimate_size,
             propose_plan,

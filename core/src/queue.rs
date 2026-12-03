@@ -116,6 +116,9 @@ pub struct Job {
     /// Read past unreadable spots instead of failing (Task_33).
     #[serde(default)]
     pub rescue: bool,
+    /// Copy the title sector by sector before exporting (Task_34).
+    #[serde(default)]
+    pub rescue_sectors: bool,
 }
 
 impl Job {
@@ -146,6 +149,7 @@ impl Job {
             log: Vec::new(),
             rescuable: false,
             rescue: false,
+            rescue_sectors: false,
         }
     }
 
@@ -247,6 +251,18 @@ impl Queue {
         if let Some(j) = self.job_mut(id) {
             j.rescue = true;
             j.rescuable = false;
+        }
+        true
+    }
+
+    /// Retry a failed job with the sector-exact rescue (Task_34): only the
+    /// sectors that stay unreadable are lost.
+    pub fn retry_rescue_sectors(&mut self, id: u64) -> bool {
+        if !self.retry_rescue(id) {
+            return false;
+        }
+        if let Some(j) = self.job_mut(id) {
+            j.rescue_sectors = true;
         }
         true
     }
@@ -549,6 +565,143 @@ fn rescue_notes(title: &Title, report: &crate::rescue::RescueReport) -> Vec<Stri
     )]
 }
 
+/// Longest time the sector rescue reads one title before it fills the rest.
+pub const SECTOR_RESCUE_LIMIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+/// A title copied sector by sector into the work folder.
+struct SectorCopy {
+    title: Title,
+    notes: Vec<String>,
+    /// Image file or disc folder; removed once the export succeeded.
+    path: PathBuf,
+}
+
+impl SectorCopy {
+    fn remove(&self) {
+        if self.path.is_dir() {
+            let _ = std::fs::remove_dir_all(&self.path);
+        } else {
+            let _ = std::fs::remove_file(&self.path);
+            let mut map = self.path.clone().into_os_string();
+            map.push(".map.json");
+            let _ = std::fs::remove_file(map);
+        }
+    }
+}
+
+fn sector_error(e: crate::rescue::sectors::SectorError) -> String {
+    match e {
+        crate::rescue::sectors::SectorError::Cancelled => ExportError::Cancelled.to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Copy `title` sector by sector into `dir` (DVD through libdvdcss, Blu-ray
+/// stream files unit by unit). `None`: this input cannot be copied that way.
+fn sector_copy(
+    ffmpeg: &Path,
+    dir: &Path,
+    idx: usize,
+    title: &Title,
+    sink: &mut ProgressSink,
+    cancel: &CancelToken,
+) -> Result<Option<SectorCopy>, String> {
+    use crate::rescue::sectors::{RescueOptions, SectorProgress, rescue_sectors};
+    let started = std::time::Instant::now();
+    let now = move || started.elapsed();
+    let duration = title.duration_secs;
+    let mut progress = |p: SectorProgress| {
+        let fraction = if p.total > 0 {
+            p.done as f64 / p.total as f64
+        } else {
+            1.0
+        };
+        sink(crate::export::ProgressUpdate {
+            out_secs: duration * fraction,
+            percent: (fraction * 100.0).clamp(0.0, 100.0),
+            speed: None,
+            eta_secs: None,
+            done: false,
+        });
+    };
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let (rescued, report, path) = match &title.input {
+        TitleInput::DvdTitle { path, title: n } => {
+            let sectors = crate::dvd::ifo::title_sectors(path, *n).map_err(|e| e.to_string())?;
+            let dll = crate::dvd::css::find_dll(ffmpeg)
+                .ok_or("libdvdcss fehlt – die sektorgenaue Rettung braucht libdvdcss-2.dll.")?;
+            let mut src = crate::dvd::css::DvdTitleSource::open(&dll, path, &sectors)?;
+            let image = dir.join(format!("item-{idx}.vob"));
+            let mut map = image.clone().into_os_string();
+            map.push(".map.json");
+            let opts = RescueOptions {
+                block: 32,
+                retries: 3,
+                time_limit: Some(SECTOR_RESCUE_LIMIT),
+            };
+            let report = rescue_sectors(
+                &mut src,
+                &image,
+                Path::new(&map),
+                &opts,
+                &now,
+                cancel,
+                &mut progress,
+            )
+            .map_err(sector_error)?;
+            let mut t = title.clone();
+            t.input = TitleInput::RescuedVob {
+                path: image.clone(),
+                ids: title.stream_ids.clone(),
+            };
+            // Gaps are filled now; fault tolerance would only add its own -fflags.
+            t.structural_risk = false;
+            (t, report, image)
+        }
+        TitleInput::BlurayTitle { path, playlist } => {
+            let clips = title
+                .bluray
+                .as_ref()
+                .map(|b| b.clips.clone())
+                .filter(|c| !c.is_empty())
+                .ok_or("Die Clips der Playlist sind unbekannt – bitte die Disc neu analysieren.")?;
+            let dest = dir.join(format!("item-{idx}.bd"));
+            let opts = RescueOptions {
+                block: 32,
+                retries: 3,
+                time_limit: Some(SECTOR_RESCUE_LIMIT),
+            };
+            let r = crate::rescue::bluray::rescue_bluray_title(
+                path,
+                &clips,
+                &dest,
+                &opts,
+                &now,
+                cancel,
+                &mut progress,
+                &crate::rescue::bluray::open_file,
+            )
+            .map_err(sector_error)?;
+            let mut t = title.clone();
+            t.input = TitleInput::BlurayTitle {
+                path: r.root.clone(),
+                playlist: *playlist,
+            };
+            (t, r.report, dest)
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(SectorCopy {
+        title: rescued,
+        notes: vec![format!(
+            "Titel {} (sektorgenau): {}",
+            title.number,
+            report.summary()
+        )],
+        path,
+    }))
+}
+
 /// Name of the work folder the app puts next to the archive when the system
 /// drive has less room (a dot folder: Jellyfin does not scan it).
 pub const WORK_DIR_NAME: &str = ".plattenbau-arbeit";
@@ -667,6 +820,27 @@ impl JobExecutor for FfmpegExecutor {
         let dir = self.work_dir(job);
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let out = dir.join(format!("item-{idx}.mkv"));
+        let mut sink = sink;
+        if job.rescue_sectors
+            && let Some(copy) =
+                sector_copy(&self.ffmpeg, &dir, idx, &item.title, &mut sink, cancel)?
+        {
+            let export = ExportJob {
+                title: copy.title.clone(),
+                output: out.clone(),
+                range: item.range,
+            };
+            crate::export::run_stage(
+                self.runner.as_ref(),
+                &self.ffmpeg,
+                &export,
+                sink,
+                cancel.clone(),
+            )
+            .map_err(stage_error)?;
+            copy.remove();
+            return Ok((out, copy.notes));
+        }
         let export = ExportJob {
             title: item.title.clone(),
             output: out.clone(),
@@ -715,6 +889,22 @@ impl JobExecutor for FfmpegExecutor {
             }
             range = None;
         }
+        let mut sink = sink;
+        let copy = if input.is_none() && job.rescue_sectors && job.profile.is_none() {
+            sector_copy(
+                &self.ffmpeg,
+                &self.work_dir(job),
+                idx,
+                &item.title,
+                &mut sink,
+                cancel,
+            )?
+        } else {
+            None
+        };
+        if let Some(c) = &copy {
+            title = c.title.clone();
+        }
         let created = match item.output.parent() {
             Some(dir) => {
                 crate::archive::create_dirs(dir).map_err(|e| format!("{}: {e}", dir.display()))?
@@ -737,6 +927,14 @@ impl JobExecutor for FfmpegExecutor {
                 cancel.clone(),
             )
             .map(|()| Vec::new()),
+            None if copy.is_some() => crate::export::run_export(
+                self.runner.as_ref(),
+                &self.ffmpeg,
+                &export,
+                sink,
+                cancel.clone(),
+            )
+            .map(|()| copy.as_ref().map(|c| c.notes.clone()).unwrap_or_default()),
             None if input.is_none() && rescues(job, &export.title) => crate::rescue::run_rescue(
                 self.runner.as_ref(),
                 &self.ffmpeg,
@@ -758,6 +956,8 @@ impl JobExecutor for FfmpegExecutor {
         if result.is_err() {
             // Nothing was archived: do not leave the empty folders behind.
             crate::archive::remove_empty_dirs(&created);
+        } else if let Some(c) = &copy {
+            c.remove();
         }
         result.map_err(|e| e.to_string())
     }

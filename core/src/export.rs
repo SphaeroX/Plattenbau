@@ -263,14 +263,28 @@ pub fn remux_command(
 
 /// `-map`/disposition/language arguments for the title's track selection.
 pub(crate) fn stream_args(title: &Title) -> Vec<String> {
-    let Some(sel) = &title.tracks else {
-        return ["-map", "0:v", "-map", "0:a?", "-map", "0:s?"]
-            .map(String::from)
-            .to_vec();
+    let rescued = rescued_ids(title);
+    let all;
+    let sel = match (&title.tracks, rescued) {
+        (Some(sel), _) => sel,
+        (None, None) => {
+            return ["-map", "0:v", "-map", "0:a?", "-map", "0:s?"]
+                .map(String::from)
+                .to_vec();
+        }
+        // A rescued VOB knows no languages: name every track explicitly.
+        (None, Some(_)) => {
+            all = crate::tracks::TrackSelection {
+                audio: title.audio.iter().map(|t| t.stream_index).collect(),
+                subtitles: title.subtitles.iter().map(|t| t.stream_index).collect(),
+                ..Default::default()
+            };
+            &all
+        }
     };
     let mut a: Vec<String> = vec!["-map".into(), "0:v:0".into()];
     for i in sel.audio.iter().chain(&sel.subtitles) {
-        a.extend(["-map".into(), format!("0:{i}")]);
+        a.extend(["-map".into(), stream_spec(rescued, *i)]);
     }
     let lang_of = |i: &u32| {
         title
@@ -309,6 +323,36 @@ pub(crate) fn stream_args(title: &Title) -> Vec<String> {
         }
     }
     a
+}
+
+/// Index → MPEG stream id table of a rescued VOB (Task_34).
+fn rescued_ids(title: &Title) -> Option<&[(u32, u32)]> {
+    match &title.input {
+        TitleInput::RescuedVob { ids, .. } => Some(ids),
+        _ => None,
+    }
+}
+
+/// `-map` target for analysis stream `index`: by stream id in a rescued VOB
+/// (optional, the stream may be missing), else by index.
+fn stream_spec(ids: Option<&[(u32, u32)]>, index: u32) -> String {
+    match ids.and_then(|ids| ids.iter().find(|(i, _)| *i == index)) {
+        Some((_, id)) => format!("0:i:{id:#x}?"),
+        None => format!("0:{index}"),
+    }
+}
+
+/// `-map` arguments for staging: everything, in the order of the analysis.
+fn stage_maps(title: &Title) -> Vec<String> {
+    let Some(ids) = rescued_ids(title) else {
+        return vec!["-map".into(), "0".into()];
+    };
+    let mut sorted = ids.to_vec();
+    sorted.sort_by_key(|(i, _)| *i);
+    sorted
+        .iter()
+        .flat_map(|(i, _)| ["-map".to_string(), stream_spec(Some(ids), *i)])
+        .collect()
 }
 
 /// Progress information derived from `-progress` output.
@@ -765,9 +809,8 @@ pub fn stage_command(
     CommandSpec::new(ffmpeg)
         .args(base_args())
         .merge(input_with_range(title, range, ffmpeg, chapters.as_deref()))
+        .args(stage_maps(title))
         .args([
-            "-map",
-            "0",
             "-map_chapters",
             chapter_source(chapters.as_deref()),
             "-c",

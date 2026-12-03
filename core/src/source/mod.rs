@@ -150,7 +150,27 @@ pub enum TitleInput {
     BluraySegments {
         files: Vec<PathBuf>,
     },
+    /// DVD title rescued sector by sector into a plain VOB (Task_34). `ids`
+    /// maps the stream indices of the `dvdvideo` analysis to MPEG stream ids,
+    /// because the VOB lists its streams in another order.
+    RescuedVob {
+        path: PathBuf,
+        ids: Vec<(u32, u32)>,
+    },
 }
+
+/// Input options for a rescued VOB: streams start late (subtitles), and the
+/// pack timestamps need regenerating for Matroska.
+const VOB_INPUT_ARGS: [&str; 8] = [
+    "-fflags",
+    "+genpts",
+    "-probesize",
+    "200M",
+    "-analyzeduration",
+    "200M",
+    "-f",
+    "mpeg",
+];
 
 /// Arguments for consecutive stream files; a literal `|` needs a list file.
 fn segment_args(files: &[PathBuf], with_i: bool) -> Vec<OsString> {
@@ -212,6 +232,10 @@ impl TitleInput {
             TitleInput::MakeMkvTitle { .. } => Path::new("makemkv"),
             TitleInput::BluraySegments { .. } => Path::new("concat"),
             TitleInput::File { path } => path,
+            TitleInput::RescuedVob { path, .. } => {
+                a.extend(VOB_INPUT_ARGS.iter().map(OsString::from));
+                path
+            }
         };
         if with_i {
             a.push("-i".into());
@@ -325,6 +349,10 @@ pub struct Title {
     /// Read via raw, already-decrypted segments (background decrypter, Task_31).
     #[serde(default)]
     pub transparent: bool,
+    /// `(stream index, MPEG/TS stream id)` as ffprobe reported them; lets a
+    /// rescued VOB find the same tracks (Task_34).
+    #[serde(default)]
+    pub stream_ids: Vec<(u32, u32)>,
 }
 
 /// Robot facts of one MakeMKV title.
@@ -393,6 +421,7 @@ impl Title {
             structural_risk: false,
             makemkv: None,
             transparent: false,
+            stream_ids: Vec::new(),
         }
     }
 
@@ -416,6 +445,7 @@ impl Title {
             structural_risk: false,
             makemkv: None,
             transparent: false,
+            stream_ids: Vec::new(),
         }
     }
 }
@@ -735,6 +765,10 @@ fn probe_title(
         let out = runner.run(&probe_command_retry(ffprobe, &input, retry))?;
         if out.success() {
             let mut title = Title::from_probe(number, input, parse_probe(&out.stdout)?);
+            title.stream_ids = stream_pids(&out.stdout)
+                .into_iter()
+                .map(|(i, id)| (i, u32::from(id)))
+                .collect();
             title.css_method = retry.css_method();
             title.structural_risk = retry.is_fault_tolerant();
             return Ok(title);

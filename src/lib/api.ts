@@ -221,6 +221,8 @@ export const queueMove = (id: number, delta: number): Promise<void> =>
 export const queueRetry = (id: number): Promise<boolean> => invoke("queue_retry", { id });
 export const queueRetryRescue = (id: number): Promise<boolean> =>
   invoke("queue_retry_rescue", { id });
+export const queueRetryRescueSectors = (id: number): Promise<boolean> =>
+  invoke("queue_retry_rescue_sectors", { id });
 
 export function onQueueChanged(cb: (q: Queue) => void): Promise<UnlistenFn> {
   return listen<Queue>("queue-changed", (e) => cb(e.payload));

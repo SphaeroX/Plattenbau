@@ -74,3 +74,8 @@ Blu-ray nutzt dieselben Screens, ergänzt aber einen sichtbaren Fähigkeitskopf 
 ---
 
 Pflege: Bei Änderungen an Layout, Tokens oder Screens diese Datei (und bei Bedarf den Entwurf) sofort aktualisieren.
+
+## Rettungsmodus in der Warteschlange (Task_32–34)
+
+- Job mit Lesefehler: neben „Erneut“ die Geisterknöpfe „Mit Lücken retten“ (schnell, Sekunden-Lücken) und „Sektorgenau retten“ (langsam, höchstens 30 min pro Titel, nur unlesbare Sektoren fehlen; Tooltip erklärt beides). „Sektorgenau retten“ bleibt auch nach einem gescheiterten Lückenlauf sichtbar.
+- Status-Chip neben dem Job-Status: „Rettungsmodus“ bzw. „Sektorgenau“ (Token `--ac-soft`). Was fehlt, steht als Hinweis am Job („Titel 2 (sektorgenau): 12 von 3104 Sektoren unlesbar …“).

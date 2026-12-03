@@ -6,6 +6,9 @@
 //! `bluray:` treats two failed units in a row as end of file; both then end
 //! with exit code 0 (see `docs/architecture.md`, Rettungsmodus).
 
+pub mod bluray;
+pub mod sectors;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 

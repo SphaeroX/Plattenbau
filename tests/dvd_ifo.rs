@@ -1,0 +1,181 @@
+//! Task_34: cells of a DVD title from the IFO files (for the sector rescue).
+
+mod common;
+
+use plattenbau_core::dvd::ifo::{CellMap, title_cells, title_location, title_sectors};
+
+const S: usize = 2048;
+
+fn put16(b: &mut [u8], at: usize, v: u16) {
+    b[at..at + 2].copy_from_slice(&v.to_be_bytes());
+}
+fn put32(b: &mut [u8], at: usize, v: u32) {
+    b[at..at + 4].copy_from_slice(&v.to_be_bytes());
+}
+
+/// VIDEO_TS.IFO with a title table at sector 1: `(vts, vts_ttn, vts_start)`.
+fn vmg(titles: &[(u8, u8, u32)]) -> Vec<u8> {
+    let mut b = vec![0u8; 2 * S];
+    b[..12].copy_from_slice(b"DVDVIDEO-VMG");
+    put32(&mut b, 0xC4, 1);
+    let t = S;
+    put16(&mut b, t, titles.len() as u16);
+    put32(&mut b, t + 4, (8 + 12 * titles.len() - 1) as u32);
+    for (i, (vts, ttn, start)) in titles.iter().enumerate() {
+        let e = t + 8 + 12 * i;
+        b[e] = 0x3C;
+        b[e + 1] = 1;
+        put16(&mut b, e + 2, 1);
+        b[e + 6] = *vts;
+        b[e + 7] = *ttn;
+        put32(&mut b, e + 8, *start);
+    }
+    b
+}
+
+/// One cell: (block mode, block type, first sector, last sector).
+type Cell = (u8, u8, u32, u32);
+
+/// VTS_xx_0.IFO: titles as PTT lists `(pgcn, pgn)`, PGCs as (program entry
+/// cells, cells). VTSTT_VOBS starts `vobs` sectors after the VTS.
+fn vts(vobs: u32, titles: &[Vec<(u16, u16)>], pgcs: &[(Vec<u8>, Vec<Cell>)]) -> Vec<u8> {
+    let mut b = vec![0u8; 3 * S + 4096];
+    b[..12].copy_from_slice(b"DVDVIDEO-VTS");
+    put32(&mut b, 0xC4, vobs);
+    put32(&mut b, 0xC8, 1);
+    put32(&mut b, 0xCC, 2);
+    // PTT_SRPT
+    let p = S;
+    put16(&mut b, p, titles.len() as u16);
+    let mut at = 8 + 4 * titles.len();
+    for (i, ptts) in titles.iter().enumerate() {
+        put32(&mut b, p + 8 + 4 * i, at as u32);
+        for (pgcn, pgn) in ptts {
+            put16(&mut b, p + at, *pgcn);
+            put16(&mut b, p + at + 2, *pgn);
+            at += 4;
+        }
+    }
+    put32(&mut b, p + 4, (at - 1) as u32);
+    // PGCIT
+    let g = 2 * S;
+    put16(&mut b, g, pgcs.len() as u16);
+    let mut at = 8 + 8 * pgcs.len();
+    for (i, (programs, cells)) in pgcs.iter().enumerate() {
+        put32(&mut b, g + 8 + 8 * i + 4, at as u32);
+        let pgc = g + at;
+        b[pgc + 2] = programs.len() as u8;
+        b[pgc + 3] = cells.len() as u8;
+        let pmap = 0xEC;
+        put16(&mut b, pgc + 0xE6, pmap as u16);
+        for (k, entry) in programs.iter().enumerate() {
+            b[pgc + pmap + k] = *entry;
+        }
+        let cpb = pmap + programs.len().next_multiple_of(2);
+        put16(&mut b, pgc + 0xE8, cpb as u16);
+        for (k, (mode, ty, first, last)) in cells.iter().enumerate() {
+            let c = pgc + cpb + 24 * k;
+            b[c] = (mode << 6) | (ty << 4);
+            put32(&mut b, c + 8, *first);
+            put32(&mut b, c + 20, *last);
+        }
+        at += cpb + 24 * cells.len();
+    }
+    put32(&mut b, g + 4, (at - 1) as u32);
+    b
+}
+
+#[test]
+fn titel_wird_im_vmg_gefunden() {
+    let v = vmg(&[(1, 1, 300), (1, 2, 300), (2, 1, 9000)]);
+    assert_eq!(title_location(&v, 2).unwrap(), (1, 2, 300));
+    assert_eq!(title_location(&v, 3).unwrap(), (2, 1, 9000));
+    assert!(title_location(&v, 4).is_err());
+    assert!(title_location(&v, 0).is_err());
+    assert!(title_location(b"kein ifo", 1).is_err());
+}
+
+#[test]
+fn zellen_eines_titels_in_reihenfolge() {
+    let ifo = vts(
+        50,
+        &[vec![(1, 1), (1, 2)], vec![(2, 1)]],
+        &[
+            (vec![1, 2], vec![(0, 0, 0, 99), (0, 0, 100, 249)]),
+            (vec![1], vec![(0, 0, 400, 499)]),
+        ],
+    );
+    assert_eq!(title_cells(&ifo, 1).unwrap(), vec![(0, 99), (100, 249)]);
+    assert_eq!(title_cells(&ifo, 2).unwrap(), vec![(400, 499)]);
+    assert!(title_cells(&ifo, 3).is_err());
+}
+
+#[test]
+fn titel_ab_einem_spaeteren_programm_und_nur_erster_winkel() {
+    // Title starts at program 2 (cell 2); cells 3-5 are an angle block.
+    let ifo = vts(
+        10,
+        &[vec![(1, 2)]],
+        &[(
+            vec![1, 2],
+            vec![
+                (0, 0, 0, 9),
+                (0, 0, 10, 19),
+                (1, 1, 20, 29),
+                (2, 1, 30, 39),
+                (3, 1, 40, 49),
+                (0, 0, 50, 59),
+            ],
+        )],
+    );
+    assert_eq!(
+        title_cells(&ifo, 1).unwrap(),
+        vec![(10, 19), (20, 29), (50, 59)]
+    );
+}
+
+#[test]
+fn kaputte_vts_daten_werden_abgelehnt() {
+    assert!(title_cells(b"DVDVIDEO-VMG", 1).is_err());
+    let mut ifo = vts(10, &[vec![(3, 1)]], &[(vec![1], vec![(0, 0, 0, 9)])]);
+    assert!(title_cells(&ifo, 1).is_err(), "PGC 3 gibt es nicht");
+    ifo.truncate(S + 4);
+    assert!(title_cells(&ifo, 1).is_err());
+}
+
+#[test]
+fn absolute_sektoren_aus_dem_ordner_mit_bup_als_ersatz() {
+    let d = common::scratch_dir("dvd_ifo_folder");
+    let _ = std::fs::remove_dir_all(&d);
+    let vt = d.join("VIDEO_TS");
+    std::fs::create_dir_all(&vt).unwrap();
+    std::fs::write(vt.join("VIDEO_TS.IFO"), vmg(&[(1, 1, 300)])).unwrap();
+    // Only the backup copy of the VTS IFO is readable.
+    std::fs::write(
+        vt.join("VTS_01_0.BUP"),
+        vts(
+            20,
+            &[vec![(1, 1)]],
+            &[(vec![1], vec![(0, 0, 0, 99), (0, 0, 100, 149)])],
+        ),
+    )
+    .unwrap();
+    let t = title_sectors(&d, 1).unwrap();
+    assert_eq!(t.vobs_start, 320);
+    assert_eq!(t.cells, vec![(320, 419), (420, 469)]);
+    assert_eq!(t.sector_count(), 150);
+}
+
+#[test]
+fn zellenkarte_teilt_lesezugriffe_auf() {
+    let map = CellMap::new(vec![(1000, 1009), (2000, 2004), (500, 502)]);
+    assert_eq!(map.sector_count(), 18);
+    assert_eq!(map.physical_runs(0, 4), vec![(1000, 4)]);
+    assert_eq!(map.physical_runs(8, 4), vec![(1008, 2), (2000, 2)]);
+    assert_eq!(map.physical_runs(12, 6), vec![(2002, 3), (500, 3)]);
+    assert_eq!(
+        map.physical_runs(17, 5),
+        vec![(502, 1)],
+        "endet am Titelende"
+    );
+}

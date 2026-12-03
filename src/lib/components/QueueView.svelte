@@ -19,6 +19,7 @@
     onMove,
     onRetry,
     onRescue = () => {},
+    onRescueSectors = () => {},
   }: {
     queue: Queue;
     onPause: (paused: boolean) => void;
@@ -27,6 +28,7 @@
     onMove: (id: number, delta: number) => void;
     onRetry: (id: number) => void;
     onRescue?: (id: number) => void;
+    onRescueSectors?: (id: number) => void;
   } = $props();
 
   let overall = $derived(Math.round(overallPercent(queue)));
@@ -76,7 +78,8 @@
         </span>
       </div>
       <span class="chip {j.status}">{statusLabel(j.status)}</span>
-      {#if j.rescue}<span class="chip rescue">Rettungsmodus</span>{/if}
+      {#if j.rescueSectors}<span class="chip rescue">Sektorgenau</span>
+      {:else if j.rescue}<span class="chip rescue">Rettungsmodus</span>{/if}
       <div class="actions">
         <button
           type="button"
@@ -115,6 +118,17 @@
             onclick={() => onRescue(j.id)}
           >
             Mit Lücken retten
+          </button>
+        {/if}
+        {#if (j.rescuable || (j.rescue && !j.rescueSectors)) && (j.status === "failed" || j.status === "cancelled")}
+          <button
+            type="button"
+            class="ghost"
+            aria-label={`Job ${j.id} sektorgenau retten`}
+            title="Liest die Disc Sektor für Sektor; nur unlesbare Sektoren fehlen. Langsamer, höchstens 30 Minuten pro Titel."
+            onclick={() => onRescueSectors(j.id)}
+          >
+            Sektorgenau retten
           </button>
         {/if}
         {#if running(j.status) || j.status === "waiting" || j.status === "staged"}

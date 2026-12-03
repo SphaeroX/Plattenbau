@@ -322,6 +322,18 @@ pub fn queue_retry_rescue(app: AppHandle, state: State<'_, QueueState>, id: u64)
     ok
 }
 
+/// Retry a job with the sector-exact rescue: the title is copied sector by
+/// sector into the work folder first (Task_34).
+#[tauri::command]
+pub fn queue_retry_rescue_sectors(app: AppHandle, state: State<'_, QueueState>, id: u64) -> bool {
+    let ok = queue()
+        .lock()
+        .map(|mut q| q.retry_rescue_sectors(id))
+        .unwrap_or(false);
+    changed(&state, &app);
+    ok
+}
+
 /// Comfort features after a step: auto-eject after reading, notifications (Task_15).
 fn after_action(app: &AppHandle, id: u64, action: Action) {
     let Ok(settings) = app.state::<MetaState>().load_settings() else {

@@ -6,6 +6,9 @@
 //! methods used when the default decryption (cached/disc key) fails – typically
 //! on drives whose region does not match the disc.
 
+pub mod css;
+pub mod ifo;
+
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::Read;

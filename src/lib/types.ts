@@ -15,7 +15,9 @@ export type TitleInput =
   // Field names stay snake_case: serde renames the variants only.
   | { kind: "makeMkvTitle"; exe: string; disc_index: number; title_id: number }
   | { kind: "bluraySegments"; files: string[] }
-  | { kind: "file"; path: string };
+  | { kind: "file"; path: string }
+  /** DVD title rescued into a VOB; ids map analysis stream index → MPEG stream id. */
+  | { kind: "rescuedVob"; path: string; ids: [number, number][] };
 
 export interface Chapter {
   startSecs: number;
@@ -479,6 +481,8 @@ export interface Job {
   rescuable?: boolean;
   /** Reads past unreadable spots instead of failing. */
   rescue?: boolean;
+  /** Copies the title sector by sector first (only unreadable sectors are lost). */
+  rescueSectors?: boolean;
 }
 
 export interface Queue {
