@@ -12,7 +12,9 @@ use thiserror::Error;
 
 use crate::process::{CancelToken, ProcessError, ProcessRunner};
 
-pub use flags::{FlagRules, Structure, flag_titles, flag_titles_with_structure};
+pub use flags::{
+    FlagRules, Structure, flag_titles, flag_titles_with_segments, flag_titles_with_structure,
+};
 pub use probe::{
     ProbeResult, normalize_lang, parse_probe, probe_command, probe_command_css,
     probe_command_retry, stream_pids,
@@ -309,6 +311,12 @@ pub enum TitleFlag {
     Duplicate { of: u32 },
     /// Concatenation of several other titles ("Play All").
     PlayAll,
+    /// Another cut of title `of`: shares at least 80 % of the segments both
+    /// ways (theatrical/extended, seamless branching). Stays selected.
+    Variant { of: u32 },
+    /// Lies wholly inside title `of` and is under half its length (a
+    /// chapter title of a film).
+    Part { of: u32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -361,6 +369,10 @@ pub struct Title {
     /// the plain-language reason; streams are unknown until then.
     #[serde(default)]
     pub rescue: Option<String>,
+    /// The disc structure (IFO cells, MPLS segments) decided the flags; the
+    /// UI then trusts them instead of its own length rules.
+    #[serde(default)]
+    pub structure_known: bool,
 }
 
 /// Robot facts of one MakeMKV title.
@@ -431,6 +443,7 @@ impl Title {
             transparent: false,
             stream_ids: Vec::new(),
             rescue: None,
+            structure_known: false,
         }
     }
 
@@ -456,6 +469,7 @@ impl Title {
             transparent: false,
             stream_ids: Vec::new(),
             rescue: None,
+            structure_known: false,
         }
     }
 }
@@ -479,6 +493,10 @@ pub struct SourceAnalysis {
     /// for damage.
     #[serde(default)]
     pub empty: Vec<UnreadableTitle>,
+    /// Disc title from the Blu-ray metadata (`bluray::meta_title`): a better
+    /// search term than the volume label.
+    #[serde(default)]
+    pub meta_title: Option<String>,
     /// Disc id of a Blu-ray (not a secret).
     #[serde(default)]
     pub disc_id: Option<String>,
@@ -1147,6 +1165,7 @@ fn analyze_makemkv(
         warnings,
         unreadable: Vec::new(),
         empty: Vec::new(),
+        meta_title: None,
         disc_id: info.disc_id,
         needs_key: false,
         bdplus: Some(bd_state),
@@ -1162,6 +1181,58 @@ fn display_name(path: &Path) -> String {
         .or_else(|| path.file_name())
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string())
+}
+
+/// Playlist segments as structure (clip id in the high bits, 45 kHz ticks in
+/// the low ones), for duplicate and "play all" detection like DVD cells.
+/// Empty on obfuscated discs: decoy playlists reuse the real clips, there
+/// the obfuscation verdict (Task_25) decides.
+fn bluray_structure(titles: &[Title]) -> Structure {
+    let obfuscated = titles
+        .iter()
+        .any(|t| t.obfuscation.is_some() || t.bluray.as_ref().is_some_and(|b| b.obfuscated));
+    if obfuscated {
+        return Structure::new();
+    }
+    titles
+        .iter()
+        .filter_map(|t| {
+            let b = t.bluray.as_ref()?;
+            let segs: Option<Vec<(u64, u64)>> = b
+                .segments
+                .iter()
+                .map(|s| {
+                    let clip: u64 = s.clip.parse().ok()?;
+                    let base = clip << 32;
+                    Some((base + u64::from(s.in_ticks), base + u64::from(s.out_ticks)))
+                })
+                .collect();
+            segs.filter(|v| !v.is_empty()).map(|v| (t.number, v))
+        })
+        .collect()
+}
+
+/// Blu-ray playlist numbers are often not in broadcast order: titles inside
+/// the single "play all" playlist follow its segment order, all others keep
+/// their place after them. Nothing changes without exactly one play all.
+fn order_by_play_all(titles: &mut [Title], structure: &Structure) {
+    let mut all = titles
+        .iter()
+        .filter(|t| t.flags.contains(&TitleFlag::PlayAll))
+        .filter_map(|t| structure.get(&t.number));
+    let (Some(order), None) = (all.next(), all.next()) else {
+        return;
+    };
+    let order = order.clone();
+    let pos = |t: &Title| -> usize {
+        structure
+            .get(&t.number)
+            .and_then(|segs| segs.first())
+            .filter(|_| !t.flags.contains(&TitleFlag::PlayAll))
+            .and_then(|first| order.iter().position(|s| s == first))
+            .unwrap_or(usize::MAX)
+    };
+    titles.sort_by_key(|t| (pos(t), t.number));
 }
 
 /// Enumerate `BDMV/PLAYLIST/*.mpls` into titles, without any decryption.
@@ -1743,7 +1814,9 @@ pub fn analyze_source_options(
                 titles.extend(pending);
                 titles.sort_by_key(|t| t.number);
             }
-            flag_titles(&mut titles, rules);
+            let structure = bluray_structure(&titles);
+            flags::flag_titles_with_segments(&mut titles, rules, &structure);
+            order_by_play_all(&mut titles, &structure);
             for t in &titles {
                 warnings.extend(crate::encode::uhd_warnings(t));
             }
@@ -1788,6 +1861,7 @@ pub fn analyze_source_options(
             warnings,
             unreadable,
             empty: Vec::new(),
+            meta_title: crate::bluray::meta_title(root),
             disc_id,
             needs_key,
             bdplus,
@@ -1822,10 +1896,23 @@ pub fn analyze_source_options(
                     title: t,
                 };
                 match probe_title(runner, ffprobe, t, input) {
-                    Ok(title) => {
+                    Ok(mut title) => {
                         if title.structural_risk {
                             structural_protection = true;
                             warnings.push(structural_warning(t));
+                        }
+                        // DVDs often report no chapters: the IFO knows them.
+                        if title.chapters.is_empty()
+                            && let Some(ch) = crate::dvd::ifo::title_chapters(root, t)
+                        {
+                            title.chapters = ch
+                                .into_iter()
+                                .map(|(from, to)| Chapter {
+                                    start_secs: from as f64 / 1000.0,
+                                    end_secs: to as f64 / 1000.0,
+                                    title: None,
+                                })
+                                .collect();
                         }
                         titles.push(title);
                     }
@@ -1866,6 +1953,8 @@ pub fn analyze_source_options(
             ("dvd", display_name(root), root.clone())
         }
         SourceKind::DvdIso { path: iso } => {
+            // Failed title waiting for the next one: kept only if a title follows.
+            let mut pending_failure: Option<(UnreadableTitle, String)> = None;
             for t in 1..=MAX_DVD_TITLES {
                 check(cancel)?;
                 let input = TitleInput::DvdTitle {
@@ -1901,7 +1990,32 @@ pub fn analyze_source_options(
                         });
                     }
                     Err(SourceError::EmptyTitle(_)) => empty.push(empty_title(t, None)),
-                    Err(_) => break,
+                    // "Title N not found": the list is over.
+                    Err(SourceError::Probe { ref message, .. })
+                        if message.contains("not found") =>
+                    {
+                        break;
+                    }
+                    Err(e) => {
+                        // An ISO has no title count up front: two failures in
+                        // a row without a clear end message also end the list.
+                        if pending_failure.take().is_some() {
+                            break;
+                        }
+                        let u = UnreadableTitle {
+                            number: t,
+                            name: format!("Titel {t}"),
+                            reason: unreadable_reason(&e),
+                        };
+                        pending_failure = Some((u, e.to_string()));
+                    }
+                }
+                // A title followed the failed one: it was a real title.
+                if pending_failure.as_ref().is_some_and(|(u, _)| u.number != t)
+                    && let Some((u, w)) = pending_failure.take()
+                {
+                    unreadable.push(u);
+                    warnings.push(w);
                 }
                 progress(t, 0);
             }
@@ -1970,6 +2084,7 @@ pub fn analyze_source_options(
         warnings,
         unreadable,
         empty,
+        meta_title: None,
         disc_id: None,
         needs_key: false,
         bdplus: None,

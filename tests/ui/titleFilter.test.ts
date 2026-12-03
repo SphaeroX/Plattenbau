@@ -76,3 +76,16 @@ describe("titleFilter", () => {
     expect(hiddenSelected(titles, applyFilter(titles, f({ minMins: 20 })))).toBe(1);
   });
 });
+
+describe("Play-All bei bekannter Disc-Struktur", () => {
+  it("verlässt sich nur auf das Flag, nicht auf die Summenregel", () => {
+    const titles = [
+      title(1, 22),
+      title(2, 22),
+      title(3, 22),
+      // 66 min, the sum of the episodes, but the disc structure says: own special.
+      title(4, 66, { structureKnown: true }),
+    ];
+    expect(visible(titles, f({ hidePlayAll: true }))).toEqual([1, 2, 3, 4]);
+  });
+});

@@ -143,3 +143,21 @@ fn echte_sitcom_disc_ohne_staffel_im_namen() {
     assert_eq!(g.kind, Some(MediaKind::Series));
     assert!(g.confidence >= 0.85, "{g:?}");
 }
+
+#[test]
+fn drei_gleich_lange_spielfilmlaengen_sind_lange_folgen() {
+    // E.g. a crime series with 90-minute episodes.
+    let g = guess_kind(
+        &[t(1, 88.5), t(2, 89.0), t(3, 87.9), t(4, 3.0)],
+        &label("TATORT_BOX"),
+    );
+    assert_eq!(g.kind, Some(MediaKind::Series));
+    assert!(g.confidence >= CONFIDENT_KIND, "{g:?}");
+    assert!(g.reason.contains("3 Titel"), "{}", g.reason);
+}
+
+#[test]
+fn drei_unterschiedlich_lange_filme_bleiben_unsicher() {
+    let g = guess_kind(&[t(1, 92.0), t(2, 118.0), t(3, 101.0)], &label("TRILOGY"));
+    assert_eq!(g.kind, None, "{g:?}");
+}

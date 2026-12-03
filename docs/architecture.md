@@ -56,6 +56,15 @@ Blu-ray ist kein Sonderpfad neben der Pipeline, sondern eine Quelle wie DVD: Erk
 - **Optionale Backends:** MakeMKV (`makemkvcon`) für breite Abdeckung und UHD; laufende Hintergrund-Entschlüsseler werden erkannt und nur als Rückfall genutzt.
 - **UHD** ist experimentell: AACS 2.x, Bus Encryption, LibreDrive/Firmware, HDR-Erhalt. Standard ist Remux.
 
+## Erkennung: Strukturmodell (Task_41)
+
+- **Struktur je Titel** (`source::Structure`): DVD = IFO-Zellsektoren, Blu-ray = Segmente aus Clip und Ein-/Ausstiegszeit der Playlist (`bluray_structure`, Schlüssel `(clip<<32)+ticks`; leer bei verschleierten Discs). `Title.structure_known` sagt, ob ein Titel dazu gehört.
+- **Markierung:** `flag_titles_with_structure` (DVD: nur Struktur) bzw. `flag_titles_with_segments` (Blu-ray: zusätzlich Längensumme als Rückfall, weil Discs oft eine eigens kodierte Rolle aller Extras haben). Gleiche Segmente = `Duplicate`, ein Titel aus den Segmenten von ≥ 2 anderen = `PlayAll` (kurze Titel zählen als Teile mit), Titel ganz in einem doppelt so langen = `Part`, früherer Titel mit ≥ 80 % gemeinsamer Länge in beide Richtungen = `Variant` (bleibt gewählt, UI „Andere Fassung von Titel N“). Kurze Titel innerhalb einer strukturellen Play-All bleiben gewählt, sonst fehlte ihr Inhalt im Archiv. Mit genau einer Play-All sortiert `order_by_play_all` die Blu-ray-Titel nach ihrer Position darin.
+- **Zuordnung:** Die Summenregel „Alle abspielen“ in `matching` gilt nicht für Titel mit bekannter Struktur; `isPlayAll` im UI ebenso. ≥ 3 gleich lange lange Titel sprechen für eine Serie. `refine_start_by_runtime` korrigiert die geschätzte Startfolge, wenn eine andere Folge eindeutig besser zu den Laufzeiten passt.
+- **Metadaten der Disc:** `bluray::meta_title` liest `BDMV/META/DL/bdmt_*.xml` (ger > eng > andere, ohne ™/®/„Blu-ray“) und hat beim Namen Vorrang vor dem Disc-Label; `disclabel` versteht Zahlwörter (`SEASON_TWO`), `SEA`/`SSN`, „D1OF4“/„DISC 2 OF 4“ und reine Format-Labels (`DVD_VIDEO`, `BDROM`, …) als leer. DVD-Kapitel kommen, wenn ffprobe keine meldet, aus der IFO (`dvd::ifo::title_chapters`).
+- **ISO-Aufzählung:** „not found“ beendet sie; ein einzelner Lesefehler wird erst gemeldet, wenn danach noch ein Titel lesbar ist (zwei Fehler in Folge = Ende der Disc). `queue::after_reprobe`: eine verlustfreie Blu-ray-Kopie, die ffprobe nicht liest, wird mit allgemeinen Maps exportiert.
+- **UI:** Chip „N Blickwinkel“ bei Blu-ray-Titeln mit mehreren Winkeln.
+
 ## Rettungsmodus (verkratzte Discs, Task_32–34)
 
 - FFmpeg kann unlesbare Sektoren nicht überspringen: `dvdvideo` bricht bei „Unable to read next block of PGC“ ab, `bluray:` wertet zwei defekte AACS-Units hintereinander als Dateiende. Beides endet mit Exit-Code 0, deshalb erkennt `export` Lesefehler an stderr (`has_read_error`) und meldet `ExportError::ReadError` statt einer abgeschnittenen Datei.

@@ -569,6 +569,29 @@ pub fn needs_sector_copy(job: &Job, title: &Title) -> bool {
     job.rescue_sectors || title.rescue.is_some()
 }
 
+/// Result of probing a sector copy again. A Blu-ray copy that cannot be
+/// probed is still remuxed losslessly with every track (`-map 0:v/a?/s?`,
+/// no track choice); a VOB without known streams, or an encode, fails.
+pub fn after_reprobe(
+    copy: Title,
+    probed: Result<Title, crate::source::SourceError>,
+    lossless: bool,
+) -> Result<Title, String> {
+    match probed {
+        Ok(t) => Ok(t),
+        Err(_) if lossless && matches!(copy.input, TitleInput::BlurayTitle { .. }) => {
+            let mut t = copy;
+            t.tracks = None;
+            t.rescue = None;
+            Ok(t)
+        }
+        Err(e) => Err(format!(
+            "Titel {} wurde kopiert, ist aber nicht lesbar: {e}",
+            copy.number
+        )),
+    }
+}
+
 /// While encoding: copy the title sector by sector first (not when it was
 /// already staged). A lossless job always may; with a profile only a title
 /// the analysis could not read, which cannot be read directly at all.
@@ -838,6 +861,7 @@ impl FfmpegExecutor {
         dir: &Path,
         idx: usize,
         title: &Title,
+        lossless: bool,
         sink: &mut ProgressSink,
         cancel: &CancelToken,
     ) -> Result<Option<SectorCopy>, String> {
@@ -865,12 +889,7 @@ impl FfmpegExecutor {
                 _ => None,
             };
             if let Some(p) = probed {
-                copy.title = p.map_err(|e| {
-                    format!(
-                        "Titel {} wurde kopiert, ist aber nicht lesbar: {e}",
-                        title.number
-                    )
-                })?;
+                copy.title = after_reprobe(copy.title.clone(), p, lossless)?;
             }
         }
         Ok(Some(copy))
@@ -891,7 +910,14 @@ impl JobExecutor for FfmpegExecutor {
         let out = dir.join(format!("item-{idx}.mkv"));
         let mut sink = sink;
         if needs_sector_copy(job, &item.title)
-            && let Some(copy) = self.sector_copy(&dir, idx, &item.title, &mut sink, cancel)?
+            && let Some(copy) = self.sector_copy(
+                &dir,
+                idx,
+                &item.title,
+                job.profile.is_none(),
+                &mut sink,
+                cancel,
+            )?
         {
             let export = ExportJob {
                 title: copy.title.clone(),
@@ -959,7 +985,14 @@ impl JobExecutor for FfmpegExecutor {
         }
         let mut sink = sink;
         let copy = if copies_while_encoding(job, &item.title, input.is_some()) {
-            self.sector_copy(&self.work_dir(job), idx, &item.title, &mut sink, cancel)?
+            self.sector_copy(
+                &self.work_dir(job),
+                idx,
+                &item.title,
+                job.profile.is_none(),
+                &mut sink,
+                cancel,
+            )?
         } else {
             None
         };

@@ -52,6 +52,8 @@ fn flag_name(f: &TitleFlag) -> &'static str {
         TitleFlag::Short => "short",
         TitleFlag::Duplicate { .. } => "duplicate",
         TitleFlag::PlayAll => "playAll",
+        TitleFlag::Variant { .. } => "variant",
+        TitleFlag::Part { .. } => "part",
     }
 }
 

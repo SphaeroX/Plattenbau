@@ -466,3 +466,99 @@ pub fn app_path_with(dir: &Path) -> OsString {
         _ => dir.as_os_str().to_owned(),
     }
 }
+
+/// Disc title from `BDMV/META/DL/bdmt_*.xml` (German first, then English,
+/// then any), without format suffixes like "- Blu-ray™". `None` without one.
+pub fn meta_title(root: &Path) -> Option<String> {
+    let dir = root.join("BDMV/META/DL");
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                n.to_ascii_lowercase().starts_with("bdmt_")
+                    && n.to_ascii_lowercase().ends_with(".xml")
+            })
+        })
+        .collect();
+    let rank = |p: &PathBuf| {
+        let n = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if n.contains("_ger") || n.contains("_deu") {
+            0
+        } else if n.contains("_eng") {
+            1
+        } else {
+            2
+        }
+    };
+    files.sort_by_key(|p| (rank(p), p.clone()));
+    files.iter().find_map(|f| {
+        let text = std::fs::read_to_string(f).ok()?;
+        let start = text.find("<di:name>")? + "<di:name>".len();
+        let end = start + text[start..].find("</di:name>")?;
+        clean_meta_title(&decode_entities(&text[start..end]))
+    })
+}
+
+fn decode_entities(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        let Some(end) = tail.find(';') else {
+            out.push_str(tail);
+            return out;
+        };
+        let ent = &tail[1..end];
+        let ch = match ent {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ => ent
+                .strip_prefix("#x")
+                .and_then(|h| u32::from_str_radix(h, 16).ok())
+                .or_else(|| ent.strip_prefix('#').and_then(|d| d.parse().ok()))
+                .and_then(char::from_u32),
+        };
+        match ch {
+            Some(c) => out.push(c),
+            None => out.push_str(&tail[..=end]),
+        }
+        rest = &tail[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn clean_meta_title(raw: &str) -> Option<String> {
+    let mut t: String = raw
+        .chars()
+        .filter(|c| !matches!(c, '™' | '®' | '©'))
+        .collect();
+    for suffix in [
+        "(Blu-ray)",
+        "Blu-ray 3D",
+        "Blu-ray",
+        "4K Ultra HD",
+        "Ultra HD",
+    ] {
+        if let Some(at) = t.to_lowercase().rfind(&suffix.to_lowercase())
+            && at > 0
+        {
+            t.truncate(at);
+        }
+    }
+    let t = t
+        .trim()
+        .trim_end_matches(['-', '–', ':', ' '])
+        .trim()
+        .to_string();
+    (!t.is_empty()).then_some(t)
+}

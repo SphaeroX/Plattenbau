@@ -191,6 +191,14 @@
                     {verdictLabel[t.obfuscation]}
                   </span>
                 {/if}
+                {#if t.bluray && t.bluray.angles > 1}
+                  <span
+                    class="chip info"
+                    title="Gesichert wird der erste Blickwinkel (Hauptfassung)"
+                  >
+                    {t.bluray.angles} Blickwinkel
+                  </span>
+                {/if}
                 {#if t.bdplusRisk}
                   <span class="chip warn" title="BD+ ohne VM/Tabellen: Bildfehler möglich">
                     BD+ Risiko

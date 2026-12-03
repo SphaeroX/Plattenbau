@@ -114,6 +114,8 @@ pub fn disc_fixture(
             crate::source::TitleFlag::Short => "short",
             crate::source::TitleFlag::Duplicate { .. } => "duplicate",
             crate::source::TitleFlag::PlayAll => "playAll",
+            crate::source::TitleFlag::Variant { .. } => "variant",
+            crate::source::TitleFlag::Part { .. } => "part",
         })
     };
     let flags: Map<String, Value> = analysis

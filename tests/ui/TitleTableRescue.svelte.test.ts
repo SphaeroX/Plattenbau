@@ -34,3 +34,21 @@ describe("TitleTable – Titel zur Rettung", () => {
     expect(screen.getAllByText("Wird gerettet")).toHaveLength(1);
   });
 });
+
+describe("TitleTable – Blickwinkel", () => {
+  it("zeigt mehrere Blickwinkel einer Playlist an", () => {
+    const multi = {
+      ...title(800),
+      bluray: { playlist: 800, angles: 3, playitems: 1, clips: ["00001"], obfuscated: false },
+    } as Title;
+    const single = {
+      ...title(801),
+      bluray: { playlist: 801, angles: 1, playitems: 1, clips: ["00002"], obfuscated: false },
+    } as Title;
+    const props = $state({ titles: [multi, single] });
+    render(TitleTable, props);
+    const chips = screen.getAllByText(/Blickwinkel/);
+    expect(chips).toHaveLength(1);
+    expect(chips[0]!.textContent).toBe("3 Blickwinkel");
+  });
+});

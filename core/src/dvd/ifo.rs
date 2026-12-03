@@ -138,6 +138,81 @@ pub fn pgc_playback_ms(vts: &[u8], vts_ttn: u8) -> Result<u64, IfoError> {
     playback_ms([t[0], t[1], t[2], t[3]]).ok_or_else(|| IfoError("Spielzeit kein BCD".into()))
 }
 
+/// Chapters of title `vts_ttn` as `(start, end)` in milliseconds from the
+/// title start, from its PTT entries (programs) and the cell playback times.
+/// Chapters in another PGC than the first end the list.
+pub fn title_chapters_ms(vts: &[u8], vts_ttn: u8) -> Result<Vec<(u64, u64)>, IfoError> {
+    let ptt = u32_at(vts, 0xC8)? as usize * SECTOR;
+    let titles = u16_at(vts, ptt)?;
+    if vts_ttn == 0 || u16::from(vts_ttn) > titles {
+        return err(format!("VTS-Titel {vts_ttn} fehlt"));
+    }
+    let start = u32_at(vts, ptt + 8 + 4 * (vts_ttn as usize - 1))? as usize;
+    let end = if u16::from(vts_ttn) < titles {
+        u32_at(vts, ptt + 8 + 4 * vts_ttn as usize)? as usize
+    } else {
+        u32_at(vts, ptt + 4)? as usize + 1
+    };
+    // A missing end offset: at least the first chapter.
+    let end = end.max(start + 4);
+    let (pgc, _) = title_pgc(vts, vts_ttn)?;
+    let first_pgcn = u16_at(vts, ptt + start)?;
+    let programs = u8_at(vts, pgc + 2)?;
+    let cells = u8_at(vts, pgc + 3)?;
+    let pmap = pgc + u16_at(vts, pgc + 0xE6)? as usize;
+    let cpb = pgc + u16_at(vts, pgc + 0xE8)? as usize;
+    let cell_ms = |c: u8| -> Result<u64, IfoError> {
+        let at = cpb + 24 * (c as usize - 1) + 4;
+        let t = vts
+            .get(at..at + 4)
+            .ok_or_else(|| IfoError("zu kurz (Zelle)".into()))?;
+        Ok(playback_ms([t[0], t[1], t[2], t[3]]).unwrap_or(0))
+    };
+    let first_cell_of = |pgn: u16| -> Result<u8, IfoError> {
+        if pgn == 0 || pgn > u16::from(programs) {
+            return err(format!("Programm {pgn} fehlt"));
+        }
+        Ok(u8_at(vts, pmap + pgn as usize - 1)?.max(1))
+    };
+    let mut starts = Vec::new();
+    let mut at = start;
+    while at + 4 <= end {
+        let (pgcn, pgn) = (u16_at(vts, ptt + at)?, u16_at(vts, ptt + at + 2)?);
+        if pgcn != first_pgcn {
+            break;
+        }
+        starts.push(first_cell_of(pgn)?);
+        at += 4;
+    }
+    let Some(&first) = starts.first() else {
+        return Ok(Vec::new());
+    };
+    // Time from the first chapter's cell to the start of cell `c`.
+    let offset =
+        |c: u8| -> Result<u64, IfoError> { (first..c).try_fold(0, |sum, k| Ok(sum + cell_ms(k)?)) };
+    let total = offset(cells + 1)?;
+    let mut out = Vec::new();
+    for (i, &c) in starts.iter().enumerate() {
+        let from = offset(c)?;
+        let to = match starts.get(i + 1) {
+            Some(&n) => offset(n)?,
+            None => total,
+        };
+        out.push((from, to));
+    }
+    Ok(out)
+}
+
+/// Chapters of DVD title `title` from the IFO, for titles where ffprobe
+/// reports none.
+pub fn title_chapters(root: &Path, title: u32) -> Option<Vec<(u64, u64)>> {
+    let dir = video_ts(root);
+    let vmg = read_ifo(&dir, "VIDEO_TS").ok()?;
+    let (vts, ttn, _) = title_location(&vmg, title).ok()?;
+    let ifo = read_ifo(&dir, &format!("VTS_{vts:02}_0")).ok()?;
+    title_chapters_ms(&ifo, ttn).ok().filter(|c| !c.is_empty())
+}
+
 /// Below this a title is filler, if it is also this small (2 MB).
 const PADDING_MS: u64 = 1000;
 const PADDING_SECTORS: u64 = 1024;

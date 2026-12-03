@@ -51,7 +51,12 @@ export interface SubtitleTrack {
   title: string | null;
 }
 
-export type TitleFlag = { kind: "short" } | { kind: "duplicate"; of: number } | { kind: "playAll" };
+export type TitleFlag =
+  | { kind: "short" }
+  | { kind: "duplicate"; of: number }
+  | { kind: "playAll" }
+  | { kind: "variant"; of: number }
+  | { kind: "part"; of: number };
 
 /** Mirrors `plattenbau_core::source::Title`. */
 export interface Title {
@@ -80,6 +85,8 @@ export interface Title {
   structuralRisk?: boolean;
   /** Unreadable during the analysis: copied sector by sector in the queue (reason). */
   rescue?: string | null;
+  /** The disc structure decided the flags (no length guessing in the UI). */
+  structureKnown?: boolean;
   /** MakeMKV facts (optional backend). */
   makemkv?: MakemkvTitleInfo | null;
   /** Read via raw segments from a background decrypter. */

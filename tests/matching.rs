@@ -443,3 +443,64 @@ fn startepisode_zaehlt_keine_extras() {
     assert_eq!(estimate_start_episode(&titles, 2, 24), 7);
     assert_eq!(estimate_start_episode(&titles, 4, 24), 19);
 }
+
+mod start_by_runtime {
+    use super::*;
+    use plattenbau_core::matching::refine_start_by_runtime;
+
+    fn titles(mins: &[f64]) -> Vec<Title> {
+        mins.iter()
+            .enumerate()
+            .map(|(i, m)| title(i as u32 + 1, m * 60.0))
+            .collect()
+    }
+
+    #[test]
+    fn markante_laufzeiten_finden_die_startfolge() {
+        // Episodes 5-8 are the only run 30, 22, 22, 60 in the season.
+        let e = eps_rt(&[22, 22, 45, 22, 30, 22, 22, 60, 22, 22]);
+        let t = titles(&[30.2, 21.8, 22.1, 59.5]);
+        assert_eq!(refine_start_by_runtime(&t, &e, 1), 5);
+    }
+
+    #[test]
+    fn gleichfoermige_laufzeiten_behalten_die_schaetzung() {
+        let e = eps_rt(&[22; 12]);
+        let t = titles(&[22.0, 22.3, 21.9]);
+        assert_eq!(refine_start_by_runtime(&t, &e, 4), 4);
+    }
+
+    #[test]
+    fn passt_die_schaetzung_gut_genug_bleibt_sie() {
+        let e = eps_rt(&[22, 22, 45, 22, 30, 22, 22, 60, 22, 22]);
+        let t = titles(&[22.0, 22.0]);
+        assert_eq!(refine_start_by_runtime(&t, &e, 1), 1);
+    }
+
+    #[test]
+    fn ohne_laufzeiten_bleibt_die_schaetzung() {
+        let e = eps(10, None);
+        assert_eq!(refine_start_by_runtime(&titles(&[30.0, 60.0]), &e, 3), 3);
+    }
+}
+
+#[test]
+fn bekannte_struktur_ohne_play_all_flag_ist_eine_mehrfachfolge() {
+    // The IFO says title 3 has cells of its own: a 4-part special, not play all.
+    let mut titles = vec![
+        title(1, 2700.0),
+        title(2, 2690.0),
+        title(3, 10_800.0),
+        title(4, 2710.0),
+        title(5, 2700.0),
+    ];
+    for t in &mut titles {
+        t.structure_known = true;
+    }
+    let plan = propose_series(&titles, &eps(13, Some(45)), 1, 1, &MatchRules::default());
+    assert!(
+        !matches!(plan.items[2].assignment, Assignment::Ignore),
+        "{:?}",
+        plan.items[2].assignment
+    );
+}

@@ -53,6 +53,10 @@ export function flagLabel(flag: TitleFlag): string {
       return "Play-All";
     case "duplicate":
       return `Doppelt (wie Titel ${flag.of})`;
+    case "variant":
+      return `Andere Fassung von Titel ${flag.of}`;
+    case "part":
+      return `Teil von Titel ${flag.of}`;
   }
 }
 

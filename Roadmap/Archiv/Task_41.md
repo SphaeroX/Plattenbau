@@ -82,4 +82,20 @@ Jede falsch erkannte Disc wird zur Regressions-Fixture.
 
 ## Erkenntnisse für Folge-Agenten
 
-(wird beim Abschluss ergänzt)
+- Punkte 1–7 erledigt, aus P3 Winkel-Chip, Startepisode über Laufzeit
+  (`matching::refine_start_by_runtime`) und Blu-ray-Reihenfolge aus der Play-All
+  (`order_by_play_all`). **Offen:** einen langen Titel mit mehreren Episoden an
+  IFO-Kapiteln teilen (Kapitel liefert `dvd::ifo::title_chapters`, Aufteilen im
+  Export fehlt) und weitere echte Discs als Fixture.
+- Echte Blu-ray „Marvel's The Avengers“ (2026-12-03, nur gelesen):
+  `meta_title` liefert den Namen; Playlist 202 ist strukturell Play-All, 200/201
+  sind eigens kodierte Extras-Rollen (nur über die Längensumme erkennbar, daher
+  `flag_titles_with_segments`). Playlist 150 = Szenen 527 + 528, 528 ist kurz:
+  kurze Teile einer strukturellen Play-All bleiben deshalb gewählt.
+- Blu-ray-Segmente sind (Clip, In, Out); Schlüssel `(clip<<32)+ticks`.
+  Verschleierte Discs liefern keine Struktur, dann gelten die Längenregeln.
+- ffprobe-Dauer einer Playlist kann von der Segmentsumme abweichen (150: 124 s
+  statt ~186 s); Struktur nie über Dauern prüfen.
+- Kurze Titel dürfen Teile einer Play-All sein (Deleted Scenes), Duplikate nicht.
+- Windows-Build: LNK1201 (PDB gesperrt) → `target/debug/deps/plattenbau_app_lib.pdb`
+  und `plattenbau_app_lib.dll*` löschen.

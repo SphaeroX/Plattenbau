@@ -39,6 +39,8 @@ const tracks = (t: Title) =>
 /** Mirrors `is_sum_of_parts` in `core/src/matching.rs` (at least three parts). */
 function isPlayAll(t: Title, titles: Title[]): boolean {
   if (t.flags.some((f) => f.kind === "playAll")) return true;
+  // The core knew the disc structure: its flags are the answer.
+  if (t.structureKnown) return false;
   const d = t.durationSecs;
   const parts = titles
     .filter((o) => o !== t && o.flags.length === 0 && !isShort(o) && o.durationSecs < d * 0.9)

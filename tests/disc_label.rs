@@ -80,3 +80,54 @@ fn yr_und_year_sind_staffeln() {
     assert_eq!(g.season, None);
     assert_eq!(g.query, "The Year Of Living Dangerously");
 }
+
+#[test]
+fn zahlwoerter_und_weitere_schreibweisen() {
+    let cases = [
+        (
+            "DEXTER_SEASON_TWO_DISC_ONE",
+            g("Dexter", Some(2), Some(1), None),
+        ),
+        (
+            "LOST_STAFFEL_DREI_DVD_VIER",
+            g("Lost", Some(3), Some(4), None),
+        ),
+        ("FRIENDS_S1_D1OF4", g("Friends", Some(1), Some(1), None)),
+        (
+            "FRIENDS_SEASON_3_DISC_2_OF_4",
+            g("Friends", Some(3), Some(2), None),
+        ),
+        ("SCRUBS_SEA1_DISC2", g("Scrubs", Some(1), Some(2), None)),
+        ("SCRUBS_SSN_4_D_1", g("Scrubs", Some(4), Some(1), None)),
+        (
+            "24_SEASON_TEN_DISC_TWELVE",
+            g("24", Some(10), Some(12), None),
+        ),
+        // Number words only right after a season/disc word.
+        (
+            "ONE_TREE_HILL_S2_D3",
+            g("One Tree Hill", Some(2), Some(3), None),
+        ),
+        ("THE_TWO_TOWERS", g("The Two Towers", None, None, None)),
+    ];
+    for (label, expected) in cases {
+        assert_eq!(parse_disc_label(label), expected, "label {label}");
+    }
+}
+
+#[test]
+fn generische_labels_geben_keine_suche() {
+    for label in [
+        "DVD_VIDEO",
+        "DVDVIDEO",
+        "VIDEO_TS",
+        "BDMV",
+        "BDROM",
+        "LOGICAL_VOLUME_ID",
+        "DISC",
+        "DVD",
+    ] {
+        let g = parse_disc_label(label);
+        assert_eq!(g.query, "", "label {label}: {g:?}");
+    }
+}

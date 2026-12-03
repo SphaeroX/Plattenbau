@@ -107,6 +107,8 @@ fn dvd(name: &str, titles: &[(u32, u32, [u8; 4])]) -> PathBuf {
         put16(&mut vts, pgc + 0xE8, 0xEE);
         put32(&mut vts, pgc + 0xEE + 8, *first);
         put32(&mut vts, pgc + 0xEE + 20, *last);
+        // The single cell lasts as long as the PGC.
+        vts[pgc + 0xEE + 4..pgc + 0xEE + 8].copy_from_slice(time);
     }
     let d = common::scratch_dir(name);
     let _ = std::fs::remove_dir_all(&d);
@@ -272,4 +274,87 @@ fn ganz_geschuetzte_disc_mit_lesbarer_ifo_bricht_nicht_ab() {
     let a = analyze(&Probe(vec![(1, CSS_FAIL), (2, CSS_FAIL)]), &d);
     assert_eq!(a.titles.len(), 2);
     assert!(a.titles.iter().all(|t| t.rescue.is_some()));
+}
+
+fn dvd_iso(name: &str) -> PathBuf {
+    let d = common::scratch_dir(name);
+    let iso = d.join("SHOW_S1_D1.iso");
+    let mut bytes = vec![0u8; 4096];
+    bytes[100..108].copy_from_slice(b"VIDEO_TS");
+    std::fs::write(&iso, bytes).unwrap();
+    iso
+}
+
+#[test]
+fn iso_aufzaehlung_endet_erst_bei_fehlendem_titel() {
+    let iso = dvd_iso("iso_not_found_ends");
+    let mut fails = vec![(2, INVALID)];
+    fails.extend((5..=99).map(|n| (n, NOT_FOUND)));
+    let a = analyze(&Probe(fails), &iso);
+    let numbers: Vec<u32> = a.titles.iter().map(|t| t.number).collect();
+    assert_eq!(
+        numbers,
+        vec![1, 3, 4],
+        "ein kaputter Titel beendet die Liste nicht"
+    );
+    assert_eq!(
+        a.unreadable.iter().map(|u| u.number).collect::<Vec<_>>(),
+        vec![2]
+    );
+}
+
+#[test]
+fn iso_ohne_klare_endemeldung_stoppt_nach_zwei_fehlern_in_folge() {
+    let iso = dvd_iso("iso_two_failures_end");
+    let fails: Vec<(u32, &str)> = (3..=99).map(|n| (n, INVALID)).collect();
+    let a = analyze(&Probe(fails), &iso);
+    assert_eq!(
+        a.titles.iter().map(|t| t.number).collect::<Vec<_>>(),
+        vec![1, 2]
+    );
+    assert!(
+        a.unreadable.is_empty(),
+        "Fehler am Ende gelten als Listenende: {:?}",
+        a.unreadable
+    );
+}
+
+/// Fake ffprobe without chapters (DVDs often report none).
+struct NoChapters;
+
+impl ProcessRunner for NoChapters {
+    fn run(&self, _: &CommandSpec) -> Result<ProcessOutput, ProcessError> {
+        let mut v: serde_json::Value = serde_json::from_str(DVD_JSON).unwrap();
+        v["chapters"] = serde_json::json!([]);
+        Ok(ProcessOutput {
+            exit_code: Some(0),
+            stdout: v.to_string(),
+            ..Default::default()
+        })
+    }
+    fn spawn(
+        &self,
+        _: &CommandSpec,
+        _: LineSink,
+        _: CancelToken,
+    ) -> Result<ProcessOutput, ProcessError> {
+        unreachable!()
+    }
+}
+
+#[test]
+fn kapitel_aus_der_ifo_wenn_ffprobe_keine_meldet() {
+    let d = dvd("chapters_from_ifo", &[(0, 400_000, EPISODE)]);
+    let a = analyze_source(
+        &NoChapters,
+        Path::new("ffprobe"),
+        &d,
+        &mut |_, _| {},
+        &CancelToken::new(),
+    )
+    .unwrap();
+    let ch = &a.titles[0].chapters;
+    assert_eq!(ch.len(), 1);
+    assert_eq!(ch[0].start_secs, 0.0);
+    assert_eq!(ch[0].end_secs, 1320.0);
 }

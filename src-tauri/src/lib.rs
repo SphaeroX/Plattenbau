@@ -343,7 +343,10 @@ async fn analyze_source(
         }
         result
             .map(|mut a| {
-                if let Some(n) = name.filter(|n| !n.is_empty()) {
+                // Blu-ray metadata names the film better than the volume label.
+                if let Some(t) = a.meta_title.clone() {
+                    a.name = t;
+                } else if let Some(n) = name.filter(|n| !n.is_empty()) {
                     a.name = n;
                 }
                 a
@@ -839,7 +842,9 @@ fn propose_plan(meta: State<'_, meta::MetaState>, request: ProposeRequest) -> Pr
         if archived.iter().any(|(s, _)| *s == request.season) {
             archive::next_unarchived_episode(&archived, request.season)
         } else {
-            matching::estimate_start_episode(&request.titles, request.disc, season_len)
+            let estimate =
+                matching::estimate_start_episode(&request.titles, request.disc, season_len);
+            matching::refine_start_by_runtime(&request.titles, &request.episodes, estimate)
         }
     });
     ProposeResult {

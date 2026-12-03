@@ -18,7 +18,78 @@ const NOISE: [&str; 14] = [
 ];
 
 /// "YR"/"YEAR": US box sets number seasons as years (e.g. `..._YR1_DISC1`).
-const SEASON_WORDS: [&str; 6] = ["SEASON", "SERIES", "STAFFEL", "ST", "YEAR", "YR"];
+const SEASON_WORDS: [&str; 8] = [
+    "SEASON", "SERIES", "STAFFEL", "ST", "YEAR", "YR", "SEA", "SSN",
+];
+
+/// Labels that only name the format: no search term.
+const GENERIC: [&str; 9] = [
+    "VIDEO",
+    "DVD VIDEO",
+    "DVDVIDEO",
+    "VIDEO TS",
+    "BDMV",
+    "BDROM",
+    "LOGICAL VOLUME ID",
+    "DISC",
+    "DVD",
+];
+
+/// Number words after a season/disc word (`SEASON_TWO`, `STAFFEL_DREI`).
+const NUMBER_WORDS: [(&str, u32); 30] = [
+    ("ONE", 1),
+    ("TWO", 2),
+    ("THREE", 3),
+    ("FOUR", 4),
+    ("FIVE", 5),
+    ("SIX", 6),
+    ("SEVEN", 7),
+    ("EIGHT", 8),
+    ("NINE", 9),
+    ("TEN", 10),
+    ("ELEVEN", 11),
+    ("TWELVE", 12),
+    ("THIRTEEN", 13),
+    ("FOURTEEN", 14),
+    ("FIFTEEN", 15),
+    ("EINS", 1),
+    ("ZWEI", 2),
+    ("DREI", 3),
+    ("VIER", 4),
+    ("FUENF", 5),
+    ("FÜNF", 5),
+    ("SECHS", 6),
+    ("SIEBEN", 7),
+    ("ACHT", 8),
+    ("NEUN", 9),
+    ("ZEHN", 10),
+    ("ELF", 11),
+    ("ZWOELF", 12),
+    ("ZWÖLF", 12),
+    ("FIRST", 1),
+];
+
+fn number_of(tok: &str) -> Option<u32> {
+    tok.parse::<u32>().ok().or_else(|| {
+        NUMBER_WORDS
+            .iter()
+            .find(|(w, _)| *w == tok)
+            .map(|(_, n)| *n)
+    })
+}
+
+/// `D1OF4` → `D1`, `DISC2OF4` → `DISC2` (the total is no information).
+fn strip_of_total(tok: &str) -> &str {
+    if let Some(at) = tok.rfind("OF")
+        && at > 0
+        && tok[..at].ends_with(|c: char| c.is_ascii_digit())
+        && !tok[at + 2..].is_empty()
+        && tok[at + 2..].chars().all(|c| c.is_ascii_digit())
+    {
+        return &tok[..at];
+    }
+    tok
+}
 const DISC_WORDS: [&str; 6] = ["DISC", "DISK", "DVD", "VOL", "VOLUME", "D"];
 
 fn split_prefix_number<'a>(tok: &'a str, words: &[&str]) -> Option<(&'a str, Option<u32>)> {
@@ -61,8 +132,11 @@ pub fn parse_disc_label(label: &str) -> DiscGuess {
         .collect();
     let tokens: Vec<String> = cleaned
         .split_whitespace()
-        .map(|t| t.to_uppercase())
+        .map(|t| strip_of_total(&t.to_uppercase()).to_string())
         .collect();
+    if GENERIC.contains(&tokens.join(" ").as_str()) {
+        return DiscGuess::default();
+    }
 
     let mut guess = DiscGuess::default();
     let mut title: Vec<&str> = Vec::new();
@@ -70,7 +144,15 @@ pub fn parse_disc_label(label: &str) -> DiscGuess {
     let mut i = 0;
     while i < tokens.len() {
         let tok = tokens[i].as_str();
-        let next_num = tokens.get(i + 1).and_then(|n| n.parse::<u32>().ok());
+        let next_num = tokens.get(i + 1).and_then(|n| number_of(n));
+        // "DISC 2 OF 4": the total after a disc number.
+        if tok == "OF"
+            && guess.disc.is_some()
+            && tokens.get(i + 1).is_some_and(|n| n.parse::<u32>().is_ok())
+        {
+            i += 2;
+            continue;
+        }
 
         // S1D2 / S01D01
         if let Some(rest) = tok.strip_prefix('S')

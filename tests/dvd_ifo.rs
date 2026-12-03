@@ -285,3 +285,36 @@ fn fuelltitel_unter_einer_sekunde_ist_leer() {
     assert!(is_padding_title(&d, 4));
     assert!(!is_padding_title(&d, 9), "unbekannter Titel ist nicht leer");
 }
+
+/// Sets the BCD playback time of cell `cell` (0-based) of PGC `n`.
+fn set_cell_time(b: &mut [u8], n: usize, cell: usize, time: [u8; 4]) {
+    let g = 2 * S;
+    let off = u32::from_be_bytes(b[g + 8 + 8 * n + 4..g + 8 + 8 * n + 8].try_into().unwrap());
+    let pgc = g + off as usize;
+    let cpb = u16::from_be_bytes([b[pgc + 0xE8], b[pgc + 0xE9]]) as usize;
+    let at = pgc + cpb + 24 * cell + 4;
+    b[at..at + 4].copy_from_slice(&time);
+}
+
+#[test]
+fn kapitel_aus_programmen_und_zellzeiten() {
+    use plattenbau_core::dvd::ifo::title_chapters_ms;
+    // Title 1: chapters = programs 1, 2, 3; program 2 spans cells 2 and 3.
+    // Title 2 starts at program 2 of the same PGC (one chapter).
+    let mut ifo = vts(
+        10,
+        &[vec![(1, 1), (1, 2), (1, 3)], vec![(1, 3)]],
+        &[(
+            vec![1, 2, 4],
+            vec![(0, 0, 0, 9), (0, 0, 10, 19), (0, 0, 20, 29), (0, 0, 30, 39)],
+        )],
+    );
+    for (c, secs) in [(0, 0x10), (1, 0x20), (2, 0x30), (3, 0x40)] {
+        set_cell_time(&mut ifo, 0, c, [0x00, 0x00, secs, 0x40]);
+    }
+    assert_eq!(
+        title_chapters_ms(&ifo, 1).unwrap(),
+        vec![(0, 10_000), (10_000, 60_000), (60_000, 100_000)]
+    );
+    assert_eq!(title_chapters_ms(&ifo, 2).unwrap(), vec![(0, 40_000)]);
+}

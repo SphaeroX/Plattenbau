@@ -129,6 +129,54 @@ pub fn estimate_start_episode(titles: &[Title], disc: u32, season_len: u32) -> u
     }
 }
 
+/// Check `estimate` against the episode runtimes: the selected, episode-like
+/// titles in order are compared with every run of consecutive episodes. A
+/// clearly better and unique run (distinctive lengths such as a double
+/// episode) wins; otherwise the estimate stays.
+pub fn refine_start_by_runtime(titles: &[Title], episodes: &[Episode], estimate: u32) -> u32 {
+    let mut durs: Vec<f64> = titles
+        .iter()
+        .filter(|t| t.selected)
+        .map(|t| t.duration_secs)
+        .collect();
+    let mut sorted = durs.clone();
+    sorted.sort_by(f64::total_cmp);
+    let typical = sorted.get(sorted.len() / 2).copied().unwrap_or(0.0);
+    durs.retain(|d| *d >= typical * 0.5);
+    let mut eps: Vec<&Episode> = episodes.iter().collect();
+    eps.sort_by_key(|e| e.number);
+    let n = durs.len();
+    if n < 2 || eps.len() < n || eps.iter().any(|e| e.runtime_mins.is_none()) {
+        return estimate;
+    }
+    let cost = |start: usize| -> f64 {
+        durs.iter()
+            .zip(&eps[start..start + n])
+            .map(|(d, e)| {
+                let rt = f64::from(e.runtime_mins.unwrap_or(1).max(1)) * 60.0;
+                ((d - rt) / rt).abs()
+            })
+            .sum::<f64>()
+            / n as f64
+    };
+    let costs: Vec<(u32, f64)> = (0..=eps.len() - n)
+        .map(|i| (eps[i].number, cost(i)))
+        .collect();
+    let Some(&(best, best_cost)) = costs.iter().min_by(|a, b| a.1.total_cmp(&b.1)) else {
+        return estimate;
+    };
+    let unique = costs.iter().filter(|(_, c)| *c <= best_cost + 0.03).count() == 1;
+    let at_estimate = costs
+        .iter()
+        .find(|(k, _)| *k == estimate)
+        .map_or(f64::INFINITY, |c| c.1);
+    if unique && best_cost < 0.05 && at_estimate > best_cost + 0.1 {
+        best
+    } else {
+        estimate
+    }
+}
+
 fn tolerance(expected: f64, rules: &MatchRules) -> f64 {
     (expected * rules.rel_tolerance).max(rules.abs_tolerance)
 }
@@ -323,7 +371,10 @@ fn tokenize<'a>(
         let tok = if short(t) {
             extra_no += 1;
             Token::Fixed(t, extra(format!("Extra {extra_no}")))
-        } else if typical.is_some() && is_sum_of_parts(t.duration_secs, &candidates, 3) {
+        } else if typical.is_some()
+            && !t.structure_known
+            && is_sum_of_parts(t.duration_secs, &candidates, 3)
+        {
             Token::Fixed(t, Assignment::Ignore)
         } else {
             Token::Title(t)
@@ -781,9 +832,16 @@ fn is_sum_of_parts(d: f64, others: &[f64], min_parts: usize) -> bool {
 
 /// Guess whether the disc holds a movie or a series from title lengths and
 /// the disc label. Flagged titles (short, duplicate, play all) do not count.
+/// All lengths within 8 % of their median: episodes of one series, not films.
+fn uniform(lengths: &[f64]) -> bool {
+    let mut l = lengths.to_vec();
+    l.sort_by(f64::total_cmp);
+    let median = l[l.len() / 2];
+    median > 0.0 && l.iter().all(|d| (d - median).abs() <= median * 0.08)
+}
+
 pub fn guess_kind(titles: &[Title], label: &crate::disclabel::DiscGuess) -> KindGuess {
     use crate::metadata::MediaKind;
-    use crate::source::TitleFlag;
     let guess = |kind, confidence, reason: String| KindGuess {
         kind,
         confidence,
@@ -798,14 +856,8 @@ pub fn guess_kind(titles: &[Title], label: &crate::disclabel::DiscGuess) -> Kind
     }
     let lengths: Vec<f64> = titles
         .iter()
-        .filter(|t| {
-            !t.flags.iter().any(|f| {
-                matches!(
-                    f,
-                    TitleFlag::Short | TitleFlag::Duplicate { .. } | TitleFlag::PlayAll
-                )
-            })
-        })
+        // Any flag (short, duplicate, play all, other cut, part) is no evidence.
+        .filter(|t| t.flags.is_empty())
         .map(|t| t.duration_secs)
         .filter(|d| *d >= NOISE_SECS)
         .collect();
@@ -855,6 +907,18 @@ pub fn guess_kind(titles: &[Title], label: &crate::disclabel::DiscGuess) -> Kind
                 length_text(long[0])
             ),
         ),
+        n if n >= 3 && uniform(&long) => {
+            let mut sorted = long.clone();
+            sorted.sort_by(f64::total_cmp);
+            guess(
+                Some(MediaKind::Series),
+                0.8,
+                format!(
+                    "{n} Titel mit je ca. {} – lange Folgen einer Serie.",
+                    length_text(sorted[n / 2])
+                ),
+            )
+        }
         n => guess(
             None,
             0.3,

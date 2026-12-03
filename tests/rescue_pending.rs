@@ -142,3 +142,39 @@ fn markierter_titel_wird_auch_beim_umwandeln_ohne_staging_kopiert() {
         "wie bisher"
     );
 }
+
+#[test]
+fn bd_kopie_ohne_neues_auslesen_wird_verlustfrei_mit_allen_spuren_gesichert() {
+    use plattenbau_core::queue::after_reprobe;
+    use plattenbau_core::source::SourceError;
+    let mut copy = pending(801);
+    copy.input = TitleInput::BlurayTitle {
+        path: PathBuf::from("W:/work/item-0.bd"),
+        playlist: 801,
+    };
+    copy.tracks = Some(Default::default());
+    let failed = || {
+        Err(SourceError::Probe {
+            title: 801,
+            message: "kaputt".into(),
+        })
+    };
+    let t = after_reprobe(copy.clone(), failed(), true).unwrap();
+    assert!(
+        t.tracks.is_none(),
+        "keine Spurenauswahl: alle Spuren mappen"
+    );
+    assert!(t.rescue.is_none());
+    let err = after_reprobe(copy.clone(), failed(), false).unwrap_err();
+    assert!(err.contains("Titel 801") && err.contains("kaputt"), "{err}");
+    // A rescued DVD VOB without streams cannot be mapped: always an error.
+    let mut vob = copy.clone();
+    vob.input = TitleInput::RescuedVob {
+        path: PathBuf::from("W:/item-0.vob"),
+        ids: vec![],
+    };
+    assert!(after_reprobe(vob, failed(), true).is_err());
+    let mut ok = copy.clone();
+    ok.audio = vec![];
+    assert_eq!(after_reprobe(copy, Ok(ok.clone()), false).unwrap(), ok);
+}
