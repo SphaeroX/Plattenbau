@@ -351,16 +351,23 @@
 {/if}
 
 <footer class="foot">
+  <!-- Task_37: the main path (recognise, name, archive) is the yellow button on
+       the right; the raw lossless export stays available but secondary. -->
+  <button type="button" class="secondary raw" disabled={!canExport} onclick={startExport}>
+    {#if exporting}
+      Exportiere …
+    {:else}
+      <span>Rohmaterial exportieren ({selected.length})</span>
+      <small>Verlustfrei exportieren, ohne Umwandlung, nach Titelnummer benannt</small>
+    {/if}
+  </button>
   <button
     type="button"
-    class="secondary"
+    class="primary"
     disabled={!session.analysis || busy}
     onclick={() => (session.page = "match")}
   >
-    Weiter: Serie erkennen
-  </button>
-  <button type="button" class="primary" disabled={!canExport} onclick={startExport}>
-    {exporting ? "Exportiere …" : `Verlustfrei exportieren (${selected.length})`}
+    Weiter: Serie oder Film erkennen
   </button>
 </footer>
 
@@ -428,6 +435,20 @@
     background: transparent;
     font-weight: 600;
     cursor: pointer;
+  }
+  .raw {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 1px;
+    padding: 6px 18px;
+    text-align: left;
+  }
+  .raw small {
+    font-weight: 400;
+    font-size: 12px;
+    color: var(--mu);
   }
   .secondary:disabled {
     opacity: 0.45;

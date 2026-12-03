@@ -45,4 +45,7 @@ ohne Umwandlung und ohne Benennung nach Serie/Film.
 
 ## Erkenntnisse für Folge-Agenten
 
-(wird beim Abschluss ergänzt)
+- Wortlaut: „Rohmaterial exportieren (n)“, Unterzeile „Verlustfrei exportieren, ohne Umwandlung, nach Titelnummer benannt“. Die Unterzeile ist zugleich nötig, weil `tests/ui/NewDiscBluray.test.ts` den Knopf über `/Verlustfrei exportieren/` findet (bestehende Tests nicht ändern).
+- Zielordner: „Weiter“ brauchte schon vorher nur die Analyse; der Zielordner gilt weiter nur für den Direktexport. Das Feld bleibt sichtbar (die Ausgabe-Seite nutzt `session.targetDir` später ebenfalls) – nichts verschlechtert.
+- `docs/design/Main.dc.html` hatte „Weiter“ schon als Hauptknopf; nur der Wortlaut wurde angepasst.
+- Manuell offen: Optik hell/dunkel in der laufenden App ansehen.
