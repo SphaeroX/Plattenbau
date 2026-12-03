@@ -590,6 +590,45 @@ pub fn reprobe_rescued(
     Ok(t)
 }
 
+/// Probe a Blu-ray playlist again in its sector copy (`title.input` points at
+/// the copied tree): streams and languages as in the analysis; number, flags,
+/// selection and track choice stay.
+pub fn reprobe_bluray_title(
+    runner: &dyn ProcessRunner,
+    ffprobe: &Path,
+    title: &Title,
+) -> Result<Title, SourceError> {
+    let TitleInput::BlurayTitle { path, playlist } = &title.input else {
+        return Err(SourceError::Unsupported(format!("Titel {}", title.number)));
+    };
+    let (mut titles, mut warnings, mut unreadable) = (Vec::new(), Vec::new(), Vec::new());
+    let langs = read_bluray_titles(
+        path,
+        &mut titles,
+        &mut warnings,
+        &mut unreadable,
+        &mut |_, _| {},
+        &CancelToken::new(),
+    )?;
+    let base = titles
+        .into_iter()
+        .find(|t| t.number == *playlist)
+        .ok_or_else(|| SourceError::Probe {
+            title: title.number,
+            message: format!("Playlist {playlist:05} fehlt in der Kopie"),
+        })?;
+    let table = langs.get(playlist).map(Vec::as_slice).unwrap_or_default();
+    let mut t = probe_bluray_title(runner, ffprobe, base, table).map_err(|(_, e, _, _)| e)?;
+    t.number = title.number;
+    t.flags = title.flags.clone();
+    t.selected = title.selected;
+    t.tracks = title.tracks.clone();
+    t.obfuscation = title.obfuscation;
+    t.bdplus_risk = title.bdplus_risk;
+    t.rescue = None;
+    Ok(t)
+}
+
 /// Entry for an empty filler title; `ms` is the playback time from the IFO.
 pub fn empty_title(number: u32, ms: Option<u64>) -> UnreadableTitle {
     let time = ms
@@ -784,12 +823,21 @@ type PlaylistLangs = Vec<(u16, String)>;
 /// language tags. The chapters of the playlist are kept, and streams without
 /// a language get the one the playlist names for their PID. The length stays
 /// the probed one: a playlist can claim more than its streams hold.
+/// Failed playlist probe: title, error, protection reason, and whether it was a
+/// plain read error (scratches) that a copy of the stream files may get past.
+type BlurayProbeError = (u32, SourceError, BlurayProtectionReason, bool);
+
+fn is_read_error(stderr: &str) -> bool {
+    let m = stderr.to_lowercase();
+    m.contains("input/output error") || m.contains("i/o error") || m.contains("read error")
+}
+
 fn probe_bluray_title(
     runner: &dyn ProcessRunner,
     ffprobe: &Path,
     base: Title,
     langs: &[(u16, String)],
-) -> Result<Title, (u32, SourceError, BlurayProtectionReason)> {
+) -> Result<Title, BlurayProbeError> {
     let number = base.number;
     let input = base.input.clone();
     let mut last = SourceError::Probe {
@@ -804,11 +852,12 @@ fn probe_bluray_title(
                 number,
                 SourceError::Process(e),
                 BlurayProtectionReason::Generic,
+                false,
             )
         })?;
         if out.success() {
             let p = parse_probe(&out.stdout)
-                .map_err(|e| (number, e, BlurayProtectionReason::Generic))?;
+                .map_err(|e| (number, e, BlurayProtectionReason::Generic, false))?;
             let mut title = Title::from_probe(number, input, p);
             if title.chapters.is_empty() {
                 title.chapters = base.chapters;
@@ -841,13 +890,14 @@ fn probe_bluray_title(
             message: crate::bluray::aacs::last_error(&stderr),
         };
         if !looks_copy_protected(&stderr) {
-            return Err((number, last, BlurayProtectionReason::Generic));
+            let read = is_read_error(&stderr);
+            return Err((number, last, BlurayProtectionReason::Generic, read));
         }
         if attempt == 1 {
-            return Err((number, last, protection_reason(&stderr)));
+            return Err((number, last, protection_reason(&stderr), false));
         }
     }
-    Err((number, last, BlurayProtectionReason::Generic))
+    Err((number, last, BlurayProtectionReason::Generic, false))
 }
 
 /// Probe one title; CSS discs get decryption fallbacks, then one fault-tolerant
@@ -1276,7 +1326,7 @@ fn read_bluray_image(
         base.duration_secs = duration;
         match probe_bluray_title(runner, ffprobe, base, &[]) {
             Ok(t) => titles.push(t),
-            Err((number, e, reason)) => {
+            Err((number, e, reason, _)) => {
                 first_reason.get_or_insert(reason);
                 warnings.push(format!(
                     "Titel {number}: {}",
@@ -1600,6 +1650,9 @@ pub fn analyze_source_options(
             let total = titles.len() as u32;
             let playlist_titles = std::mem::take(&mut titles);
             let fallback_titles = playlist_titles.clone();
+            // Playlists to rescue join only once a normal one was readable:
+            // without any, the whole-disc fallbacks below decide.
+            let mut pending: Vec<Title> = Vec::new();
             for (i, mut title) in playlist_titles.into_iter().enumerate() {
                 if cancel.is_cancelled() {
                     return Err(SourceError::Cancelled);
@@ -1619,9 +1672,29 @@ pub fn analyze_source_options(
                         .get(&title.number)
                         .map(Vec::as_slice)
                         .unwrap_or_default();
+                    let base = title.clone();
                     match probe_bluray_title(runner, ffprobe, title, langs) {
                         Ok(t) => titles.push(t),
-                        Err((number, e, reason)) => {
+                        Err((_, _, _, true))
+                            if folder
+                                && base.bluray.as_ref().is_some_and(|b| {
+                                    !b.clips.is_empty() && segment_files(root, b).is_some()
+                                }) =>
+                        {
+                            let mut t = base;
+                            t.audio.clear();
+                            t.subtitles.clear();
+                            t.selected = true;
+                            t.rescue = Some(
+                                "Lesefehler, Disc evtl. verkratzt. Die Playlist wird Sektor für Sektor gerettet, nur unlesbare Stellen fehlen.".into(),
+                            );
+                            warnings.push(format!(
+                                "Playlist {:05} konnte beim Analysieren nicht gelesen werden und wird beim Sichern Sektor für Sektor kopiert.",
+                                t.number
+                            ));
+                            pending.push(t);
+                        }
+                        Err((number, e, reason, _)) => {
                             first_reason.get_or_insert(reason);
                             let text = bluray_protected_message(disc_id.as_deref(), &reason);
                             warnings.push(format!("Titel {number}: {text}"));
@@ -1662,6 +1735,14 @@ pub fn analyze_source_options(
                     return Err(SourceError::BlurayProtected { disc_id, reason });
                 }
             }
+            if titles.is_empty() && !pending.is_empty() {
+                let reason = BlurayProtectionReason::Generic;
+                return Err(SourceError::BlurayProtected { disc_id, reason });
+            }
+            if !pending.is_empty() {
+                titles.extend(pending);
+                titles.sort_by_key(|t| t.number);
+            }
             flag_titles(&mut titles, rules);
             for t in &titles {
                 warnings.extend(crate::encode::uhd_warnings(t));
@@ -1669,9 +1750,8 @@ pub fn analyze_source_options(
             if let (Some(u), Some(hdr)) = (
                 uhd_info.as_mut(),
                 titles
-                    .first()
-                    .and_then(|t| t.video.as_ref())
-                    .and_then(|v| v.hdr),
+                    .iter()
+                    .find_map(|t| t.video.as_ref().and_then(|v| v.hdr)),
             ) {
                 u.hdr = Some(hdr);
             }

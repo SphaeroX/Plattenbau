@@ -844,19 +844,34 @@ impl FfmpegExecutor {
         let Some(mut copy) = sector_copy(&self.ffmpeg, dir, idx, title, sink, cancel)? else {
             return Ok(None);
         };
-        if title.rescue.is_some()
-            && let TitleInput::RescuedVob { path, .. } = &copy.title.input
-        {
+        if title.rescue.is_some() {
             let ffprobe = crate::ffmpeg::ffprobe_beside(&self.ffmpeg);
-            let path = path.clone();
-            copy.title =
-                crate::source::reprobe_rescued(self.runner.as_ref(), &ffprobe, &copy.title, &path)
-                    .map_err(|e| {
-                        format!(
-                            "Titel {} wurde kopiert, ist aber nicht lesbar: {e}",
-                            title.number
-                        )
-                    })?;
+            let runner = self.runner.as_ref();
+            let probed = match &copy.title.input {
+                TitleInput::RescuedVob { path, .. } => {
+                    let path = path.clone();
+                    Some(crate::source::reprobe_rescued(
+                        runner,
+                        &ffprobe,
+                        &copy.title,
+                        &path,
+                    ))
+                }
+                TitleInput::BlurayTitle { .. } => Some(crate::source::reprobe_bluray_title(
+                    runner,
+                    &ffprobe,
+                    &copy.title,
+                )),
+                _ => None,
+            };
+            if let Some(p) = probed {
+                copy.title = p.map_err(|e| {
+                    format!(
+                        "Titel {} wurde kopiert, ist aber nicht lesbar: {e}",
+                        title.number
+                    )
+                })?;
+            }
         }
         Ok(Some(copy))
     }

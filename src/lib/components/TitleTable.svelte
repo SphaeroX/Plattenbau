@@ -214,6 +214,9 @@
                     {remembered === t.bluray.playlist ? "Gemerkt" : "Merken"}
                   </button>
                 {/if}
+                {#if t.rescue}
+                  <span class="chip warn" title={t.rescue}>Wird gerettet</span>
+                {/if}
                 {#each t.flags as f, fi (fi)}
                   <span class="chip">{flagLabel(f)}</span>
                 {/each}

@@ -78,6 +78,8 @@ export interface Title {
   obfuscation?: "confirmed" | "suspected" | "alternative" | null;
   /** DVD structural protection: gaps possible. */
   structuralRisk?: boolean;
+  /** Unreadable during the analysis: copied sector by sector in the queue (reason). */
+  rescue?: string | null;
   /** MakeMKV facts (optional backend). */
   makemkv?: MakemkvTitleInfo | null;
   /** Read via raw segments from a background decrypter. */

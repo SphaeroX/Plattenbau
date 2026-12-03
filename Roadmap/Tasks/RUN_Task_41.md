@@ -24,8 +24,12 @@ Jede falsch erkannte Disc wird zur Regressions-Fixture.
   Sektoren, 0,48 s) erkennt die Analyse über ffprobe-Meldung und IFO-Spielzeit
   und führt sie in `SourceAnalysis.empty` (kein Slot, keine Warnung, ISO-Schleife
   läuft weiter). Offen: Kapitel aus der IFO.
-- Neu, Punkt 9 (Konzept eines zweiten Fable-Subagenten): **echt unlesbare
-  Titel trotzdem sichern.** Heute erreicht die Sektorrettung nur Titel eines
+- Punkt 9 erledigt (DVD und Blu-ray-Ordner, siehe docs/architecture.md);
+  Blu-ray-Konzept eines dritten Fable-Subagenten: nur Lesefehler retten,
+  Schlüsselfehler bleiben unlesbar, ISO und transparente Segmente nicht.
+  Offen daraus: ISO-Schleife nur bei „Title N not found“ beenden; bei
+  fehlgeschlagenem Neu-Auslesen einer BD-Kopie mit generischen Maps remuxen.
+  Ursprüngliche Planung: **echt unlesbare Titel trotzdem sichern.** Heute erreicht die Sektorrettung nur Titel eines
   fehlgeschlagenen Auftrags; ein `UnreadableTitle` wird nie zum Auftrag. Plan:
   bei lesbarer IFO statt `UnreadableTitle` einen `Title` mit `rescue_pending`
   (Dauer aus der IFO, Spuren leer, ausgewählt) ausgeben; die Warteschlange
