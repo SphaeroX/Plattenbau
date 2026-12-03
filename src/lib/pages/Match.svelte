@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { save } from "@tauri-apps/plugin-dialog";
   import { onMount } from "svelte";
 
   import {
+    exportDiscFixture,
     guessDisc,
     guessMediaKind,
     movieDetails,
@@ -22,6 +24,7 @@
   let kind: MediaKind | "auto" = $state("auto");
   let season = $state(1);
   let disc = $state(1);
+  let exported: string | null = $state(null);
   let hits: SearchHit[] = $state([]);
   let warnings: string[] = $state([]);
   let error: string | null = $state(null);
@@ -227,6 +230,29 @@
     await propose(null);
   }
 
+  /** Save the disc structure (no paths, no texts) as a test case for bug reports. */
+  async function exportFixture() {
+    const a = session.analysis;
+    if (!a) return;
+    const path = await save({
+      defaultPath: `${a.name}.json`,
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    });
+    if (!path) return;
+    try {
+      exported = await exportDiscFixture(
+        $state.snapshot(a),
+        $state.snapshot(session.season?.episodes ?? []),
+        session.plan ? $state.snapshot(session.plan) : null,
+        disc,
+        path,
+      );
+      error = null;
+    } catch (e) {
+      error = String(e);
+    }
+  }
+
   // Keep season/disc of the selection in sync with the inputs.
   $effect(() => {
     const s = session.selection;
@@ -395,6 +421,12 @@
       </button>
     </footer>
   {/if}
+  <p class="fixture">
+    <button type="button" class="ghost" onclick={exportFixture}>
+      Disc-Struktur speichern (für Fehlerberichte)
+    </button>
+    {#if exported}<span role="status" aria-label="Export">Gespeichert: {exported}</span>{/if}
+  </p>
 {/if}
 
 <style>
@@ -495,6 +527,14 @@
   }
   .small {
     font-size: 13px;
+  }
+  .fixture {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0;
+    font-size: 12px;
+    color: var(--mu);
   }
   .foot {
     display: flex;

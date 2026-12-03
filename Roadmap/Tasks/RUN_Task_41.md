@@ -17,6 +17,24 @@ Jede falsch erkannte Disc wird zur Regressions-Fixture.
   ohne Extras (P1.3), Fixture-Replay ohne Export (P1.4), Laufzeitkalibrierung
   (einfache Form von P2.1).
 
+## Stand
+
+- Punkt 1 erledigt (Export-Knopf, `report::disc_fixture`, `expectChecked`).
+- Punkt 5 teilweise: leere Fülltitel (echter Titel 9 der Sitcom-Disc, 58
+  Sektoren, 0,48 s) erkennt die Analyse über ffprobe-Meldung und IFO-Spielzeit
+  und führt sie in `SourceAnalysis.empty` (kein Slot, keine Warnung, ISO-Schleife
+  läuft weiter). Offen: Kapitel aus der IFO.
+- Neu, Punkt 9 (Konzept eines zweiten Fable-Subagenten): **echt unlesbare
+  Titel trotzdem sichern.** Heute erreicht die Sektorrettung nur Titel eines
+  fehlgeschlagenen Auftrags; ein `UnreadableTitle` wird nie zum Auftrag. Plan:
+  bei lesbarer IFO statt `UnreadableTitle` einen `Title` mit `rescue_pending`
+  (Dauer aus der IFO, Spuren leer, ausgewählt) ausgeben; die Warteschlange
+  nimmt für ihn immer `sector_copy`, prüft danach das VOB mit ffprobe
+  (`VOB_INPUT_ARGS`), füllt Spuren/`stream_ids` und remuxt wie heute. UI-Chip
+  „Wird gerettet“. Nur `BadStructure` (IFO und BUP kaputt) bleibt unlesbar.
+  Außerdem: ISO-Schleife bricht heute bei jedem unklassifizierten Fehler ab,
+  nur „Title N not found“ sollte sie beenden.
+
 ## Abhängigkeiten
 
 - Task_35, Task_36, Task_38.

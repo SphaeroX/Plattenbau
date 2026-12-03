@@ -949,6 +949,7 @@ pub fn run() {
             meta::test_api_keys,
             queue_cmds::queue_report,
             queue_cmds::save_report,
+            queue_cmds::export_disc_fixture,
             meta::apply_track_rules,
             meta::search_media,
             meta::series_details,

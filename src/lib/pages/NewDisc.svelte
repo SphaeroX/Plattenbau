@@ -333,6 +333,7 @@
   <TitleTable
     bind:titles={session.analysis.titles}
     unreadable={session.analysis.unreadable ?? []}
+    empty={session.analysis.empty ?? []}
     discId={session.analysis.discId ?? null}
     bind:filter={session.titleFilter}
   />

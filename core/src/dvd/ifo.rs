@@ -62,22 +62,7 @@ pub fn vobs_offset(vts: &[u8]) -> Result<u32, IfoError> {
 /// `vts_ttn` in play order: its PGC from the first chapter's program on.
 /// In angle blocks only the first angle is taken.
 pub fn title_cells(vts: &[u8], vts_ttn: u8) -> Result<Vec<(u32, u32)>, IfoError> {
-    vobs_offset(vts)?;
-    let ptt = u32_at(vts, 0xC8)? as usize * SECTOR;
-    let titles = u16_at(vts, ptt)?;
-    if vts_ttn == 0 || u16::from(vts_ttn) > titles {
-        return err(format!("VTS-Titel {vts_ttn} fehlt"));
-    }
-    let entry = ptt + u32_at(vts, ptt + 8 + 4 * (vts_ttn as usize - 1))? as usize;
-    let pgcn = u16_at(vts, entry)?;
-    let pgn = u16_at(vts, entry + 2)?;
-
-    let pgcit = u32_at(vts, 0xCC)? as usize * SECTOR;
-    let pgcs = u16_at(vts, pgcit)?;
-    if pgcn == 0 || pgcn > pgcs {
-        return err(format!("PGC {pgcn} fehlt"));
-    }
-    let pgc = pgcit + u32_at(vts, pgcit + 8 + 8 * (pgcn as usize - 1) + 4)? as usize;
+    let (pgc, pgn) = title_pgc(vts, vts_ttn)?;
     let programs = u8_at(vts, pgc + 2)?;
     let cells = u8_at(vts, pgc + 3)?;
     if pgn == 0 || pgn > u16::from(programs) {
@@ -107,6 +92,76 @@ pub fn title_cells(vts: &[u8], vts_ttn: u8) -> Result<Vec<(u32, u32)>, IfoError>
         return err("Titel ohne Zellen");
     }
     Ok(out)
+}
+
+/// Byte offset of the PGC of `vts_ttn` and the program it starts at.
+fn title_pgc(vts: &[u8], vts_ttn: u8) -> Result<(usize, u16), IfoError> {
+    vobs_offset(vts)?;
+    let ptt = u32_at(vts, 0xC8)? as usize * SECTOR;
+    let titles = u16_at(vts, ptt)?;
+    if vts_ttn == 0 || u16::from(vts_ttn) > titles {
+        return err(format!("VTS-Titel {vts_ttn} fehlt"));
+    }
+    let entry = ptt + u32_at(vts, ptt + 8 + 4 * (vts_ttn as usize - 1))? as usize;
+    let pgcn = u16_at(vts, entry)?;
+    let pgn = u16_at(vts, entry + 2)?;
+    let pgcit = u32_at(vts, 0xCC)? as usize * SECTOR;
+    let pgcs = u16_at(vts, pgcit)?;
+    if pgcn == 0 || pgcn > pgcs {
+        return err(format!("PGC {pgcn} fehlt"));
+    }
+    Ok((
+        pgcit + u32_at(vts, pgcit + 8 + 8 * (pgcn as usize - 1) + 4)? as usize,
+        pgn,
+    ))
+}
+
+/// Playback time `hh mm ss ff` (BCD; the top two bits of `ff` are the frame
+/// rate: `01` = 25 fps, `11` = 30 fps) in milliseconds; `None` if not BCD.
+pub fn playback_ms(t: [u8; 4]) -> Option<u64> {
+    let bcd = |b: u8| -> Option<u64> {
+        let (hi, lo) = (b >> 4, b & 0x0F);
+        (hi < 10 && lo < 10).then(|| u64::from(hi * 10 + lo))
+    };
+    let fps = if t[3] >> 6 == 3 { 30 } else { 25 };
+    let frames = bcd(t[3] & 0x3F)?;
+    let secs = bcd(t[0])? * 3600 + bcd(t[1])? * 60 + bcd(t[2])?;
+    Some(secs * 1000 + frames * 1000 / fps)
+}
+
+/// Playback time of the PGC that title `vts_ttn` plays (whole PGC).
+pub fn pgc_playback_ms(vts: &[u8], vts_ttn: u8) -> Result<u64, IfoError> {
+    let (pgc, _) = title_pgc(vts, vts_ttn)?;
+    let t = vts
+        .get(pgc + 4..pgc + 8)
+        .ok_or_else(|| IfoError("zu kurz (Spielzeit)".into()))?;
+    playback_ms([t[0], t[1], t[2], t[3]]).ok_or_else(|| IfoError("Spielzeit kein BCD".into()))
+}
+
+/// Below this a title is filler, if it is also this small (2 MB).
+const PADDING_MS: u64 = 1000;
+const PADDING_SECTORS: u64 = 1024;
+
+/// The title is a filler of the authoring (well under a second, a few
+/// sectors), not damage: FFmpeg's `dvdvideo` reports it as "looks empty".
+/// Both conditions must hold, so a wrong time alone never hides a title.
+pub fn is_padding_title(root: &Path, title: u32) -> bool {
+    let Ok(t) = title_sectors(root, title) else {
+        return false;
+    };
+    if t.sector_count() >= PADDING_SECTORS {
+        return false;
+    }
+    title_playback_ms(root, title).is_none_or(|ms| ms < PADDING_MS)
+}
+
+/// Playback time of title `title` from the IFO, `None` if unreadable.
+pub fn title_playback_ms(root: &Path, title: u32) -> Option<u64> {
+    let dir = video_ts(root);
+    let vmg = read_ifo(&dir, "VIDEO_TS").ok()?;
+    let (vts, ttn, _) = title_location(&vmg, title).ok()?;
+    let ifo = read_ifo(&dir, &format!("VTS_{vts:02}_0")).ok()?;
+    pgc_playback_ms(&ifo, ttn).ok()
 }
 
 /// Absolute sectors of a title on the disc.

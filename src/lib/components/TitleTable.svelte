@@ -8,11 +8,14 @@
   let {
     titles = $bindable(),
     unreadable = [],
+    empty = [],
     discId = null,
     filter = $bindable({ ...NO_FILTER }),
   }: {
     titles: Title[];
     unreadable?: UnreadableTitle[];
+    /** Empty filler titles of the disc: shown neutrally, nothing to back up. */
+    empty?: UnreadableTitle[];
     discId?: string | null;
     filter?: TitleFilter;
   } = $props();
@@ -57,7 +60,7 @@
   type Row =
     | { kind: "title"; index: number; number: number }
     | {
-        kind: "unreadable";
+        kind: "unreadable" | "empty";
         item: UnreadableTitle;
         number: number;
       };
@@ -67,6 +70,11 @@
         .map((t, index): Row => ({ kind: "title", index, number: t.number }))
         .filter((r) => visible.has(r.number)),
       ...unreadable.map((item): Row => ({ kind: "unreadable", item, number: item.number })),
+      ...(filter.hideShort ? [] : empty).map((item): Row => ({
+        kind: "empty",
+        item,
+        number: item.number,
+      })),
     ].sort((a, b) => a.number - b.number),
   );
 </script>
@@ -77,7 +85,9 @@
     <span class="muted">
       {titles.length} Titel · {selectedCount} ausgewählt{unreadable.length > 0
         ? ` · ${unreadable.length} nicht lesbar`
-        : ""}{hiddenCount > 0 ? ` · ${hiddenCount} ausgeblendet` : ""}
+        : ""}{empty.length > 0 ? ` · ${empty.length} leer` : ""}{hiddenCount > 0
+        ? ` · ${hiddenCount} ausgeblendet`
+        : ""}
     </span>
   </header>
   <div class="filters" role="group" aria-label="Auswahl und Filter">
@@ -211,7 +221,7 @@
             </tr>
           {:else}
             {@const u = row.item}
-            <tr class="unreadable" aria-disabled="true">
+            <tr class={row.kind} aria-disabled="true">
               <td class="check">
                 <input
                   type="checkbox"
@@ -226,7 +236,11 @@
               <td class="mono">–</td>
               <td colspan="3" class="name">{u.name}</td>
               <td>
-                <span class="chip bad">Nicht lesbar</span>
+                {#if row.kind === "empty"}
+                  <span class="chip">Leer</span>
+                {:else}
+                  <span class="chip bad">Nicht lesbar</span>
+                {/if}
                 <span class="reason">{u.reason}</span>
               </td>
             </tr>
@@ -293,7 +307,8 @@
   tr.dim {
     color: var(--mu);
   }
-  tr.unreadable td {
+  tr.unreadable td,
+  tr.empty td {
     color: var(--mu);
     background: var(--s2);
   }

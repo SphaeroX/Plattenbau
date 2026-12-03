@@ -63,7 +63,7 @@ Stand: 2026-12-02 - **Phase 1 (DVD) abgeschlossen**: alle 19 Tasks erledigt (Nac
 | 38 | Titelauswahl: Alle/Keine und Filter | erledigt |
 | 39 | Warteschlange: Neueste oben, Fertige einklappen, Aufräumen | erledigt |
 | 40 | Laufender Auftrag in der Seitenleiste | erledigt |
-| 41 | Erkennung weiter härten (Strukturmodell, Fixture-Export, Label-Varianten) | offen |
+| 41 | Erkennung weiter härten (Strukturmodell, Fixture-Export, Label-Varianten) | in Arbeit (Export, leere Titel erledigt) |
 
 Status ist `offen`, `läuft` (Datei trägt das Präfix `RUN_`) oder `erledigt` (Datei liegt in `Archiv/`). Die Tabelle wird beim Archivieren eines Tasks aktualisiert.
 

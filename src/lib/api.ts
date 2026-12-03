@@ -251,3 +251,13 @@ export const queueReport = (): Promise<string> => invoke<string>("queue_report")
 
 export const saveReport = (targetDir: string): Promise<string> =>
   invoke<string>("save_report", { targetDir });
+
+/** Write the disc structure as an anonymised regression fixture; returns the path. */
+export const exportDiscFixture = (
+  analysis: SourceAnalysis,
+  episodes: Episode[],
+  plan: MatchPlan | null,
+  disc: number,
+  path: string,
+): Promise<string> =>
+  invoke<string>("export_disc_fixture", { analysis, episodes, plan, disc, path });

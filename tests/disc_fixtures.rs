@@ -29,9 +29,18 @@ struct Expect {
     plan: BTreeMap<String, String>,
 }
 
+fn checked() -> bool {
+    true
+}
+
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Fixture {
     label: String,
+    /// Exported by the app with a pre-filled `expect`: only parsed until a
+    /// person has checked it and set this to `true` (or removed it).
+    #[serde(default = "checked")]
+    expect_checked: bool,
     expect: Expect,
     episodes: Vec<Episode>,
     structure: BTreeMap<String, Vec<(u64, u64)>>,
@@ -136,6 +145,7 @@ fn fixtures() -> Vec<(String, Fixture)> {
                 .unwrap_or_else(|e| panic!("{}: {e}", p.display()));
             (p.file_name().unwrap().to_string_lossy().into_owned(), f)
         })
+        .filter(|(_, f): &(String, Fixture)| f.expect_checked)
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out

@@ -447,3 +447,36 @@ pub fn save_report(target_dir: String) -> Result<String, String> {
     std::fs::write(&path, text).map_err(|e| e.to_string())?;
     Ok(path.display().to_string())
 }
+
+/// Save the disc structure as an anonymised replay fixture (Task_41); returns its path.
+/// For a DVD folder the cell sectors of all titles (also unreadable ones) are added.
+#[tauri::command]
+pub fn export_disc_fixture(
+    analysis: plattenbau_core::source::SourceAnalysis,
+    episodes: Vec<plattenbau_core::metadata::Episode>,
+    plan: Option<plattenbau_core::matching::MatchPlan>,
+    disc: u32,
+    path: String,
+) -> Result<String, String> {
+    let structure = if analysis.kind == "dvd" {
+        let numbers: Vec<u32> = analysis
+            .titles
+            .iter()
+            .map(|t| t.number)
+            .chain(analysis.unreadable.iter().map(|u| u.number))
+            .collect();
+        plattenbau_core::dvd::ifo::disc_structure(&analysis.path, &numbers)
+    } else {
+        plattenbau_core::source::Structure::new()
+    };
+    let value = plattenbau_core::report::disc_fixture(
+        &analysis,
+        &structure,
+        &episodes,
+        plan.as_ref(),
+        disc,
+    );
+    let text = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    Ok(path)
+}

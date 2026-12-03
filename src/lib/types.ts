@@ -186,6 +186,8 @@ export interface SourceAnalysis {
   warnings: string[];
   /** Titles/files that could not be read (shown greyed out with the reason). */
   unreadable?: UnreadableTitle[];
+  /** Empty filler titles ("looks empty"): no content, no episode slot. */
+  empty?: UnreadableTitle[];
   discId?: string | null;
   needsKey?: boolean;
   bdplus?: BdPlusState | null;

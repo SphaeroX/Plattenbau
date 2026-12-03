@@ -45,6 +45,9 @@ pub enum SourceError {
     StructuralProtection,
     #[error("Die Analyse wurde abgebrochen.")]
     Cancelled,
+    /// FFmpeg: "looks empty (may consist of padding cells)" – filler, no content.
+    #[error("Titel {0} ist leer (Fülldaten der Disc).")]
+    EmptyTitle(u32),
     #[error("{}", bluray_protected_message(disc_id.as_deref(), reason))]
     BlurayProtected {
         disc_id: Option<String>,
@@ -464,6 +467,11 @@ pub struct SourceAnalysis {
     /// Titles/files that could not be read, with a reason for the UI (greyed out).
     #[serde(default)]
     pub unreadable: Vec<UnreadableTitle>,
+    /// Empty filler titles of the authoring (no content, nothing to back up,
+    /// no episode slot). Kept apart from `unreadable` so they are not taken
+    /// for damage.
+    #[serde(default)]
+    pub empty: Vec<UnreadableTitle>,
     /// Disc id of a Blu-ray (not a secret).
     #[serde(default)]
     pub disc_id: Option<String>,
@@ -497,6 +505,22 @@ pub struct UnreadableTitle {
     pub name: String,
     /// Plain-language explanation why it could not be read.
     pub reason: String,
+}
+
+/// Entry for an empty filler title; `ms` is the playback time from the IFO.
+pub fn empty_title(number: u32, ms: Option<u64>) -> UnreadableTitle {
+    let time = ms
+        .map(|ms| format!("{:.1} s, ", ms as f64 / 1000.0).replace('.', ","))
+        .unwrap_or_default();
+    UnreadableTitle {
+        number,
+        name: format!("Titel {number}"),
+        reason: format!("Leerer Titel ({time}Fülldaten der Disc). Kein Inhalt, nichts zu sichern."),
+    }
+}
+
+fn looks_empty(stderr: &str) -> bool {
+    stderr.contains("looks empty") || stderr.contains("padding cells")
 }
 
 /// Explain a probe failure in plain language for the title list.
@@ -773,6 +797,9 @@ fn probe_title(
             title.structural_risk = retry.is_fault_tolerant();
             return Ok(title);
         }
+        if is_dvd && looks_empty(&out.stderr) {
+            return Err(SourceError::EmptyTitle(number));
+        }
         let issue = crate::drives::classify_read_error(&out.stderr);
         protected |= issue == crate::drives::ReadIssue::CopyProtected;
         structural |= crate::drives::has_structural_markers(&out.stderr);
@@ -986,6 +1013,7 @@ fn analyze_makemkv(
         titles,
         warnings,
         unreadable: Vec::new(),
+        empty: Vec::new(),
         disc_id: info.disc_id,
         needs_key: false,
         bdplus: Some(bd_state),
@@ -1596,6 +1624,7 @@ pub fn analyze_source_options(
             titles,
             warnings,
             unreadable,
+            empty: Vec::new(),
             disc_id,
             needs_key,
             bdplus,
@@ -1608,6 +1637,7 @@ pub fn analyze_source_options(
     let mut titles = Vec::new();
     let mut warnings = Vec::new();
     let mut unreadable = Vec::new();
+    let mut empty = Vec::new();
     let mut protected_failures = 0u32;
     let mut structural_protection = false;
     let check = |c: &CancelToken| {
@@ -1635,6 +1665,12 @@ pub fn analyze_source_options(
                             warnings.push(structural_warning(t));
                         }
                         titles.push(title);
+                    }
+                    Err(e)
+                        if matches!(e, SourceError::EmptyTitle(_))
+                            || crate::dvd::ifo::is_padding_title(root, t) =>
+                    {
+                        empty.push(empty_title(t, crate::dvd::ifo::title_playback_ms(root, t)));
                     }
                     Err(e) => {
                         if matches!(e, SourceError::CopyProtected) {
@@ -1694,6 +1730,7 @@ pub fn analyze_source_options(
                             reason: unreadable_reason(&e),
                         });
                     }
+                    Err(SourceError::EmptyTitle(_)) => empty.push(empty_title(t, None)),
                     Err(_) => break,
                 }
                 progress(t, 0);
@@ -1762,6 +1799,7 @@ pub fn analyze_source_options(
         titles,
         warnings,
         unreadable,
+        empty,
         disc_id: None,
         needs_key: false,
         bdplus: None,

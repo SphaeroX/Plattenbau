@@ -214,3 +214,74 @@ fn struktur_der_disc_fuer_duplikate_und_play_all() {
         "unbekannter Titel: keine Struktur, Längenregel greift"
     );
 }
+
+/// Sets the BCD playback time of PGC `n` (0-based) in a `vts()` buffer.
+fn set_playback(b: &mut [u8], n: usize, time: [u8; 4]) {
+    let g = 2 * S;
+    let off = u32::from_be_bytes(b[g + 8 + 8 * n + 4..g + 8 + 8 * n + 8].try_into().unwrap());
+    let pgc = g + off as usize;
+    b[pgc + 4..pgc + 8].copy_from_slice(&time);
+}
+
+#[test]
+fn spielzeit_aus_der_pgc_in_bcd() {
+    use plattenbau_core::dvd::ifo::{pgc_playback_ms, playback_ms};
+    // 25 fps: top bits 01. 00:00:00 + 12 frames = 0.48 s (real filler title).
+    assert_eq!(playback_ms([0x00, 0x00, 0x00, 0x52]), Some(480));
+    // 00:20:39, frame byte 0x60 = 25 fps + 20 frames (0.8 s).
+    assert_eq!(playback_ms([0x00, 0x20, 0x39, 0x60]), Some(1_239_800));
+    // 30 fps: top bits 11, 15 frames = 0.5 s.
+    assert_eq!(playback_ms([0x01, 0x00, 0x00, 0xD5]), Some(3_600_500));
+    // Not BCD: unknown.
+    assert_eq!(playback_ms([0x00, 0x00, 0x7A, 0x40]), None);
+
+    let mut ifo = vts(
+        10,
+        &[vec![(1, 1)], vec![(2, 1)]],
+        &[
+            (vec![1], vec![(0, 0, 0, 57)]),
+            (vec![1], vec![(0, 0, 100, 9999)]),
+        ],
+    );
+    set_playback(&mut ifo, 0, [0x00, 0x00, 0x00, 0x52]);
+    set_playback(&mut ifo, 1, [0x00, 0x21, 0x57, 0x58]);
+    assert_eq!(pgc_playback_ms(&ifo, 1).unwrap(), 480);
+    assert_eq!(pgc_playback_ms(&ifo, 2).unwrap(), 1_317_720);
+}
+
+#[test]
+fn fuelltitel_unter_einer_sekunde_ist_leer() {
+    use plattenbau_core::dvd::ifo::is_padding_title;
+    let d = common::scratch_dir("dvd_ifo_padding");
+    let _ = std::fs::remove_dir_all(&d);
+    let vt = d.join("VIDEO_TS");
+    std::fs::create_dir_all(&vt).unwrap();
+    std::fs::write(
+        vt.join("VIDEO_TS.IFO"),
+        vmg(&[(1, 1, 300), (1, 2, 300), (1, 3, 300), (1, 4, 300)]),
+    )
+    .unwrap();
+    let mut ifo = vts(
+        20,
+        &[vec![(1, 1)], vec![(2, 1)], vec![(3, 1)], vec![(4, 1)]],
+        &[
+            // Real title 9 of the sitcom disc: 58 sectors, 0.48 s.
+            (vec![1], vec![(0, 0, 0, 57)]),
+            // A 22-minute episode.
+            (vec![1], vec![(0, 0, 100, 400_000)]),
+            // Under a second, but many sectors: not filler (time may be wrong).
+            (vec![1], vec![(0, 0, 500_000, 510_000)]),
+            // Few sectors, no time in the IFO (all zero): also filler.
+            (vec![1], vec![(0, 0, 600_000, 600_010)]),
+        ],
+    );
+    set_playback(&mut ifo, 0, [0x00, 0x00, 0x00, 0x52]);
+    set_playback(&mut ifo, 1, [0x00, 0x22, 0x00, 0x40]);
+    set_playback(&mut ifo, 2, [0x00, 0x00, 0x00, 0x50]);
+    std::fs::write(vt.join("VTS_01_0.IFO"), ifo).unwrap();
+    assert!(is_padding_title(&d, 1));
+    assert!(!is_padding_title(&d, 2));
+    assert!(!is_padding_title(&d, 3));
+    assert!(is_padding_title(&d, 4));
+    assert!(!is_padding_title(&d, 9), "unbekannter Titel ist nicht leer");
+}
