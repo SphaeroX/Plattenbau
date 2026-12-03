@@ -1,4 +1,5 @@
 import { DEFAULT_PROFILE } from "./profiles";
+import { NO_FILTER, type TitleFilter } from "./titleFilter";
 import type {
   MatchPlan,
   MediaSelection,
@@ -30,6 +31,8 @@ export const session = $state({
   queue: { jobs: [], paused: false } as Queue,
   /** Was the current source a drive? (staging before encoding) */
   fromDrive: false,
+  /** Filter of the "Gefundene Titel" table; survives page changes (Task_38). */
+  titleFilter: { ...NO_FILTER } as TitleFilter,
 });
 
 /** Forget the current source so the next disc can be read (queue keeps running). */

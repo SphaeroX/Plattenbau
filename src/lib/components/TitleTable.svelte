@@ -1,15 +1,38 @@
 <script lang="ts">
   import { bluraySetPlaylist } from "../api";
   import { flagLabel, formatDuration, langList } from "../format";
+  import { NO_FILTER, applyFilter, filterActive, hiddenSelected } from "../titleFilter";
+  import type { TitleFilter } from "../titleFilter";
   import type { Title, UnreadableTitle } from "../types";
 
   let {
     titles = $bindable(),
     unreadable = [],
     discId = null,
-  }: { titles: Title[]; unreadable?: UnreadableTitle[]; discId?: string | null } = $props();
+    filter = $bindable({ ...NO_FILTER }),
+  }: {
+    titles: Title[];
+    unreadable?: UnreadableTitle[];
+    discId?: string | null;
+    filter?: TitleFilter;
+  } = $props();
 
   let selectedCount = $derived(titles.filter((t) => t.selected).length);
+  let visible = $derived(applyFilter(titles, filter));
+  let hiddenCount = $derived(titles.length - visible.size);
+  let hiddenSel = $derived(hiddenSelected(titles, visible));
+
+  /** "Alle" / "Keine": only the titles the filter shows. */
+  function selectVisible(on: boolean) {
+    for (const t of titles) if (visible.has(t.number)) t.selected = on;
+  }
+
+  /** Number input → minutes or `null` when empty. */
+  function minutes(e: Event): number | null {
+    const v = (e.currentTarget as HTMLInputElement).value.trim();
+    const n = Number(v.replace(",", "."));
+    return v === "" || !Number.isFinite(n) ? null : n;
+  }
   let remembered = $state<number | null>(null);
   let rememberError: string | null = $state(null);
 
@@ -40,7 +63,9 @@
       };
   let rows: Row[] = $derived(
     [
-      ...titles.map((t, index): Row => ({ kind: "title", index, number: t.number })),
+      ...titles
+        .map((t, index): Row => ({ kind: "title", index, number: t.number }))
+        .filter((r) => visible.has(r.number)),
       ...unreadable.map((item): Row => ({ kind: "unreadable", item, number: item.number })),
     ].sort((a, b) => a.number - b.number),
   );
@@ -52,9 +77,68 @@
     <span class="muted">
       {titles.length} Titel · {selectedCount} ausgewählt{unreadable.length > 0
         ? ` · ${unreadable.length} nicht lesbar`
-        : ""}
+        : ""}{hiddenCount > 0 ? ` · ${hiddenCount} ausgeblendet` : ""}
     </span>
   </header>
+  <div class="filters" role="group" aria-label="Auswahl und Filter">
+    <button type="button" class="ghost" onclick={() => selectVisible(true)}>Alle</button>
+    <button type="button" class="ghost" onclick={() => selectVisible(false)}>Keine</button>
+    <span class="sep"></span>
+    <label class="num">
+      Mindestens (min)
+      <input
+        type="number"
+        min="0"
+        value={filter.minMins ?? ""}
+        oninput={(e) => (filter = { ...filter, minMins: minutes(e) })}
+      />
+    </label>
+    <label class="num">
+      Höchstens (min)
+      <input
+        type="number"
+        min="0"
+        value={filter.maxMins ?? ""}
+        oninput={(e) => (filter = { ...filter, maxMins: minutes(e) })}
+      />
+    </label>
+    <button
+      type="button"
+      class="toggle"
+      aria-pressed={filter.hideDuplicates}
+      onclick={() => (filter = { ...filter, hideDuplicates: !filter.hideDuplicates })}
+    >
+      Doppelte ausblenden
+    </button>
+    <button
+      type="button"
+      class="toggle"
+      aria-pressed={filter.hideShort}
+      onclick={() => (filter = { ...filter, hideShort: !filter.hideShort })}
+    >
+      Kurze ausblenden
+    </button>
+    <button
+      type="button"
+      class="toggle"
+      aria-pressed={filter.hidePlayAll}
+      onclick={() => (filter = { ...filter, hidePlayAll: !filter.hidePlayAll })}
+    >
+      Play-All ausblenden
+    </button>
+    {#if filterActive(filter)}
+      <button type="button" class="ghost" onclick={() => (filter = { ...NO_FILTER })}>
+        Filter zurücksetzen
+      </button>
+    {/if}
+  </div>
+  {#if hiddenSel > 0}
+    <p class="hidden-warn" role="status">
+      {hiddenSel === 1
+        ? "1 ausgewählter Titel ausgeblendet"
+        : `${hiddenSel} ausgewählte Titel ausgeblendet`} – wird trotzdem exportiert.
+    </p>
+  {/if}
   <div class="scroll">
     <table>
       <thead>
@@ -232,6 +316,54 @@
   .chip.info {
     background: var(--info-soft);
     color: var(--info);
+  }
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 10px;
+  }
+  .sep {
+    width: 1px;
+    height: 20px;
+    background: var(--line);
+  }
+  .num {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--mu);
+  }
+  .num input {
+    width: 64px;
+    min-height: 28px;
+    padding: 0 6px;
+    border-radius: var(--radius-control);
+    border: 1px solid var(--line);
+    background: transparent;
+    color: inherit;
+  }
+  .toggle {
+    min-height: 28px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: transparent;
+    color: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .toggle[aria-pressed="true"] {
+    border-color: var(--ac-ink);
+    background: var(--ac-soft);
+    color: var(--ac-ink);
+  }
+  .hidden-warn {
+    margin: 0 0 10px;
+    font-size: 12px;
+    color: var(--ac-ink);
   }
   .ghost {
     min-height: 28px;

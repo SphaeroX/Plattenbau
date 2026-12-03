@@ -334,6 +334,7 @@
     bind:titles={session.analysis.titles}
     unreadable={session.analysis.unreadable ?? []}
     discId={session.analysis.discId ?? null}
+    bind:filter={session.titleFilter}
   />
 {/if}
 

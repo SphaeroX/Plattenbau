@@ -19,7 +19,7 @@ Plattenbau ist ein Windows-Desktopprogramm (Rust + Tauri), mit dem eine private 
 
 ## Aktueller Status
 
-Stand: 2026-12-02 - **Phase 1 (DVD) abgeschlossen**: alle 19 Tasks erledigt (Nachträge: Task_17 CSS-Entschlüsselung, Task_18 nicht lesbare Titel & manuelle Benennung, Task_19 deutsche Titel über Wikidata). **Phase 2 (Blu-ray/UHD)** ist als Task_20-31 angelegt; Task_20 (Erkennung und Fähigkeitsstatus), Task_21 (Playlists lesen), Task_22 (Schlüsselbibliotheken, KEYDB-Abruf), Task_23 (AACS entschlüsseln), Task_24 (BD+), Task_25 (Verschleierung auflösen), Task_26 (Blu-ray-Oberfläche), Task_27 (DVD-Strukturschutz), Task_28 (Prüfmatrix, Diagnose, Kurzhinweis) und Task_29 (MakeMKV als optionales Backend) sowie Task_30 (UHD, experimentell) und Task_31 (Hintergrund-Entschlüsseler) sind erledigt. **Phase 3 (Rettungsmodus für verkratzte Discs)**: Task_32-34 erledigt (Task_34 auf Wunsch des Nutzers vor der Prüfung mit echter verkratzter Disc umgesetzt, Version 0.5.0). **Phase 4 (Bedienkomfort, Nutzernotizen vom 2026-12-03)**: Task_35-40 – Serie/Film erkennen (erledigt), bessere Episodenzuordnung (erledigt), Knöpfe auf „Neue Disc“ (erledigt), Titelauswahl mit Filtern, Warteschlange aufräumen, Status in der Seitenleiste. Grundlage ist die Recherche in [../docs/bluray.md](../docs/bluray.md). Offene manuelle Prüfungen siehe "Auffälligkeiten & Details".
+Stand: 2026-12-02 - **Phase 1 (DVD) abgeschlossen**: alle 19 Tasks erledigt (Nachträge: Task_17 CSS-Entschlüsselung, Task_18 nicht lesbare Titel & manuelle Benennung, Task_19 deutsche Titel über Wikidata). **Phase 2 (Blu-ray/UHD)** ist als Task_20-31 angelegt; Task_20 (Erkennung und Fähigkeitsstatus), Task_21 (Playlists lesen), Task_22 (Schlüsselbibliotheken, KEYDB-Abruf), Task_23 (AACS entschlüsseln), Task_24 (BD+), Task_25 (Verschleierung auflösen), Task_26 (Blu-ray-Oberfläche), Task_27 (DVD-Strukturschutz), Task_28 (Prüfmatrix, Diagnose, Kurzhinweis) und Task_29 (MakeMKV als optionales Backend) sowie Task_30 (UHD, experimentell) und Task_31 (Hintergrund-Entschlüsseler) sind erledigt. **Phase 3 (Rettungsmodus für verkratzte Discs)**: Task_32-34 erledigt (Task_34 auf Wunsch des Nutzers vor der Prüfung mit echter verkratzter Disc umgesetzt, Version 0.5.0). **Phase 4 (Bedienkomfort, Nutzernotizen vom 2026-12-03)**: Task_35-40 – Serie/Film erkennen (erledigt), bessere Episodenzuordnung (erledigt), Knöpfe auf „Neue Disc“ (erledigt), Titelauswahl mit Filtern (erledigt), Warteschlange aufräumen, Status in der Seitenleiste. Grundlage ist die Recherche in [../docs/bluray.md](../docs/bluray.md). Offene manuelle Prüfungen siehe "Auffälligkeiten & Details".
 
 | Task | Titel | Status |
 |---|---|---|
@@ -60,7 +60,7 @@ Stand: 2026-12-02 - **Phase 1 (DVD) abgeschlossen**: alle 19 Tasks erledigt (Nac
 | 35 | Serie oder Film erkennen | erledigt |
 | 36 | Bessere automatische Episodenzuordnung | erledigt |
 | 37 | „Neue Disc“: Hauptweg hervorheben, Direktexport benennen | erledigt |
-| 38 | Titelauswahl: Alle/Keine und Filter | offen |
+| 38 | Titelauswahl: Alle/Keine und Filter | erledigt |
 | 39 | Warteschlange: Neueste oben, Fertige einklappen, Aufräumen | offen |
 | 40 | Laufender Auftrag in der Seitenleiste | offen |
 
@@ -269,6 +269,8 @@ Globale Informationen, Architekturentscheidungen und Wissen, das für das gesamt
 - Tests: `tests/matching.rs` +7 (alle alten unverändert grün).
 
 **Umsetzung Task_37 (Knöpfe auf „Neue Disc“):** Fußleiste getauscht: links `.secondary .raw` „Rohmaterial exportieren (n)“ + Unterzeile, rechts `.primary` „Weiter: Serie oder Film erkennen“. **Wichtig:** Ältere Tests suchen den Direktexport mit `/Verlustfrei exportieren/` – die Unterzeile hält diesen Text im zugänglichen Namen; beim Umformulieren beachten. Tests: `tests/ui/NewDiscButtons.test.ts` (4).
+
+**Umsetzung Task_38 (Titelauswahl und Filter):** `src/lib/titleFilter.ts` (`applyFilter`, `hiddenSelected`, `filterActive`, `NO_FILTER`), `TitleTable` mit bindbarem `filter`, Zustand in `session.titleFilter` (bleibt auch bei neuer Disc). **Wichtig:** Filter sind Knöpfe mit `aria-pressed`, keine Checkboxen – ältere Tests greifen über `getAllByRole("checkbox")[0]` auf die erste Titel-Checkbox zu. Tests: `tests/ui/titleFilter.test.ts` (6), `tests/ui/TitleTableFilter.svelte.test.ts` (4), `NewDiscButtons.test.ts` (+1).
 
 ## Auffälligkeiten & Details
 

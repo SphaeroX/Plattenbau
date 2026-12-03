@@ -92,3 +92,18 @@ describe("Knöpfe auf „Neue Disc“", () => {
     expect(footerButtons().every((b) => b.disabled)).toBe(true);
   });
 });
+
+describe("Titelfilter auf „Neue Disc“ (Task_38)", () => {
+  it("merkt sich den Filter im session-Zustand", async () => {
+    session.analysis = structuredClone(analysis);
+    const { unmount } = render(NewDisc);
+    await fireEvent.click(screen.getByRole("button", { name: "Doppelte ausblenden" }));
+    expect(session.titleFilter.hideDuplicates).toBe(true);
+    unmount();
+    render(NewDisc);
+    expect(
+      screen.getByRole("button", { name: "Doppelte ausblenden" }).getAttribute("aria-pressed"),
+    ).toBe("true");
+    session.titleFilter = { ...session.titleFilter, hideDuplicates: false };
+  });
+});

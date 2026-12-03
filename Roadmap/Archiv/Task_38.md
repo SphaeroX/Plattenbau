@@ -49,4 +49,8 @@ doppelte Längen ausblenden u. a.) gezielt eingrenzen.
 
 ## Erkenntnisse für Folge-Agenten
 
-(wird beim Abschluss ergänzt)
+- „Doppelte Längen“: gleiche Dauer ± 2 s **und** gleiche Ton-/Untertitelsprachen wie ein früherer sichtbarer Titel, oder Flag `duplicate`. Es bleibt immer der erste stehen.
+- „Play-All“: Flag oder Summe von ≥ 3 anderen (unmarkierten, nicht kurzen) Titeln, ± max(3 %, 60 s) – dieselbe Regel wie `is_sum_of_parts` in `core/src/matching.rs`; bei Änderung beide anpassen.
+- Unlesbare Titel werden nie ausgeblendet und von Alle/Keine nicht berührt.
+- Ausgeblendete Titel behalten ihre Auswahl (werden exportiert); der Hinweis „… ausgeblendet – wird trotzdem exportiert“ macht das sichtbar. Wer das anders will, müsste beim Ausblenden abwählen – bewusst nicht gemacht, damit Filtern nichts verändert.
+- Manuelles Prüfprotokoll (echte Disc, Filter 20–60 min + Doppelte aus) steht aus.
