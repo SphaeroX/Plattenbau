@@ -222,6 +222,8 @@ export function queueAdd(request: {
 export const queuePause = (paused: boolean): Promise<void> => invoke("queue_pause", { paused });
 export const queueCancel = (id: number): Promise<void> => invoke("queue_cancel", { id });
 export const queueRemove = (id: number): Promise<boolean> => invoke("queue_remove", { id });
+/** "Aufräumen": removes finished jobs (list entries only); returns how many. */
+export const queueRemoveFinished = (): Promise<number> => invoke("queue_remove_finished");
 export const queueMove = (id: number, delta: number): Promise<void> =>
   invoke("queue_move", { id, delta });
 export const queueRetry = (id: number): Promise<boolean> => invoke("queue_retry", { id });

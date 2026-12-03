@@ -157,3 +157,64 @@ fn remove_and_retry() {
     assert_eq!(q.jobs.len(), 1);
     assert!(!q.remove(99));
 }
+
+// --- Task_39: tidy up finished jobs ---
+
+#[test]
+fn remove_finished_entfernt_nur_fertige() {
+    use JobStatus::*;
+    let statuses = [Done, Waiting, Encoding, Failed, Cancelled, Done, Staged];
+    let mut q = Queue {
+        jobs: statuses
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let mut j = job(i as u64 + 1, false, false);
+                j.status = *s;
+                j
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let removed: Vec<u64> = q.remove_finished().iter().map(|j| j.id).collect();
+    assert_eq!(
+        removed,
+        vec![1, 6],
+        "Fehler und Abgebrochene bleiben für „Erneut“"
+    );
+    let left: Vec<(u64, JobStatus)> = q.jobs.iter().map(|j| (j.id, j.status)).collect();
+    assert_eq!(
+        left,
+        vec![
+            (2, Waiting),
+            (3, Encoding),
+            (4, Failed),
+            (5, Cancelled),
+            (7, Staged)
+        ],
+        "Reihenfolge der übrigen bleibt"
+    );
+    assert!(q.remove_finished().is_empty());
+}
+
+#[test]
+fn remove_finished_laesst_archivdateien_liegen() {
+    let dir = common::scratch_dir("queue-remove-finished");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let archived = dir.join("Serie (2003) - S01E01.mkv");
+    std::fs::write(&archived, b"archiv").unwrap();
+    let mut j = job(1, false, false);
+    j.items[0].output = archived.clone();
+    j.status = JobStatus::Done;
+    let mut q = Queue {
+        jobs: vec![j],
+        ..Default::default()
+    };
+    let removed = q.remove_finished();
+    for r in &removed {
+        plattenbau_core::queue::remove_job_work(r);
+    }
+    assert_eq!(removed.len(), 1);
+    assert_eq!(std::fs::read(&archived).unwrap(), b"archiv");
+}

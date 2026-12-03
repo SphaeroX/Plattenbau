@@ -72,3 +72,13 @@ export function phaseHint(j: Job): string | null {
 }
 
 export const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+
+/** Newest jobs first (Task_39). Display only: the queue still runs first in, first out. */
+export function displayOrder(jobs: Job[]): Job[] {
+  return [...jobs].reverse();
+}
+
+/** Finished jobs fold to one line unless the user opened them. */
+export function isCollapsed(j: Job, expanded: ReadonlySet<number>): boolean {
+  return j.status === "done" && !expanded.has(j.id);
+}

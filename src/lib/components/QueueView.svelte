@@ -1,7 +1,11 @@
 <script lang="ts">
+  import { SvelteSet } from "svelte/reactivity";
+
   import { formatEta } from "../format";
   import {
+    displayOrder,
     fileName,
+    isCollapsed,
     itemLabel,
     itemState,
     jobPercent,
@@ -20,6 +24,7 @@
     onRetry,
     onRescue = () => {},
     onRescueSectors = () => {},
+    onRemoveFinished = () => {},
   }: {
     queue: Queue;
     onPause: (paused: boolean) => void;
@@ -29,7 +34,17 @@
     onRetry: (id: number) => void;
     onRescue?: (id: number) => void;
     onRescueSectors?: (id: number) => void;
+    onRemoveFinished?: () => void;
   } = $props();
+
+  /** Newest on top; the arrows move a job visually (later = up). */
+  let shown = $derived(displayOrder(queue.jobs));
+  let doneCount = $derived(queue.jobs.filter((j) => j.status === "done").length);
+  const expanded = new SvelteSet<number>();
+  function toggle(id: number) {
+    if (expanded.has(id)) expanded.delete(id);
+    else expanded.add(id);
+  }
 
   let overall = $derived(Math.round(overallPercent(queue)));
   let eta = $derived(
@@ -46,6 +61,11 @@
       {queue.paused ? "pausiert" : busy ? formatEta(eta) : "nichts in Arbeit"} · {queue.jobs.length}
       Job(s)
     </span>
+    {#if doneCount > 0}
+      <button type="button" class="ghost" onclick={() => onRemoveFinished()}>
+        Aufräumen ({doneCount} fertig)
+      </button>
+    {/if}
     <button type="button" class="ghost" onclick={() => onPause(!queue.paused)}>
       {queue.paused ? "Fortsetzen" : "Pausieren"}
     </button>
@@ -66,8 +86,9 @@
   <p class="muted">Die Warteschlange ist leer. Unter „Neue Disc“ eine Quelle einlesen.</p>
 {/if}
 
-{#each queue.jobs as j, ji (j.id)}
-  <article class="card job">
+{#each shown as j, ji (j.id)}
+  {@const folded = isCollapsed(j, expanded)}
+  <article class="card job" class:folded>
     <header class="row">
       <div class="title">
         <h2>{j.label}</h2>
@@ -81,12 +102,23 @@
       {#if j.rescueSectors}<span class="chip rescue">Sektorgenau</span>
       {:else if j.rescue}<span class="chip rescue">Rettungsmodus</span>{/if}
       <div class="actions">
+        {#if j.status === "done"}
+          <button
+            type="button"
+            class="ghost"
+            aria-expanded={!folded}
+            aria-label={`Job ${j.id} ${folded ? "aufklappen" : "einklappen"}`}
+            onclick={() => toggle(j.id)}
+          >
+            {folded ? "Details" : "Einklappen"}
+          </button>
+        {/if}
         <button
           type="button"
           class="icon"
           aria-label={`Job ${j.id} nach oben`}
           disabled={ji === 0}
-          onclick={() => onMove(j.id, -1)}
+          onclick={() => onMove(j.id, 1)}
         >
           ↑
         </button>
@@ -94,8 +126,8 @@
           type="button"
           class="icon"
           aria-label={`Job ${j.id} nach unten`}
-          disabled={ji === queue.jobs.length - 1}
-          onclick={() => onMove(j.id, 1)}
+          disabled={ji === shown.length - 1}
+          onclick={() => onMove(j.id, -1)}
         >
           ↓
         </button>
@@ -152,29 +184,31 @@
         {/if}
       </div>
     </header>
-    <div
-      class="bar thin"
-      role="progressbar"
-      aria-valuenow={Math.round(jobPercent(j))}
-      aria-valuemin="0"
-      aria-valuemax="100"
-      aria-label={`Fortschritt ${j.label}`}
-    >
-      <div class="fill" style:width="{jobPercent(j)}%"></div>
-    </div>
-    <ul class="items">
-      {#each j.items as it, i (i)}
-        {@const st = itemState(j, i)}
-        <li class={st}>
-          <span class="dot" aria-hidden="true"></span>
-          <span class="mono">{fileName(it.output)}</span>
-          <span class="muted">{itemLabel(j, i)}</span>
-        </li>
-      {/each}
-    </ul>
-    {#if phaseHint(j)}<p class="muted">{phaseHint(j)}</p>{/if}
-    {#if running(j.status)}<span class="muted">{formatEta(j.etaSecs)}</span>{/if}
-    {#if j.error}<p class="alert" role="alert">{j.error}</p>{/if}
+    {#if !folded}
+      <div
+        class="bar thin"
+        role="progressbar"
+        aria-valuenow={Math.round(jobPercent(j))}
+        aria-valuemin="0"
+        aria-valuemax="100"
+        aria-label={`Fortschritt ${j.label}`}
+      >
+        <div class="fill" style:width="{jobPercent(j)}%"></div>
+      </div>
+      <ul class="items">
+        {#each j.items as it, i (i)}
+          {@const st = itemState(j, i)}
+          <li class={st}>
+            <span class="dot" aria-hidden="true"></span>
+            <span class="mono">{fileName(it.output)}</span>
+            <span class="muted">{itemLabel(j, i)}</span>
+          </li>
+        {/each}
+      </ul>
+      {#if phaseHint(j)}<p class="muted">{phaseHint(j)}</p>{/if}
+      {#if running(j.status)}<span class="muted">{formatEta(j.etaSecs)}</span>{/if}
+      {#if j.error}<p class="alert" role="alert">{j.error}</p>{/if}
+    {/if}
     {#if j.log.length > 0}
       <details class="muted">
         <summary>Protokoll</summary>
@@ -207,6 +241,11 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 12px;
+  }
+  .job.folded {
+    gap: 6px;
+    padding-top: 10px;
+    padding-bottom: 10px;
   }
   .row strong {
     margin-right: auto;

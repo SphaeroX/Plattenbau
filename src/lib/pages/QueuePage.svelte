@@ -8,6 +8,7 @@
     queueMove,
     queuePause,
     queueRemove,
+    queueRemoveFinished,
     queueRetry,
     queueRetryRescue,
     queueRetryRescueSectors,
@@ -77,6 +78,7 @@
   onRetry={(id) => guard(queueRetry(id))}
   onRescue={(id) => guard(queueRetryRescue(id))}
   onRescueSectors={(id) => guard(queueRetryRescueSectors(id))}
+  onRemoveFinished={() => guard(queueRemoveFinished())}
 />
 
 <style>

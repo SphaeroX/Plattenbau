@@ -296,6 +296,21 @@ pub fn queue_remove(app: AppHandle, state: State<'_, QueueState>, id: u64) -> bo
     ok
 }
 
+/// "Aufräumen": drop finished jobs (list entries and work
+/// folders only, never archive files). Returns how many were removed.
+#[tauri::command]
+pub fn queue_remove_finished(app: AppHandle, state: State<'_, QueueState>) -> usize {
+    let removed = queue()
+        .lock()
+        .map(|mut q| q.remove_finished())
+        .unwrap_or_default();
+    for job in &removed {
+        remove_job_work(job);
+    }
+    changed(&state, &app);
+    removed.len()
+}
+
 #[tauri::command]
 pub fn queue_move(app: AppHandle, state: State<'_, QueueState>, id: u64, delta: i64) {
     if let Ok(mut q) = queue().lock() {

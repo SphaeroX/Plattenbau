@@ -229,6 +229,17 @@ impl Queue {
         self.jobs.len() != before
     }
 
+    /// Take finished (`Done`) jobs off the list and return them so the caller
+    /// can delete their work folders. Failed and cancelled jobs stay for
+    /// "Erneut". Archive files are never touched here.
+    pub fn remove_finished(&mut self) -> Vec<Job> {
+        let (gone, keep) = std::mem::take(&mut self.jobs)
+            .into_iter()
+            .partition(|j| j.status == JobStatus::Done);
+        self.jobs = keep;
+        gone
+    }
+
     pub fn retry(&mut self, id: u64) -> bool {
         match self.job_mut(id) {
             Some(j) => match transition(j.status, Event::Retry) {

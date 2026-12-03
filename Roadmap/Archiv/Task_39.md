@@ -52,4 +52,8 @@ Klick („Aufräumen“) aus der Liste entfernen.
 
 ## Erkenntnisse für Folge-Agenten
 
-(wird beim Abschluss ergänzt)
+- „Aufräumen“ entfernt nur `Done`. Abgebrochene haben in der Oberfläche „Erneut“ (`transition(Cancelled, Retry)` ist erlaubt) und bleiben deshalb wie Fehlerhafte stehen.
+- `remove_finished` gibt die entfernten Jobs zurück (nicht nur IDs), damit der Command ihre Arbeitsreste löschen kann.
+- Eingeklappt bleibt das „Protokoll“ als eigener Aufklapper sichtbar – ein älterer Test (`QueueView.test.ts`, „zeigt das Job-Protokoll“) rendert einen fertigen Auftrag und erwartet den Protokolltext.
+- Kein Fertig-Zeitpunkt: `Job` hat kein solches Feld; bei Bedarf in einer Folge-Task ergänzen (`#[serde(default)]`).
+- Manuelles Prüfprotokoll (drei Aufträge, Aufräumen, App-Neustart) steht aus.

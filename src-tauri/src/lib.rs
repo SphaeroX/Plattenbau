@@ -931,6 +931,7 @@ pub fn run() {
             queue_cmds::queue_pause,
             queue_cmds::queue_cancel,
             queue_cmds::queue_remove,
+            queue_cmds::queue_remove_finished,
             queue_cmds::queue_move,
             queue_cmds::queue_retry,
             queue_cmds::queue_retry_rescue,
