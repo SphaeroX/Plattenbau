@@ -17,7 +17,8 @@ const NOISE: [&str; 14] = [
     "PAL", "NTSC", "DVD5", "DVD9", "WS", "FS", "REGION", "BOX", "SET", "R1", "R2", "R3", "R4", "R5",
 ];
 
-const SEASON_WORDS: [&str; 4] = ["SEASON", "SERIES", "STAFFEL", "ST"];
+/// "YR"/"YEAR": US box sets number seasons as years (e.g. `..._YR1_DISC1`).
+const SEASON_WORDS: [&str; 6] = ["SEASON", "SERIES", "STAFFEL", "ST", "YEAR", "YR"];
 const DISC_WORDS: [&str; 6] = ["DISC", "DISK", "DVD", "VOL", "VOLUME", "D"];
 
 fn split_prefix_number<'a>(tok: &'a str, words: &[&str]) -> Option<(&'a str, Option<u32>)> {

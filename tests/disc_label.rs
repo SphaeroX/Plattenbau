@@ -65,3 +65,18 @@ fn empty_label_gives_empty_query() {
     assert_eq!(parse_disc_label(""), g("", None, None, None));
     assert_eq!(parse_disc_label("___"), g("", None, None, None));
 }
+
+// Real label (Two and a Half Men, Season 1, Disc 1): "YR" = year = season.
+#[test]
+fn yr_und_year_sind_staffeln() {
+    let g = parse_disc_label("TWO_AND_A_HALF_MEN_YR1_DISC1");
+    assert_eq!(g.query, "Two And A Half Men");
+    assert_eq!((g.season, g.disc), (Some(1), Some(1)));
+    let g = parse_disc_label("FRIENDS_YEAR_3_DISC_2");
+    assert_eq!((g.season, g.disc), (Some(3), Some(2)));
+    assert_eq!(g.query, "Friends");
+    // "Year" inside a title without a number stays part of the title.
+    let g = parse_disc_label("THE_YEAR_OF_LIVING_DANGEROUSLY");
+    assert_eq!(g.season, None);
+    assert_eq!(g.query, "The Year Of Living Dangerously");
+}

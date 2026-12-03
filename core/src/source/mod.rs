@@ -12,7 +12,7 @@ use thiserror::Error;
 
 use crate::process::{CancelToken, ProcessError, ProcessRunner};
 
-pub use flags::{FlagRules, flag_titles};
+pub use flags::{FlagRules, Structure, flag_titles, flag_titles_with_structure};
 pub use probe::{
     ProbeResult, normalize_lang, parse_probe, probe_command, probe_command_css,
     probe_command_retry, stream_pids,
@@ -1742,7 +1742,19 @@ pub fn analyze_source_options(
             SourceError::Unsupported(path.display().to_string())
         });
     }
-    flag_titles(&mut titles, rules);
+    // DVD: the IFO tells which titles share cells (duplicates, play all).
+    let structure = match &kind {
+        SourceKind::DvdFolder { root } => {
+            let numbers: Vec<u32> = titles
+                .iter()
+                .filter(|t| matches!(t.input, TitleInput::DvdTitle { .. }))
+                .map(|t| t.number)
+                .collect();
+            crate::dvd::ifo::disc_structure(root, &numbers)
+        }
+        _ => Structure::new(),
+    };
+    flags::flag_titles_with_structure(&mut titles, rules, &structure);
     Ok(SourceAnalysis {
         kind: kind_name.into(),
         name,

@@ -150,6 +150,20 @@ fn read_ifo(dir: &Path, stem: &str) -> Result<Vec<u8>, IfoError> {
 }
 
 /// Absolute cells of DVD title `title` (1-based) of the disc at `root`.
+/// Cell sectors of every readable title, for structural duplicate and
+/// "play all" detection (`source::flag_titles_with_structure`). Titles whose
+/// IFO cannot be read are left out and fall back to the length rules.
+pub fn disc_structure(root: &Path, titles: &[u32]) -> crate::source::Structure {
+    titles
+        .iter()
+        .filter_map(|&n| {
+            let t = title_sectors(root, n).ok()?;
+            let cells = t.cells.iter().map(|&(a, b)| (a as u64, b as u64)).collect();
+            Some((n, cells))
+        })
+        .collect()
+}
+
 pub fn title_sectors(root: &Path, title: u32) -> Result<TitleSectors, IfoError> {
     let dir = video_ts(root);
     let vmg = read_ifo(&dir, "VIDEO_TS")?;

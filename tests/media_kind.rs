@@ -120,3 +120,26 @@ fn leere_disc_ist_unbekannt() {
     let g = guess_kind(&[flagged(1, 0.3, TitleFlag::Short)], &label("X"));
     assert_eq!(g.kind, None);
 }
+
+#[test]
+fn echte_sitcom_disc_ohne_staffel_im_namen() {
+    // Two and a Half Men S1 D1: play-all flagged (structure), 6 episodes, extra, menus.
+    let mut titles = vec![
+        flagged(1, 121.8, TitleFlag::PlayAll),
+        flagged(2, 0.2, TitleFlag::Short),
+    ];
+    for (n, m) in [
+        (3, 22.0),
+        (4, 20.7),
+        (5, 20.6),
+        (6, 20.7),
+        (7, 17.9),
+        (8, 20.1),
+        (10, 5.7),
+    ] {
+        titles.push(t(n, m));
+    }
+    let g = guess_kind(&titles, &label("TWO_AND_A_HALF_MEN"));
+    assert_eq!(g.kind, Some(MediaKind::Series));
+    assert!(g.confidence >= 0.85, "{g:?}");
+}

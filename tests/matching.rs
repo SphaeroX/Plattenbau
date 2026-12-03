@@ -336,3 +336,110 @@ fn alles_passt_bleibt_sicher() {
     );
     assert!(plan.items.iter().all(|i| i.confidence >= 0.9));
 }
+
+// --- Calibration: metadata runtimes are slot lengths (TVmaze: 30 min for a
+// 21-minute sitcom). Real titles of "Two and a Half Men" S1 D1. ---
+
+fn two_and_a_half_men() -> Vec<Title> {
+    vec![
+        title(3, 1317.72),
+        title(4, 1240.48),
+        title(5, 1235.68),
+        title(6, 1239.80),
+        title(7, 1073.60),
+        title(8, 1203.40),
+        title(10, 342.0),
+    ]
+}
+
+#[test]
+fn sendeplatz_laufzeiten_werden_an_die_titel_angepasst() {
+    let plan = propose_series(
+        &two_and_a_half_men(),
+        &eps(24, Some(30)),
+        1,
+        1,
+        &MatchRules::default(),
+    );
+    assert_eq!(
+        got(&plan),
+        vec![vec![1], vec![2], vec![3], vec![4], vec![5], vec![6], vec![]]
+    );
+    let sure = plan.items[..6]
+        .iter()
+        .filter(|i| i.confidence >= 0.7)
+        .count();
+    assert!(
+        sure >= 5,
+        "{:?}",
+        plan.items.iter().map(|i| i.confidence).collect::<Vec<_>>()
+    );
+    assert!(plan.items[0].deviation_secs.unwrap().abs() < 120.0);
+}
+
+#[test]
+fn unmarkierter_play_all_bei_sendeplatz_laufzeiten() {
+    let mut titles = vec![title(1, 7310.68)];
+    titles.extend(two_and_a_half_men());
+    let plan = propose_series(&titles, &eps(24, Some(30)), 1, 1, &MatchRules::default());
+    assert!(matches!(plan.items[0].assignment, Assignment::Ignore));
+    assert_eq!(numbers(&plan.items[1].assignment), vec![1]);
+    assert_eq!(numbers(&plan.items[6].assignment), vec![6]);
+}
+
+#[test]
+fn keine_kalibrierung_bei_doppelfolgen_oder_wenigen_titeln() {
+    // Titles twice the runtime: double episodes, not a slot problem.
+    let titles = vec![title(1, 2640.0), title(2, 2650.0), title(3, 2630.0)];
+    let plan = propose_series(&titles, &eps(24, Some(22)), 1, 1, &MatchRules::default());
+    assert_eq!(got(&plan), vec![vec![1, 2], vec![3, 4], vec![5, 6]]);
+    // Two titles are too few to trust a scale.
+    let titles = vec![title(1, 1260.0), title(2, 1250.0)];
+    let plan = propose_series(&titles, &eps(24, Some(30)), 1, 1, &MatchRules::default());
+    assert!((plan.items[0].deviation_secs.unwrap() + 540.0).abs() < 1.0);
+}
+
+#[test]
+fn unlesbarer_titel_zwischen_folge_und_extra_frisst_keine_episode() {
+    use plattenbau_core::matching::propose_series_with_unreadable;
+    use plattenbau_core::source::UnreadableTitle;
+    let broken = UnreadableTitle {
+        number: 9,
+        name: "Titel 9".into(),
+        reason: "leer".into(),
+    };
+    let plan = propose_series_with_unreadable(
+        &two_and_a_half_men(),
+        &[broken],
+        &eps(24, Some(22)),
+        1,
+        1,
+        &MatchRules::default(),
+    );
+    let nums: Vec<(u32, Vec<u32>)> = plan
+        .items
+        .iter()
+        .map(|i| (i.title_number, numbers(&i.assignment)))
+        .collect();
+    assert_eq!(
+        nums,
+        vec![
+            (3, vec![1]),
+            (4, vec![2]),
+            (5, vec![3]),
+            (6, vec![4]),
+            (7, vec![5]),
+            (8, vec![6]),
+            (9, vec![]),
+            (10, vec![]),
+        ]
+    );
+}
+
+#[test]
+fn startepisode_zaehlt_keine_extras() {
+    let titles = two_and_a_half_men(); // 6 episodes + one 5.7-minute extra
+    assert_eq!(estimate_start_episode(&titles, 1, 24), 1);
+    assert_eq!(estimate_start_episode(&titles, 2, 24), 7);
+    assert_eq!(estimate_start_episode(&titles, 4, 24), 19);
+}

@@ -108,10 +108,19 @@ impl Default for MatchRules {
 pub const CONFIDENT: f64 = 0.7;
 
 /// First episode number on disc `disc`, assuming every disc carries as many
-/// episodes as this one has selected titles.
+/// episodes as this one has selected episode-length titles.
 /// `season_len` 0 = unknown (no episode list): no upper bound.
 pub fn estimate_start_episode(titles: &[Title], disc: u32, season_len: u32) -> u32 {
-    let per_disc = titles.iter().filter(|t| t.selected).count().max(1) as u32;
+    // Only episode-like titles count: extras (under half the typical length)
+    // would push later discs too far.
+    let mut durs: Vec<f64> = titles
+        .iter()
+        .filter(|t| t.selected)
+        .map(|t| t.duration_secs)
+        .collect();
+    durs.sort_by(f64::total_cmp);
+    let typical = durs.get(durs.len() / 2).copied().unwrap_or(0.0);
+    let per_disc = durs.iter().filter(|d| **d >= typical * 0.5).count().max(1) as u32;
     let start = disc.saturating_sub(1) * per_disc + 1;
     if season_len == 0 {
         start.max(1)
@@ -238,11 +247,26 @@ pub fn propose_series_with_unreadable(
         .unwrap_or(eps.len());
 
     let selected: Vec<&Title> = titles.iter().filter(|t| t.selected).collect();
-    let tokens = tokenize(&selected, unreadable, median, rules);
+    let mut tokens = tokenize(&selected, unreadable, median, rules);
+    let mut scale = 1.0;
+    if let Some(typical) = median {
+        let durs: Vec<f64> = tokens
+            .iter()
+            .filter_map(|t| match t {
+                Token::Title(t) => Some(t.duration_secs),
+                _ => None,
+            })
+            .collect();
+        scale = runtime_scale(&durs, typical);
+        if scale != 1.0 {
+            tokens = tokenize(&selected, unreadable, Some(typical * scale), rules);
+        }
+    }
 
     match median {
         Some(typical) if !eps.is_empty() => {
-            let runtime = |e: &Episode| e.runtime_mins.map(|m| m as f64 * 60.0).unwrap_or(typical);
+            let runtime =
+                |e: &Episode| e.runtime_mins.map(|m| m as f64 * 60.0).unwrap_or(typical) * scale;
             align(&tokens, &eps[cursor..], season, rules, &runtime)
         }
         _ => sequential(
@@ -251,6 +275,29 @@ pub fn propose_series_with_unreadable(
             season,
             start_episode,
         ),
+    }
+}
+
+/// Factor for metadata runtimes that are broadcast slots, not real lengths
+/// (TVmaze: 30 min for a 21-minute sitcom). Only when at least three episode
+/// titles agree (small spread) and are clearly shorter than the metadata
+/// (55–90 %); otherwise 1.0. Double episodes (~2×) and PAL speed-up (~0.96,
+/// inside the tolerance) stay untouched.
+fn runtime_scale(durs: &[f64], typical: f64) -> f64 {
+    if durs.len() < 3 || typical <= 0.0 {
+        return 1.0;
+    }
+    let med = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    let m = med(durs.to_vec());
+    let spread = med(durs.iter().map(|d| (d / m - 1.0).abs()).collect());
+    let r = m / typical;
+    if (0.55..=0.9).contains(&r) && spread < 0.08 {
+        r
+    } else {
+        1.0
     }
 }
 

@@ -179,3 +179,38 @@ fn zellenkarte_teilt_lesezugriffe_auf() {
         "endet am Titelende"
     );
 }
+
+#[test]
+fn struktur_der_disc_fuer_duplikate_und_play_all() {
+    let d = common::scratch_dir("dvd_ifo_structure");
+    let _ = std::fs::remove_dir_all(&d);
+    let vt = d.join("VIDEO_TS");
+    std::fs::create_dir_all(&vt).unwrap();
+    // Title 1 = play all (PGC 1: both cells), titles 2/3 = one episode each.
+    std::fs::write(
+        vt.join("VIDEO_TS.IFO"),
+        vmg(&[(1, 1, 300), (1, 2, 300), (1, 3, 300)]),
+    )
+    .unwrap();
+    std::fs::write(
+        vt.join("VTS_01_0.IFO"),
+        vts(
+            20,
+            &[vec![(1, 1)], vec![(2, 1)], vec![(3, 1)]],
+            &[
+                (vec![1], vec![(0, 0, 0, 99), (0, 0, 100, 149)]),
+                (vec![1], vec![(0, 0, 0, 99)]),
+                (vec![1], vec![(0, 0, 100, 149)]),
+            ],
+        ),
+    )
+    .unwrap();
+    let s = plattenbau_core::dvd::ifo::disc_structure(&d, &[1, 2, 3, 7]);
+    assert_eq!(s[&1], vec![(320, 419), (420, 469)]);
+    assert_eq!(s[&2], vec![(320, 419)]);
+    assert_eq!(s[&3], vec![(420, 469)]);
+    assert!(
+        !s.contains_key(&7),
+        "unbekannter Titel: keine Struktur, Längenregel greift"
+    );
+}

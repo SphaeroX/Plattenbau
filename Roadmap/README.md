@@ -63,6 +63,7 @@ Stand: 2026-12-02 - **Phase 1 (DVD) abgeschlossen**: alle 19 Tasks erledigt (Nac
 | 38 | Titelauswahl: Alle/Keine und Filter | erledigt |
 | 39 | Warteschlange: Neueste oben, Fertige einklappen, Aufräumen | erledigt |
 | 40 | Laufender Auftrag in der Seitenleiste | erledigt |
+| 41 | Erkennung weiter härten (Strukturmodell, Fixture-Export, Label-Varianten) | offen |
 
 Status ist `offen`, `läuft` (Datei trägt das Präfix `RUN_`) oder `erledigt` (Datei liegt in `Archiv/`). Die Tabelle wird beim Archivieren eines Tasks aktualisiert.
 
@@ -277,6 +278,8 @@ Globale Informationen, Architekturentscheidungen und Wissen, das für das gesamt
 **Umsetzung Task_40 (Seitenleiste):** `activitySummary(queue)` in `src/lib/queue.ts` (nur `reading`/`encoding` gelten als Aktivität, Prozent = Mittel der laufenden, `waiting`+`staged` als wartend); `Sidebar` abonniert `queue-changed` app-weit und zeigt den Block unter „Warteschlange“. `QueuePage` abonniert weiterhin selbst (doppelt, harmlos). Tests: `tests/ui/queueActivity.test.ts` (4), `tests/ui/Sidebar.test.ts` (3).
 - **Offen (manuell) Phase 4:** Seitenleisten-Balken beim Seitenwechsel, Warteschlange aufräumen nach App-Neustart, Filterleiste und Knöpfe in hell/dunkel in der laufenden App ansehen.
 
+**Nachtrag Erkennung (echte Disc, nach Task_40):** `source::flag_titles_with_structure` + `dvd::ifo::disc_structure` (IFO-Zellen entscheiden über Duplikat/Play-All), „YR“/„YEAR“ als Staffel im Label, `matching::runtime_scale` (Sendeplatz-Laufzeiten), `estimate_start_episode` ohne Extras, Replay-Test `tests/disc_fixtures.rs` mit echter Fixture. Konzept für weitere Härtung (Fable-5.2-Subagent) in Task_41.
+
 ## Auffälligkeiten & Details
 
 - **Offen (manuell):** Installer auf frischem System (VM/zweiter Rechner) installieren und deinstallieren.
@@ -294,7 +297,9 @@ Globale Informationen, Architekturentscheidungen und Wissen, das für das gesamt
 - **Offen (manuell):** UHD-Handprotokoll (Task_30): LibreDrive-Laufwerk/Firmware/SDF, Bus-Encryption-Disc, Unit-Key-ISO, AACS-v82-Disc, HDR-Wiedergabe, Platzabbruch, Nicht-LibreDrive-Laufwerk; ohne Laufwerk nur vorbereitet.
 - **Offen (manuell):** Entschlüsseler-Handprotokoll (Task_31): Xreveal/Passkey starten, Disc ohne KEYDB, Hinweis und transparenter Export, Kapitel/Laufzeit prüfen, Prozess beenden; kein solches Programm auf dem Entwicklungsrechner.
 
-- **Offen (manuell):** Serie/Film-Erkennung und neue Episodenzuordnung (Task_35/36) mit echten Discs prüfen: Two and a Half Men S1 D1 (17 Titel) gegen die echte Episodenfolge, ein Spielfilm landet im Filmordner.
+- **Geprüft (2026-12-03, Lesetest ohne Rippen):** Two and a Half Men S1 D1 – zuerst falsch (Titel 6 als Duplikat, Play-All als „Folgen 1–4“, „YR1“ nicht erkannt, TVmaze-Laufzeit 30 min statt 21). Nach den Korrekturen: Titel 1 Play-All, Titel 3–8 = S01E01–E06, Titel 10 Extra, Serie 0,9. Liegt als Fixture in `tests/fixtures/discs/`.
+- **Offen (manuell):** Ein Spielfilm landet im Filmordner (Task_35).
+- **Hinweis Build:** `LNK1201` (PDB schreiben) tritt sporadisch auf; die betroffene `target/debug/deps/<name>-*.pdb` löschen und neu bauen.
 - **Offen (manuell):** Sektorgenaue Rettung (Task_34) mit echter verkratzter DVD und Blu-ray: Stream-ID-Mapping gegen den echten `dvdvideo`-Demuxer, Fortsetzen nach Abbruch, Zeitlimit (Protokoll in `Archiv/Task_34.md`).
 
 Dinge, die global noch zu beachten sind: Besonderheiten, bekannte Einschränkungen, kleinere Details. Wird laufend ergänzt.
