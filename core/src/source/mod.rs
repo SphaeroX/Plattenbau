@@ -356,6 +356,11 @@ pub struct Title {
     /// rescued VOB find the same tracks (Task_34).
     #[serde(default)]
     pub stream_ids: Vec<(u32, u32)>,
+    /// Could not be read during the analysis, but its IFO is intact: the
+    /// queue copies it sector by sector and probes the copy (Task_41). Holds
+    /// the plain-language reason; streams are unknown until then.
+    #[serde(default)]
+    pub rescue: Option<String>,
 }
 
 /// Robot facts of one MakeMKV title.
@@ -425,6 +430,7 @@ impl Title {
             makemkv: None,
             transparent: false,
             stream_ids: Vec::new(),
+            rescue: None,
         }
     }
 
@@ -449,6 +455,7 @@ impl Title {
             makemkv: None,
             transparent: false,
             stream_ids: Vec::new(),
+            rescue: None,
         }
     }
 }
@@ -505,6 +512,82 @@ pub struct UnreadableTitle {
     pub name: String,
     /// Plain-language explanation why it could not be read.
     pub reason: String,
+}
+
+/// A DVD title that failed to probe but whose cells the IFO names: kept as
+/// a title to copy sector by sector in the queue. `None` for failures a
+/// sector copy cannot help (unknown data, broken IFO).
+fn rescue_title(root: &Path, t: u32, e: &SourceError) -> Option<Title> {
+    let reason = match e {
+        SourceError::CopyProtected => {
+            "Entschlüsselung beim Analysieren fehlgeschlagen. Der Titel wird beim Sichern Sektor für Sektor kopiert."
+        }
+        SourceError::StructuralProtection => {
+            "Kopierschutz mit absichtlich defekten Stellen. Der Titel wird Sektor für Sektor kopiert, kurze Lücken sind möglich."
+        }
+        SourceError::Probe { message, .. } => {
+            let m = message.to_lowercase();
+            if m.contains("input/output error")
+                || m.contains("i/o error")
+                || m.contains("read error")
+            {
+                "Lesefehler, Disc evtl. verkratzt. Der Titel wird Sektor für Sektor gerettet, nur unlesbare Stellen fehlen."
+            } else {
+                return None;
+            }
+        }
+        _ => return None,
+    };
+    crate::dvd::ifo::title_sectors(root, t).ok()?;
+    let mut title = Title::empty(
+        t,
+        TitleInput::DvdTitle {
+            path: root.to_path_buf(),
+            title: t,
+        },
+    );
+    title.duration_secs = crate::dvd::ifo::title_playback_ms(root, t).unwrap_or(0) as f64 / 1000.0;
+    title.rescue = Some(reason.into());
+    Some(title)
+}
+
+/// Probe a title's sector copy (`vob`) for its streams: the copy is read as
+/// MPEG-PS, its own stream ids map the tracks. Number, flags, selection and
+/// track choice of `title` stay.
+pub fn reprobe_rescued(
+    runner: &dyn ProcessRunner,
+    ffprobe: &Path,
+    title: &Title,
+    vob: &Path,
+) -> Result<Title, SourceError> {
+    let input = TitleInput::RescuedVob {
+        path: vob.to_path_buf(),
+        ids: Vec::new(),
+    };
+    let out = runner.run(&probe_command(ffprobe, &input))?;
+    if !out.success() {
+        return Err(SourceError::Probe {
+            title: title.number,
+            message: out.stderr.lines().last().unwrap_or("").trim().to_string(),
+        });
+    }
+    let mut t = Title::from_probe(title.number, input, parse_probe(&out.stdout)?);
+    let ids: Vec<(u32, u32)> = stream_pids(&out.stdout)
+        .into_iter()
+        .map(|(i, id)| (i, u32::from(id)))
+        .collect();
+    t.input = TitleInput::RescuedVob {
+        path: vob.to_path_buf(),
+        ids: ids.clone(),
+    };
+    t.stream_ids = ids;
+    if t.duration_secs <= 0.0 {
+        t.duration_secs = title.duration_secs;
+    }
+    t.flags = title.flags.clone();
+    t.selected = title.selected;
+    t.tracks = title.tracks.clone();
+    Ok(t)
 }
 
 /// Entry for an empty filler title; `ms` is the playback time from the IFO.
@@ -1671,6 +1754,13 @@ pub fn analyze_source_options(
                             || crate::dvd::ifo::is_padding_title(root, t) =>
                     {
                         empty.push(empty_title(t, crate::dvd::ifo::title_playback_ms(root, t)));
+                    }
+                    Err(e) if rescue_title(root, t, &e).is_some() => {
+                        let title = rescue_title(root, t, &e).expect("checked");
+                        warnings.push(format!(
+                            "Titel {t} konnte beim Analysieren nicht gelesen werden und wird beim Sichern Sektor für Sektor kopiert."
+                        ));
+                        titles.push(title);
                     }
                     Err(e) => {
                         if matches!(e, SourceError::CopyProtected) {

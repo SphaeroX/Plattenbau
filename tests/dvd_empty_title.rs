@@ -1,6 +1,7 @@
 //! Task_41: empty filler titles ("looks empty (may consist of padding cells)")
 //! are not damage. They are listed apart, take no episode slot and never stop
-//! the enumeration of an ISO.
+//! the enumeration of an ISO. Titles that cannot be decrypted or read but
+//! whose IFO is intact are kept as titles to rescue sector by sector.
 
 mod common;
 
@@ -210,4 +211,65 @@ fn iso_aufzaehlung_endet_nicht_am_leeren_titel() {
         vec![2]
     );
     assert!(a.unreadable.is_empty());
+}
+
+const CSS_FAIL: &str = "libdvdcss error: failed to read disc key
+";
+const IO_FAIL: &str = "[dvdvideo @ 1] libdvdread: read error
+D:: Input/output error
+";
+
+#[test]
+fn nicht_entschluesselbarer_titel_mit_lesbarer_ifo_wird_gerettet() {
+    let d = dvd(
+        "rescue_pending_css",
+        &[(0, 400_000, EPISODE), (400_001, 800_000, EPISODE)],
+    );
+    let a = analyze(&Probe(vec![(2, CSS_FAIL)]), &d);
+    assert!(a.unreadable.is_empty(), "{:?}", a.unreadable);
+    let t = a
+        .titles
+        .iter()
+        .find(|t| t.number == 2)
+        .expect("Titel 2 bleibt wählbar");
+    assert!(t.selected);
+    assert_eq!(t.duration_secs, 1320.0, "Dauer aus der IFO");
+    let reason = t.rescue.as_deref().expect("zur Rettung markiert");
+    assert!(reason.contains("Sektor für Sektor"), "{reason}");
+    assert!(
+        a.warnings
+            .iter()
+            .any(|w| w.contains("Titel 2") && w.contains("Sektor für Sektor"))
+    );
+    assert!(
+        a.titles
+            .iter()
+            .find(|t| t.number == 1)
+            .unwrap()
+            .rescue
+            .is_none()
+    );
+}
+
+#[test]
+fn lesefehler_titel_wird_gerettet() {
+    let d = dvd(
+        "rescue_pending_io",
+        &[(0, 400_000, EPISODE), (400_001, 800_000, EPISODE)],
+    );
+    let a = analyze(&Probe(vec![(2, IO_FAIL)]), &d);
+    assert!(a.unreadable.is_empty());
+    let t = a.titles.iter().find(|t| t.number == 2).unwrap();
+    assert!(t.rescue.as_deref().unwrap().contains("Lesefehler"));
+}
+
+#[test]
+fn ganz_geschuetzte_disc_mit_lesbarer_ifo_bricht_nicht_ab() {
+    let d = dvd(
+        "rescue_pending_all",
+        &[(0, 400_000, EPISODE), (400_001, 800_000, EPISODE)],
+    );
+    let a = analyze(&Probe(vec![(1, CSS_FAIL), (2, CSS_FAIL)]), &d);
+    assert_eq!(a.titles.len(), 2);
+    assert!(a.titles.iter().all(|t| t.rescue.is_some()));
 }

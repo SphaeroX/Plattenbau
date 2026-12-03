@@ -563,6 +563,19 @@ pub fn run_until_idle(q: &'static Mutex<Queue>, exec: &dyn JobExecutor, max_enco
 }
 
 /// Rescue mode applies to FFmpeg reads; MakeMKV cannot restart behind a gap.
+/// Sector copy first: the person asked for it, or the analysis could not read
+/// the title (`Title::rescue`, Task_41).
+pub fn needs_sector_copy(job: &Job, title: &Title) -> bool {
+    job.rescue_sectors || title.rescue.is_some()
+}
+
+/// While encoding: copy the title sector by sector first (not when it was
+/// already staged). A lossless job always may; with a profile only a title
+/// the analysis could not read, which cannot be read directly at all.
+pub fn copies_while_encoding(job: &Job, title: &Title, staged: bool) -> bool {
+    !staged && needs_sector_copy(job, title) && (job.profile.is_none() || title.rescue.is_some())
+}
+
 fn rescues(job: &Job, title: &Title) -> bool {
     job.rescue && !matches!(title.input, TitleInput::MakeMkvTitle { .. })
 }
@@ -817,6 +830,36 @@ impl FfmpegExecutor {
     fn work_dir(&self, job: &Job) -> PathBuf {
         self.work_root.join(job_work_name(job.id))
     }
+
+    /// `sector_copy`; a title the analysis could not read has no streams
+    /// yet, so its copy is probed for them.
+    fn sector_copy(
+        &self,
+        dir: &Path,
+        idx: usize,
+        title: &Title,
+        sink: &mut ProgressSink,
+        cancel: &CancelToken,
+    ) -> Result<Option<SectorCopy>, String> {
+        let Some(mut copy) = sector_copy(&self.ffmpeg, dir, idx, title, sink, cancel)? else {
+            return Ok(None);
+        };
+        if title.rescue.is_some()
+            && let TitleInput::RescuedVob { path, .. } = &copy.title.input
+        {
+            let ffprobe = crate::ffmpeg::ffprobe_beside(&self.ffmpeg);
+            let path = path.clone();
+            copy.title =
+                crate::source::reprobe_rescued(self.runner.as_ref(), &ffprobe, &copy.title, &path)
+                    .map_err(|e| {
+                        format!(
+                            "Titel {} wurde kopiert, ist aber nicht lesbar: {e}",
+                            title.number
+                        )
+                    })?;
+        }
+        Ok(Some(copy))
+    }
 }
 
 impl JobExecutor for FfmpegExecutor {
@@ -832,9 +875,8 @@ impl JobExecutor for FfmpegExecutor {
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let out = dir.join(format!("item-{idx}.mkv"));
         let mut sink = sink;
-        if job.rescue_sectors
-            && let Some(copy) =
-                sector_copy(&self.ffmpeg, &dir, idx, &item.title, &mut sink, cancel)?
+        if needs_sector_copy(job, &item.title)
+            && let Some(copy) = self.sector_copy(&dir, idx, &item.title, &mut sink, cancel)?
         {
             let export = ExportJob {
                 title: copy.title.clone(),
@@ -901,15 +943,8 @@ impl JobExecutor for FfmpegExecutor {
             range = None;
         }
         let mut sink = sink;
-        let copy = if input.is_none() && job.rescue_sectors && job.profile.is_none() {
-            sector_copy(
-                &self.ffmpeg,
-                &self.work_dir(job),
-                idx,
-                &item.title,
-                &mut sink,
-                cancel,
-            )?
+        let copy = if copies_while_encoding(job, &item.title, input.is_some()) {
+            self.sector_copy(&self.work_dir(job), idx, &item.title, &mut sink, cancel)?
         } else {
             None
         };
@@ -937,7 +972,7 @@ impl JobExecutor for FfmpegExecutor {
                 sink,
                 cancel.clone(),
             )
-            .map(|()| Vec::new()),
+            .map(|()| copy.as_ref().map(|c| c.notes.clone()).unwrap_or_default()),
             None if copy.is_some() => crate::export::run_export(
                 self.runner.as_ref(),
                 &self.ffmpeg,

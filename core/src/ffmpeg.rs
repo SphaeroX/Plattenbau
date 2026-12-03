@@ -91,6 +91,15 @@ pub fn locate(cfg: &LocateConfig) -> Result<FfmpegPaths, FfmpegError> {
     Err(FfmpegError::NotFound { searched })
 }
 
+/// `ffprobe` next to `ffmpeg` (same folder, sidecar suffix kept).
+pub fn ffprobe_beside(ffmpeg: &Path) -> PathBuf {
+    let name = ffmpeg
+        .file_name()
+        .map(|n| n.to_string_lossy().replacen("ffmpeg", "ffprobe", 1))
+        .unwrap_or_else(|| "ffprobe".into());
+    ffmpeg.with_file_name(name)
+}
+
 /// `ffmpeg version 9.1-full_build-www.gyan.dev Copyright ...` → `9.1-full_build-www.gyan.dev`
 pub fn parse_version(output: &str) -> Option<String> {
     let first = output.lines().find(|l| !l.trim().is_empty())?;
