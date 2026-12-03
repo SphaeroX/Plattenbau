@@ -439,12 +439,16 @@ pub fn execute_action(
         let started = std::time::Instant::now();
         let target = current.items[idx].output.display().to_string();
         apply(q, id, |j| {
-            j.log.push(format!(
-                "{} Titel {} → {}",
-                if is_read { "Einlesen" } else { "Schreiben" },
-                j.items[idx].title.number,
-                target
-            ))
+            let number = j.items[idx].title.number;
+            // Reading before an encode only fills the work folder: the archive
+            // (and its series folder) gets the file when it is encoded.
+            j.log.push(if is_read {
+                format!(
+                    "Einlesen Titel {number} in den Arbeitsordner (Ziel beim Kodieren: {target})"
+                )
+            } else {
+                format!("Schreiben Titel {number} → {target}")
+            })
         });
         let result = if is_read {
             exec.read_item(&current, idx, sink, cancel)
@@ -462,6 +466,10 @@ pub fn execute_action(
                         j.warnings.push(note);
                     }
                     if is_read {
+                        if let Some(path) = &staged {
+                            j.log
+                                .push(format!("  zwischengespeichert: {}", path.display()));
+                        }
                         j.staged[idx] = staged;
                         j.read_next = idx + 1;
                     } else {

@@ -50,4 +50,25 @@ export function itemState(j: Job, i: number): "done" | "current" | "waiting" {
   return "waiting";
 }
 
+/** Text next to one item: also says which titles are already read. */
+export function itemLabel(j: Job, i: number): string {
+  const st = itemState(j, i);
+  if (st === "done") return "fertig";
+  if (st === "current") return `${Math.round(j.itemPercent)} %`;
+  return needsStaging(j) && i < j.readNext ? "eingelesen" : "wartet";
+}
+
+/**
+ * Before an encode the disc is read into the work folder first; the archive
+ * (and the series folder) only gets the files when they are encoded.
+ */
+export function phaseHint(j: Job): string | null {
+  if (!needsStaging(j)) return null;
+  if (j.status === "reading")
+    return "Die Disc wird in den Arbeitsordner eingelesen. Die Dateien erscheinen erst beim Kodieren im Archiv.";
+  if (j.status === "staged")
+    return "Eingelesen – die Disc kann raus. Die Dateien erscheinen beim Kodieren im Archiv.";
+  return null;
+}
+
 export const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;

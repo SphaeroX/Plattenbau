@@ -1,6 +1,14 @@
 <script lang="ts">
   import { formatEta } from "../format";
-  import { fileName, itemState, jobPercent, overallPercent, statusLabel } from "../queue";
+  import {
+    fileName,
+    itemLabel,
+    itemState,
+    jobPercent,
+    overallPercent,
+    phaseHint,
+    statusLabel,
+  } from "../queue";
   import type { Queue } from "../types";
 
   let {
@@ -146,16 +154,11 @@
         <li class={st}>
           <span class="dot" aria-hidden="true"></span>
           <span class="mono">{fileName(it.output)}</span>
-          <span class="muted">
-            {st === "done"
-              ? "fertig"
-              : st === "current"
-                ? `${Math.round(j.itemPercent)} %`
-                : "wartet"}
-          </span>
+          <span class="muted">{itemLabel(j, i)}</span>
         </li>
       {/each}
     </ul>
+    {#if phaseHint(j)}<p class="muted">{phaseHint(j)}</p>{/if}
     {#if running(j.status)}<span class="muted">{formatEta(j.etaSecs)}</span>{/if}
     {#if j.error}<p class="alert" role="alert">{j.error}</p>{/if}
     {#if j.log.length > 0}
