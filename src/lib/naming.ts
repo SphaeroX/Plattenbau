@@ -68,8 +68,9 @@ export function previewName(cfg: NamingConfig): { series: string; movie: string 
     episodes: [],
     title: "Beispielfilm",
   });
+  const year = (y: number) => (cfg.folderYear === false ? "" : ` (${y})`);
   return {
-    series: `${cfg.seriesDir}\\Doctor Who (2005)\\Season 01\\${ep}.mkv`,
-    movie: `${cfg.moviesDir}\\Beispielfilm (2010)\\${movie}.mkv`,
+    series: `${cfg.seriesDir}\\Doctor Who${year(2005)}\\Season 01\\${ep}.mkv`,
+    movie: `${cfg.moviesDir}\\Beispielfilm${year(2010)}\\${movie}.mkv`,
   };
 }

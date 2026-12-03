@@ -134,6 +134,15 @@
       <span>Ordner Filme</span><input type="text" bind:value={settings.naming.moviesDir} />
     </label>
   </div>
+  <label class="check">
+    <input
+      type="checkbox"
+      aria-label="Jahr im Serien- und Filmordner"
+      checked={settings.naming.folderYear !== false}
+      onchange={(e) => (settings.naming.folderYear = e.currentTarget.checked)}
+    />
+    <span>Jahr im Serien- und Filmordner (z. B. „Lost (2004)“ statt „Lost“)</span>
+  </label>
   <p class="muted">Vorschau:</p>
   <p class="mono">{preview.series}</p>
   <p class="mono">{preview.movie}</p>

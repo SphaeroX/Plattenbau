@@ -18,6 +18,9 @@ export const session = $state({
   analysis: null as SourceAnalysis | null,
   /** Archive root folder on the external drive. */
   targetDir: "",
+  /** Series/movie folder: existing one found in the archive or typed by hand
+   * (name below Serien/Filme or absolute path); "" = default name. */
+  mediaDir: "",
   /** Series/movie chosen for the current source (Task_07). */
   selection: null as MediaSelection | null,
   /** Loaded season of the selected series (Task_08). */
@@ -39,6 +42,7 @@ export const session = $state({
 export function resetSource() {
   session.analysis = null;
   session.selection = null;
+  session.mediaDir = "";
   session.season = null;
   session.plan = null;
   session.startEpisode = 1;

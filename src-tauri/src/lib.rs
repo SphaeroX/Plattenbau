@@ -481,6 +481,9 @@ struct PlanExportRequest {
     titles: Vec<Title>,
     target_dir: String,
     media: MediaRef,
+    /// Hand-picked or existing series/movie folder (`None` = default name).
+    #[serde(default)]
+    media_dir: Option<String>,
     episodes: Vec<Episode>,
     collision: Collision,
     /// Metadata for NFO files and artwork (Task_10).
@@ -503,14 +506,15 @@ fn plan_targets(
     plan: &MatchPlan,
     target_dir: &str,
     media: &MediaRef,
+    media_dir: Option<&str>,
     episodes: &[Episode],
     naming: &NamingConfig,
     ext: &str,
 ) -> Vec<Option<PathBuf>> {
-    let root = PathBuf::from(target_dir);
+    let dir = naming::resolve_media_folder(&PathBuf::from(target_dir), naming, media, media_dir);
     plan.items
         .iter()
-        .map(|item| naming::item_path(&root, naming, media, item, episodes, ext))
+        .map(|item| naming::item_path_in(&dir, naming, media, item, episodes, ext))
         .collect()
 }
 
@@ -520,6 +524,8 @@ struct TargetsRequest {
     plan: MatchPlan,
     target_dir: String,
     media: MediaRef,
+    #[serde(default)]
+    media_dir: Option<String>,
     episodes: Vec<Episode>,
     profile: Option<OutputProfile>,
 }
@@ -542,6 +548,7 @@ fn preview_targets(
         &request.plan,
         &request.target_dir,
         &request.media,
+        request.media_dir.as_deref(),
         &request.episodes,
         &naming,
         ext_for(&request.profile),
@@ -577,6 +584,7 @@ async fn export_plan(
             &request.plan,
             &request.target_dir,
             &request.media,
+            request.media_dir.as_deref(),
             &request.episodes,
             &naming,
             ext_for(&request.profile),
@@ -667,6 +675,7 @@ fn queue_add(
         &r.plan,
         &r.target_dir,
         &r.media,
+        r.media_dir.as_deref(),
         &r.episodes,
         &naming,
         ext_for(&r.profile),
@@ -806,6 +815,8 @@ struct ProposeRequest {
     /// For the archive index (already archived episodes → next start episode).
     target_dir: Option<String>,
     media: Option<MediaRef>,
+    #[serde(default)]
+    media_dir: Option<String>,
     /// Titles that could not be read: shown in the plan, keep their episode slot.
     #[serde(default)]
     unreadable: Vec<UnreadableTitle>,
@@ -816,6 +827,23 @@ struct ProposeRequest {
 struct ProposeResult {
     plan: MatchPlan,
     start_episode: u32,
+}
+
+/// An existing archive folder for this series/movie (same ID in its NFO or
+/// same name with another year), so later seasons land in the same folder.
+#[tauri::command]
+fn find_media_folder(
+    meta: State<'_, meta::MetaState>,
+    target_dir: String,
+    media: MediaRef,
+    ids: plattenbau_core::metadata::ExternalIds,
+) -> Option<String> {
+    if target_dir.trim().is_empty() {
+        return None;
+    }
+    let naming = meta.load_settings().ok()?.naming;
+    naming::find_media_folder(Path::new(&target_dir), &naming, &media, &ids)
+        .map(|p| p.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
@@ -833,7 +861,12 @@ fn propose_plan(meta: State<'_, meta::MetaState>, request: ProposeRequest) -> Pr
         .count() as u32;
     let archived = match (&request.target_dir, &request.media, meta.load_settings()) {
         (Some(dir), Some(media), Ok(s)) if !dir.is_empty() => {
-            let folder = naming::media_folder(&PathBuf::from(dir), &s.naming, media);
+            let folder = naming::resolve_media_folder(
+                &PathBuf::from(dir),
+                &s.naming,
+                media,
+                request.media_dir.as_deref(),
+            );
             archive::archived_episodes(&folder)
         }
         _ => Default::default(),
@@ -919,6 +952,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            find_media_folder,
             ffmpeg_status,
             bluray_status,
             bluray_keydb_update,

@@ -404,6 +404,8 @@ export interface NamingConfig {
   movieTemplate: string;
   seriesDir: string;
   moviesDir: string;
+  /** Year in the series/movie folder name; missing = true. */
+  folderYear?: boolean;
 }
 
 export interface TrackRules {

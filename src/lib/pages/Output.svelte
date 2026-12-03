@@ -59,13 +59,14 @@
     const plan = session.plan ? $state.snapshot(session.plan) : null;
     const m = media;
     const targetDir = session.targetDir;
+    const mediaDir = session.mediaDir || null;
     const episodes = $state.snapshot(session.season?.episodes ?? []);
     if (!plan || !m || !targetDir) {
       targets = [];
       return;
     }
     const profile = $state.snapshot(session.profile);
-    previewTargets({ plan, targetDir, media: m, episodes, profile })
+    previewTargets({ plan, targetDir, media: m, mediaDir, episodes, profile })
       .then((t) => (targets = t))
       .catch(() => (targets = []));
   });
@@ -103,6 +104,7 @@
         titles: $state.snapshot(session.analysis.titles),
         targetDir: session.targetDir,
         media,
+        mediaDir: session.mediaDir || null,
         episodes: $state.snapshot(session.season?.episodes ?? []),
         collision,
         series: session.selection?.series ? $state.snapshot(session.selection.series) : null,

@@ -31,6 +31,8 @@ pub struct NamingConfig {
     pub movie_template: String,
     pub series_dir: String,
     pub movies_dir: String,
+    /// Year in the series/movie folder name (`Lost (2004)` vs. `Lost`).
+    pub folder_year: bool,
 }
 
 impl Default for NamingConfig {
@@ -40,6 +42,7 @@ impl Default for NamingConfig {
             movie_template: "{titel} ({jahr})".into(),
             series_dir: "Serien".into(),
             movies_dir: "Filme".into(),
+            folder_year: true,
         }
     }
 }
@@ -182,11 +185,27 @@ pub fn item_path(
     episodes: &[Episode],
     ext: &str,
 ) -> Option<PathBuf> {
-    let (base_dir, folder) = match media {
-        MediaRef::Series { title, year } => (root.join(&cfg.series_dir), show_folder(title, *year)),
-        MediaRef::Movie { title, year } => (root.join(&cfg.movies_dir), show_folder(title, *year)),
-    };
-    let media_dir = base_dir.join(folder);
+    item_path_in(
+        &media_folder(root, cfg, media),
+        cfg,
+        media,
+        item,
+        episodes,
+        ext,
+    )
+}
+
+/// Like [`item_path`], with the series/movie folder given (an existing or
+/// hand-picked one).
+pub fn item_path_in(
+    media_dir: &Path,
+    cfg: &NamingConfig,
+    media: &MediaRef,
+    item: &PlanItem,
+    episodes: &[Episode],
+    ext: &str,
+) -> Option<PathBuf> {
+    let media_dir = media_dir.to_path_buf();
     match (&item.assignment, media) {
         (Assignment::Ignore, _) => None,
         (Assignment::Extra { extra, name }, _) => Some(fit(
@@ -265,12 +284,140 @@ pub fn resolve_collision(path: &Path, strategy: Collision) -> Option<PathBuf> {
 
 /// Series or movie folder for `media` below `root` (where the manifest lives).
 pub fn media_folder(root: &Path, cfg: &NamingConfig, media: &MediaRef) -> PathBuf {
+    let (MediaRef::Series { title, year } | MediaRef::Movie { title, year }) = media;
+    let year = year.filter(|_| cfg.folder_year);
+    media_base(root, cfg, media).join(show_folder(title, year))
+}
+
+/// Archive subfolder (`Serien`/`Filme`) for `media`.
+fn media_base(root: &Path, cfg: &NamingConfig, media: &MediaRef) -> PathBuf {
     match media {
-        MediaRef::Series { title, year } => {
-            root.join(&cfg.series_dir).join(show_folder(title, *year))
+        MediaRef::Series { .. } => root.join(&cfg.series_dir),
+        MediaRef::Movie { .. } => root.join(&cfg.movies_dir),
+    }
+}
+
+/// Folder name without a trailing year, lowercase, letters and digits only.
+fn name_key(name: &str) -> String {
+    let n = name.trim();
+    let n = match n.rfind(" (") {
+        Some(i)
+            if n.ends_with(')')
+                && n[i + 2..n.len() - 1].len() == 4
+                && n[i + 2..n.len() - 1].chars().all(|c| c.is_ascii_digit()) =>
+        {
+            &n[..i]
         }
-        MediaRef::Movie { title, year } => {
-            root.join(&cfg.movies_dir).join(show_folder(title, *year))
+        _ => n,
+    };
+    n.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// `(type, value)` of every `<uniqueid type="…">…</uniqueid>` in an NFO.
+fn nfo_ids(xml: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut rest = xml;
+    while let Some(i) = rest.find("<uniqueid") {
+        rest = &rest[i..];
+        let Some(close) = rest.find('>') else { break };
+        let head = &rest[..close];
+        let kind = head
+            .split("type=\"")
+            .nth(1)
+            .and_then(|s| s.split('"').next())
+            .unwrap_or("")
+            .to_lowercase();
+        let body = &rest[close + 1..];
+        let Some(end) = body.find("</uniqueid>") else {
+            break;
+        };
+        out.push((kind, body[..end].trim().to_string()));
+        rest = &body[end..];
+    }
+    out
+}
+
+/// IDs found in the NFO files of a media folder (`None` = no NFO).
+fn folder_ids(dir: &Path) -> Option<Vec<(String, String)>> {
+    let mut ids = Vec::new();
+    let mut any = false;
+    for e in std::fs::read_dir(dir).ok()?.flatten() {
+        let p = e.path();
+        if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("nfo"))
+            && let Ok(xml) = std::fs::read_to_string(&p)
+        {
+            any = true;
+            ids.extend(nfo_ids(&xml));
         }
+    }
+    any.then_some(ids)
+}
+
+/// An existing archive folder for `media`: same provider ID in its NFO, or
+/// else the same name ignoring the year (only if its NFO names no other
+/// show and exactly one folder matches).
+pub fn find_media_folder(
+    root: &Path,
+    cfg: &NamingConfig,
+    media: &MediaRef,
+    ids: &crate::metadata::ExternalIds,
+) -> Option<PathBuf> {
+    let base = media_base(root, cfg, media);
+    let wanted: Vec<(&str, &str)> = [
+        ("tmdb", &ids.tmdb),
+        ("imdb", &ids.imdb),
+        ("tvdb", &ids.tvdb),
+        ("tvmaze", &ids.tvmaze),
+    ]
+    .into_iter()
+    .filter_map(|(k, v)| v.as_deref().map(|v| (k, v)))
+    .collect();
+    let (MediaRef::Series { title, .. } | MediaRef::Movie { title, .. }) = media;
+    let key = name_key(&sanitize_file_name(title));
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(&base)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    dirs.sort();
+    let mut by_name = Vec::new();
+    for d in dirs {
+        let found = folder_ids(&d);
+        if let Some(found) = &found
+            && found
+                .iter()
+                .any(|(k, v)| wanted.iter().any(|(wk, wv)| k == wk && v == wv))
+        {
+            return Some(d);
+        }
+        let name = d.file_name().map(|n| n.to_string_lossy().into_owned());
+        if name.is_some_and(|n| !key.is_empty() && name_key(&n) == key) {
+            // An NFO with IDs of the same provider but other values = other show.
+            let conflict =
+                found.is_some_and(|f| f.iter().any(|(k, _)| wanted.iter().any(|(wk, _)| k == wk)));
+            if !conflict {
+                by_name.push(d);
+            }
+        }
+    }
+    (by_name.len() == 1).then(|| by_name.remove(0))
+}
+
+/// Folder for `media`: `custom` (a name below `Serien`/`Filme` or an
+/// absolute path) or else the default from [`media_folder`].
+pub fn resolve_media_folder(
+    root: &Path,
+    cfg: &NamingConfig,
+    media: &MediaRef,
+    custom: Option<&str>,
+) -> PathBuf {
+    match custom.map(str::trim).filter(|c| !c.is_empty()) {
+        Some(c) if Path::new(c).is_absolute() => PathBuf::from(c),
+        Some(c) => media_base(root, cfg, media).join(sanitize_file_name(c)),
+        None => media_folder(root, cfg, media),
     }
 }

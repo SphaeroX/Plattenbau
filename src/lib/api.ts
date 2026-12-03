@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import type {
+  ExternalIds,
   Collision,
   DiscGuess,
   KindGuess,
@@ -142,6 +143,15 @@ export function movieDetails(id: string): Promise<{ movie: Movie; warnings: stri
   return invoke("movie_details", { id });
 }
 
+/** Existing archive folder of this series/movie (same ID or name), if any. */
+export function findMediaFolder(
+  targetDir: string,
+  media: MediaRef,
+  ids: ExternalIds,
+): Promise<string | null> {
+  return invoke<string | null>("find_media_folder", { targetDir, media, ids });
+}
+
 export function proposePlan(request: {
   titles: Title[];
   episodes: Episode[];
@@ -151,6 +161,8 @@ export function proposePlan(request: {
   movie: boolean;
   targetDir: string | null;
   media: MediaRef | null;
+  /** Series/movie folder ("" or missing = default name). */
+  mediaDir?: string | null;
   /** Unreadable titles: shown in the plan and keep their episode slot. */
   unreadable?: UnreadableTitle[];
 }): Promise<{ plan: MatchPlan; startEpisode: number }> {
@@ -162,6 +174,7 @@ export function exportPlan(request: {
   titles: Title[];
   targetDir: string;
   media: MediaRef;
+  mediaDir?: string | null;
   episodes: Episode[];
   collision: Collision;
   series: Series | null;
@@ -176,6 +189,7 @@ export function previewTargets(request: {
   plan: MatchPlan;
   targetDir: string;
   media: MediaRef;
+  mediaDir?: string | null;
   episodes: Episode[];
   profile: OutputProfile | null;
 }): Promise<TargetInfo[]> {
@@ -209,6 +223,7 @@ export function queueAdd(request: {
   titles: Title[];
   targetDir: string;
   media: MediaRef;
+  mediaDir?: string | null;
   episodes: Episode[];
   collision: Collision;
   series: Series | null;

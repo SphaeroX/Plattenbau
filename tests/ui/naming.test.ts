@@ -46,4 +46,15 @@ describe("renderTemplate (Spiegel von naming::render_template)", () => {
       movie: "Filme\\Beispielfilm (2010)\\Beispielfilm (2010).mkv",
     });
   });
+  it("Vorschau ohne Jahr im Ordnernamen", () => {
+    const p = previewName({
+      seriesTemplate: "{serie} - S{staffel:02}E{episode:02}",
+      movieTemplate: "{titel}",
+      seriesDir: "Serien",
+      moviesDir: "Filme",
+      folderYear: false,
+    });
+    expect(p.series).toBe("Serien\\Doctor Who\\Season 01\\Doctor Who - S01E01.mkv");
+    expect(p.movie).toBe("Filme\\Beispielfilm\\Beispielfilm.mkv");
+  });
 });

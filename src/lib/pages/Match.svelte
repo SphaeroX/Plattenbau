@@ -4,6 +4,7 @@
 
   import {
     exportDiscFixture,
+    findMediaFolder,
     guessDisc,
     guessMediaKind,
     movieDetails,
@@ -18,7 +19,14 @@
   import MatchTable from "../components/MatchTable.svelte";
   import { CONFIDENT_KIND, kindLabel, kindMismatch, sortHits } from "../mediaKind";
   import { session } from "../session.svelte";
-  import type { KindGuess, MediaKind, MediaRef, SearchHit, TargetInfo } from "../types";
+  import type {
+    ExternalIds,
+    KindGuess,
+    MediaKind,
+    MediaRef,
+    SearchHit,
+    TargetInfo,
+  } from "../types";
 
   let query = $state("");
   let kind: MediaKind | "auto" = $state("auto");
@@ -53,16 +61,36 @@
     const plan = session.plan ? $state.snapshot(session.plan) : null;
     const m = media;
     const targetDir = session.targetDir;
+    const mediaDir = session.mediaDir || null;
     const episodes = $state.snapshot(session.season?.episodes ?? []);
     if (!plan || !m || !targetDir) {
       targets = [];
       return;
     }
     const profile = $state.snapshot(session.profile);
-    previewTargets({ plan, targetDir, media: m, episodes, profile })
+    previewTargets({ plan, targetDir, media: m, mediaDir, episodes, profile })
       .then((t) => (targets = t))
       .catch(() => (targets = []));
   });
+
+  /** Was session.mediaDir found in the archive (not typed)? */
+  let mediaDirFound = $state(false);
+
+  /** Reuse an existing series/movie folder of the archive (later seasons). */
+  async function lookupMediaDir(m: MediaRef, ids: ExternalIds | null) {
+    session.mediaDir = "";
+    mediaDirFound = false;
+    if (!session.targetDir || !ids) return;
+    try {
+      const found = await findMediaFolder(session.targetDir, m, ids);
+      if (found) {
+        session.mediaDir = found;
+        mediaDirFound = true;
+      }
+    } catch {
+      // No lookup: default folder name.
+    }
+  }
 
   /** Load the season (series) and propose a plan; `start` null = estimate from disc. */
   async function propose(start: number | null) {
@@ -90,6 +118,7 @@
         movie: sel.kind === "movie",
         targetDir: session.targetDir || null,
         media: { kind: sel.kind, title: sel.title, year: sel.year },
+        mediaDir: session.mediaDir || null,
         unreadable: $state.snapshot(analysis.unreadable ?? []),
       });
       session.plan = r.plan;
@@ -172,6 +201,10 @@
         };
         session.season = null;
         session.plan = null;
+        await lookupMediaDir(
+          { kind: "series", title: r.series.title, year: r.series.year },
+          r.series.ids ?? null,
+        );
         await propose(null);
       } else {
         const r = await movieDetails(h.id);
@@ -189,6 +222,10 @@
         };
         session.season = null;
         session.plan = null;
+        await lookupMediaDir(
+          { kind: "movie", title: r.movie.title, year: r.movie.year },
+          r.movie.ids ?? null,
+        );
         await propose(null);
       }
     } catch (e) {
@@ -226,6 +263,8 @@
     };
     session.season = null;
     session.plan = null;
+    session.mediaDir = "";
+    mediaDirFound = false;
     manualOpen = false;
     await propose(null);
   }
@@ -379,6 +418,26 @@
         {#if session.selection.provider === "manual"}
           · von Hand benannt (ohne Metadaten){/if}
       </p>
+      <div class="field grow">
+        <label for="zielordner">Zielordner</label>
+        <input
+          id="zielordner"
+          type="text"
+          bind:value={session.mediaDir}
+          oninput={() => (mediaDirFound = false)}
+          onchange={() => propose(null)}
+          placeholder={`Standard: ${session.selection.title}${session.selection.year ? ` (${session.selection.year})` : ""}`}
+        />
+        <span class="muted">
+          {#if mediaDirFound}
+            Vorhandener Ordner im Archiv erkannt – neue Staffeln landen dort.
+          {:else}
+            Leer = Standardname. Ordnername unter „{session.selection.kind === "series"
+              ? "Serien"
+              : "Filme"}“ oder ein vollständiger Pfad.
+          {/if}
+        </span>
+      </div>
     </section>
   {/if}
   {#if session.selection}

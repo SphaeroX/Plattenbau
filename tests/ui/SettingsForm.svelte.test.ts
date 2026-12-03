@@ -99,3 +99,15 @@ describe("SettingsForm", () => {
     expect(screen.getByText(/TMDB ist ungültig/)).toBeTruthy();
   });
 });
+
+describe("Jahr im Ordnernamen", () => {
+  it("lässt sich abschalten", async () => {
+    const s = settings();
+    const p = props(s);
+    render(SettingsForm, p);
+    const box = screen.getByLabelText("Jahr im Serien- und Filmordner") as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    await fireEvent.click(box);
+    expect(p.settings.naming.folderYear).toBe(false);
+  });
+});
