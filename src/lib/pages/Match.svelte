@@ -3,6 +3,7 @@
 
   import {
     guessDisc,
+    guessMediaKind,
     movieDetails,
     previewTargets,
     proposePlan,
@@ -13,8 +14,9 @@
   import HitList from "../components/HitList.svelte";
   import ManualMedia from "../components/ManualMedia.svelte";
   import MatchTable from "../components/MatchTable.svelte";
+  import { CONFIDENT_KIND, kindLabel, kindMismatch, sortHits } from "../mediaKind";
   import { session } from "../session.svelte";
-  import type { MediaKind, MediaRef, SearchHit, TargetInfo } from "../types";
+  import type { KindGuess, MediaKind, MediaRef, SearchHit, TargetInfo } from "../types";
 
   let query = $state("");
   let kind: MediaKind | "auto" = $state("auto");
@@ -28,6 +30,10 @@
   let searched = $state(false);
   let proposing = $state(false);
   let targets: TargetInfo[] = $state([]);
+  /** What the disc looks like (Task_35). */
+  let kindGuess: KindGuess | null = $state(null);
+  /** Hit of the other kind, waiting for the user's confirmation. */
+  let pendingHit: SearchHit | null = $state(null);
 
   let media: MediaRef | null = $derived(
     session.selection
@@ -103,10 +109,16 @@
     if (session.analysis) {
       try {
         const g = await guessDisc(session.analysis.name);
+        kindGuess = await guessMediaKind(
+          session.analysis.name,
+          $state.snapshot(session.analysis.titles),
+        ).catch(() => null);
         query = g.query;
         if (g.season !== null) {
           season = g.season;
           kind = "series";
+        } else if (kindGuess?.kind && kindGuess.confidence >= CONFIDENT_KIND) {
+          kind = kindGuess.kind;
         }
         if (g.disc !== null) disc = g.disc;
         if (query) await search();
@@ -122,7 +134,7 @@
     error = null;
     try {
       const r = await searchMedia(query.trim(), kind === "auto" ? null : kind);
-      hits = r.hits;
+      hits = sortHits(r.hits, kindGuess?.kind ?? null);
       warnings = r.warnings;
       searched = true;
     } catch (e) {
@@ -132,7 +144,12 @@
     }
   }
 
-  async function pick(h: SearchHit) {
+  async function pick(h: SearchHit, confirmed = false) {
+    if (!confirmed && kindMismatch(kindGuess, h.kind)) {
+      pendingHit = h;
+      return;
+    }
+    pendingHit = null;
     loadingDetails = true;
     error = null;
     try {
@@ -180,6 +197,14 @@
 
   let manualOpen = $state(false);
 
+  /** Keep the detected kind: search only that kind again. */
+  async function followGuess() {
+    if (!kindGuess?.kind) return;
+    kind = kindGuess.kind;
+    pendingHit = null;
+    await search();
+  }
+
   /** Series/movie named by hand – no search hit, no metadata (episodes numbered by hand). */
   async function applyManual(m: { kind: MediaKind; title: string; year: number | null }) {
     error = null;
@@ -221,7 +246,7 @@
 
 <header class="head">
   <span class="eyebrow">Schritt 2 von 3</span>
-  <h1>Serie erkennen &amp; zuordnen</h1>
+  <h1>Serie oder Film erkennen &amp; zuordnen</h1>
 </header>
 
 {#if !session.analysis}
@@ -269,8 +294,29 @@
       </button>
     </form>
 
+    {#if kindGuess?.kind && kindGuess.confidence >= CONFIDENT_KIND}
+      <p class="guess" role="status">
+        Erkannt: {kindLabel(kindGuess.kind)} – {kindGuess.reason}
+      </p>
+    {/if}
     {#if error}<p class="alert" role="alert">{error}</p>{/if}
     {#each warnings as w, i (i)}<p class="warn">{w}</p>{/each}
+    {#if pendingHit && kindGuess?.kind}
+      <div class="alert mismatch" role="alert">
+        <p>
+          „{pendingHit.title}“ ist ein{pendingHit.kind === "series" ? "e Serie" : " Film"}, die Disc
+          sieht aber nach {kindGuess.kind === "series" ? "einer Serie" : "einem Film"} aus: {kindGuess.reason}
+        </p>
+        <div class="row">
+          <button type="button" class="btn" onclick={() => pick(pendingHit!, true)}>
+            Trotzdem als {kindLabel(pendingHit.kind)} übernehmen
+          </button>
+          <button type="button" class="btn" onclick={followGuess}>
+            Als {kindLabel(kindGuess.kind)} behandeln
+          </button>
+        </div>
+      </div>
+    {/if}
 
     {#if searched}
       <HitList {hits} selectedId={session.selection?.id ?? null} onPick={pick} />
@@ -461,6 +507,17 @@
     border-radius: var(--radius-control);
     background: var(--err-soft);
     color: var(--err);
+  }
+  .guess {
+    margin: 0;
+    color: var(--mu);
+  }
+  .mismatch p {
+    margin: 0 0 8px;
+  }
+  .mismatch .row {
+    display: flex;
+    gap: 8px;
   }
   .warn {
     margin: 0;

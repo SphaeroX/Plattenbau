@@ -944,6 +944,7 @@ pub fn run() {
             meta::get_settings,
             meta::save_settings,
             meta::guess_disc,
+            meta::guess_media_kind,
             meta::test_api_keys,
             queue_cmds::queue_report,
             queue_cmds::save_report,

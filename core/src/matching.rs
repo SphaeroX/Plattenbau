@@ -472,3 +472,128 @@ pub fn jobs_from_plan(
         })
         .collect()
 }
+
+/// Above this a kind guess is preselected and contradicting choices are questioned.
+pub const CONFIDENT_KIND: f64 = 0.75;
+
+/// Movie or series, judged from the titles of a disc (Task_35).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KindGuess {
+    /// `None`: cannot tell.
+    pub kind: Option<crate::metadata::MediaKind>,
+    pub confidence: f64,
+    /// Short German reason for the user.
+    pub reason: String,
+}
+
+/// A feature is at least this long; episodes are shorter.
+const FEATURE_SECS: f64 = 70.0 * 60.0;
+/// Episodes are at least this long; shorter titles are extras.
+const EPISODE_SECS: f64 = 15.0 * 60.0;
+/// Titles shorter than this are menus and logos.
+const NOISE_SECS: f64 = 120.0;
+
+/// „1:52 h“ / „44 min“.
+fn length_text(secs: f64) -> String {
+    let mins = (secs / 60.0).round() as u64;
+    if mins >= 60 {
+        format!("{}:{:02} h", mins / 60, mins % 60)
+    } else {
+        format!("{mins} min")
+    }
+}
+
+/// True when `d` is the length of at least two of `others` together
+/// (a "play all" title the analysis did not flag).
+fn is_sum_of(d: f64, others: &[f64]) -> bool {
+    let parts: Vec<f64> = others.iter().copied().filter(|o| *o < d * 0.9).collect();
+    parts.len() >= 2 && {
+        let sum: f64 = parts.iter().sum();
+        (sum - d).abs() <= (d * 0.03).max(60.0)
+    }
+}
+
+/// Guess whether the disc holds a movie or a series from title lengths and
+/// the disc label. Flagged titles (short, duplicate, play all) do not count.
+pub fn guess_kind(titles: &[Title], label: &crate::disclabel::DiscGuess) -> KindGuess {
+    use crate::metadata::MediaKind;
+    use crate::source::TitleFlag;
+    let guess = |kind, confidence, reason: String| KindGuess {
+        kind,
+        confidence,
+        reason,
+    };
+    if let Some(s) = label.season {
+        return guess(
+            Some(MediaKind::Series),
+            0.9,
+            format!("Der Disc-Name nennt Staffel {s} – sieht nach einer Serie aus."),
+        );
+    }
+    let lengths: Vec<f64> = titles
+        .iter()
+        .filter(|t| {
+            !t.flags.iter().any(|f| {
+                matches!(
+                    f,
+                    TitleFlag::Short | TitleFlag::Duplicate { .. } | TitleFlag::PlayAll
+                )
+            })
+        })
+        .map(|t| t.duration_secs)
+        .filter(|d| *d >= NOISE_SECS)
+        .collect();
+    let relevant: Vec<f64> = lengths
+        .iter()
+        .copied()
+        .filter(|d| !is_sum_of(*d, &lengths))
+        .collect();
+    if relevant.is_empty() {
+        return guess(None, 0.0, "Keine verwertbaren Titel.".into());
+    }
+    let long: Vec<f64> = relevant
+        .iter()
+        .copied()
+        .filter(|d| *d >= FEATURE_SECS)
+        .collect();
+    let mut eps: Vec<f64> = relevant
+        .iter()
+        .copied()
+        .filter(|d| (EPISODE_SECS..FEATURE_SECS).contains(d))
+        .collect();
+    eps.sort_by(f64::total_cmp);
+    let median = eps.get(eps.len() / 2).copied().unwrap_or(0.0);
+    let similar = eps
+        .iter()
+        .filter(|d| (*d - median).abs() <= median * 0.25)
+        .count();
+    let series_reason = || {
+        format!(
+            "{similar} Titel mit je ca. {} – sieht nach einer Serie aus.",
+            length_text(median)
+        )
+    };
+    match long.len() {
+        0 if similar >= 2 => guess(Some(MediaKind::Series), 0.85, series_reason()),
+        0 => guess(
+            None,
+            0.3,
+            "Nur kurze Titel – Film oder Serie lässt sich nicht sicher sagen.".into(),
+        ),
+        1 if similar >= 3 => guess(Some(MediaKind::Series), 0.6, series_reason()),
+        1 => guess(
+            Some(MediaKind::Movie),
+            0.85,
+            format!(
+                "1 Titel mit {}, sonst nur kürzere Titel – sieht nach einem Film aus.",
+                length_text(long[0])
+            ),
+        ),
+        n => guess(
+            None,
+            0.3,
+            format!("{n} lange Titel – Film oder Serie lässt sich nicht sicher sagen."),
+        ),
+    }
+}

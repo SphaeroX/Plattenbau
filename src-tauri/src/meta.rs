@@ -114,6 +114,15 @@ pub fn guess_disc(label: String) -> DiscGuess {
     disclabel::parse_disc_label(&label)
 }
 
+/// Movie or series, judged from the analysed titles and the label (Task_35).
+#[tauri::command]
+pub fn guess_media_kind(
+    label: String,
+    titles: Vec<plattenbau_core::source::Title>,
+) -> plattenbau_core::matching::KindGuess {
+    plattenbau_core::matching::guess_kind(&titles, &disclabel::parse_disc_label(&label))
+}
+
 async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {

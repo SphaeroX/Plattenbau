@@ -4,6 +4,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   Collision,
   DiscGuess,
+  KindGuess,
   DriveInfo,
   MediaKind,
   Movie,
@@ -109,6 +110,11 @@ export function saveSettings(settings: Settings): Promise<void> {
 
 export function guessDisc(label: string): Promise<DiscGuess> {
   return invoke<DiscGuess>("guess_disc", { label });
+}
+
+/** Movie or series from the title lengths and the label (Task_35). */
+export function guessMediaKind(label: string, titles: Title[]): Promise<KindGuess> {
+  return invoke<KindGuess>("guess_media_kind", { label, titles });
 }
 
 export function searchMedia(

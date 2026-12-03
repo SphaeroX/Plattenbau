@@ -326,6 +326,13 @@ export interface Movie {
   extraImages: ImageRef[];
 }
 
+export interface KindGuess {
+  /** null: cannot tell. */
+  kind: MediaKind | null;
+  confidence: number;
+  reason: string;
+}
+
 export interface DiscGuess {
   query: string;
   season: number | null;

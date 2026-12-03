@@ -67,4 +67,7 @@ bekommt aber einen deutlichen Hinweis, wenn Wahl und Disc nicht zusammenpassen.
 
 ## Erkenntnisse für Folge-Agenten
 
-(wird beim Abschluss ergänzt)
+- Ursache des Fehlerwegs: Typ blieb „auto“, die Suche mischte Serien und Filme, und ein Klick auf einen Serien-Treffer machte jede Disc zur Serie. Jetzt setzt eine sichere Erkennung den Typ vor; ein Treffer der anderen Art löst eine Rückfrage aus (`pendingHit`), nie ein stilles Überschreiben.
+- Die Schwelle `CONFIDENT_KIND` = 0,75 steht doppelt (Rust `matching.rs`, TS `mediaKind.ts`) – bei Änderung beide anpassen.
+- `guess_kind` arbeitet nur mit den Titeln der Analyse; Task_36 (Play-all-Erkennung, Ausrichtung) kann `is_sum_of` aus `matching.rs` wiederverwenden.
+- Manuelles Prüfprotokoll (Two and a Half Men S1 D1 → Serie, echter Film → Film-Ordner) steht aus; kein optisches Laufwerk am Entwicklungsrechner.

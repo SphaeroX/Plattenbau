@@ -19,7 +19,7 @@ Plattenbau ist ein Windows-Desktopprogramm (Rust + Tauri), mit dem eine private 
 
 ## Aktueller Status
 
-Stand: 2026-12-02 - **Phase 1 (DVD) abgeschlossen**: alle 19 Tasks erledigt (Nachträge: Task_17 CSS-Entschlüsselung, Task_18 nicht lesbare Titel & manuelle Benennung, Task_19 deutsche Titel über Wikidata). **Phase 2 (Blu-ray/UHD)** ist als Task_20-31 angelegt; Task_20 (Erkennung und Fähigkeitsstatus), Task_21 (Playlists lesen), Task_22 (Schlüsselbibliotheken, KEYDB-Abruf), Task_23 (AACS entschlüsseln), Task_24 (BD+), Task_25 (Verschleierung auflösen), Task_26 (Blu-ray-Oberfläche), Task_27 (DVD-Strukturschutz), Task_28 (Prüfmatrix, Diagnose, Kurzhinweis) und Task_29 (MakeMKV als optionales Backend) sowie Task_30 (UHD, experimentell) und Task_31 (Hintergrund-Entschlüsseler) sind erledigt. **Phase 3 (Rettungsmodus für verkratzte Discs)**: Task_32-34 erledigt (Task_34 auf Wunsch des Nutzers vor der Prüfung mit echter verkratzter Disc umgesetzt, Version 0.5.0). **Phase 4 (Bedienkomfort, Nutzernotizen vom 2026-12-03)**: Task_35-40 – Serie/Film erkennen, bessere Episodenzuordnung, Knöpfe auf „Neue Disc“, Titelauswahl mit Filtern, Warteschlange aufräumen, Status in der Seitenleiste. Grundlage ist die Recherche in [../docs/bluray.md](../docs/bluray.md). Offene manuelle Prüfungen siehe "Auffälligkeiten & Details".
+Stand: 2026-12-02 - **Phase 1 (DVD) abgeschlossen**: alle 19 Tasks erledigt (Nachträge: Task_17 CSS-Entschlüsselung, Task_18 nicht lesbare Titel & manuelle Benennung, Task_19 deutsche Titel über Wikidata). **Phase 2 (Blu-ray/UHD)** ist als Task_20-31 angelegt; Task_20 (Erkennung und Fähigkeitsstatus), Task_21 (Playlists lesen), Task_22 (Schlüsselbibliotheken, KEYDB-Abruf), Task_23 (AACS entschlüsseln), Task_24 (BD+), Task_25 (Verschleierung auflösen), Task_26 (Blu-ray-Oberfläche), Task_27 (DVD-Strukturschutz), Task_28 (Prüfmatrix, Diagnose, Kurzhinweis) und Task_29 (MakeMKV als optionales Backend) sowie Task_30 (UHD, experimentell) und Task_31 (Hintergrund-Entschlüsseler) sind erledigt. **Phase 3 (Rettungsmodus für verkratzte Discs)**: Task_32-34 erledigt (Task_34 auf Wunsch des Nutzers vor der Prüfung mit echter verkratzter Disc umgesetzt, Version 0.5.0). **Phase 4 (Bedienkomfort, Nutzernotizen vom 2026-12-03)**: Task_35-40 – Serie/Film erkennen (erledigt), bessere Episodenzuordnung, Knöpfe auf „Neue Disc“, Titelauswahl mit Filtern, Warteschlange aufräumen, Status in der Seitenleiste. Grundlage ist die Recherche in [../docs/bluray.md](../docs/bluray.md). Offene manuelle Prüfungen siehe "Auffälligkeiten & Details".
 
 | Task | Titel | Status |
 |---|---|---|
@@ -57,7 +57,7 @@ Stand: 2026-12-02 - **Phase 1 (DVD) abgeschlossen**: alle 19 Tasks erledigt (Nac
 | 32 | Lesefehler beim Export erkennen (Rettungsmodus 1) | erledigt |
 | 33 | Rettungsexport mit Segment-Neustart (Rettungsmodus 2) | erledigt |
 | 34 | Sektorgenaue Rettung (Rettungsmodus 3) | erledigt |
-| 35 | Serie oder Film erkennen | offen |
+| 35 | Serie oder Film erkennen | erledigt |
 | 36 | Bessere automatische Episodenzuordnung | offen |
 | 37 | „Neue Disc“: Hauptweg hervorheben, Direktexport benennen | offen |
 | 38 | Titelauswahl: Alle/Keine und Filter | offen |
@@ -257,6 +257,11 @@ Globale Informationen, Architekturentscheidungen und Wissen, das für das gesamt
 - `rescue::sectors::{SectorSource, rescue_sectors}` (ddrescue-artig, Mapfile `<abbild>.map.json`, Zeitlimit, Abbruch fortsetzbar), `rescue::bluray` (Units à 6144 Byte, Null-Units), `dvd::ifo` (Zellen eines Titels), `dvd::css::DvdTitleSource` (libdvdcss zur Laufzeit geladen).
 - `Job.rescue_sectors` + `Queue::retry_rescue_sectors`, Command `queue_retry_rescue_sectors`, Knopf „Sektorgenau retten“. Der Executor kopiert den Titel nach `job-<id>/item-<n>.vob|.bd`, exportiert/liest dann wie gewohnt und löscht die Kopie.
 - Neue Eingabeart `TitleInput::RescuedVob { path, ids }` und `Title.stream_ids`: Spuren einer geretteten VOB werden über MPEG-Stream-IDs gewählt (`-map 0:i:0x80?`). **Wichtig:** Neue Felder an `Title` immer mit `#[serde(default)]` und in `Title::empty`/`from_probe` setzen – Tests bauen Titel nur über `Title::empty`.
+
+**Umsetzung Task_35 (Serie oder Film):**
+- `matching::guess_kind(titles, label) -> KindGuess { kind, confidence, reason }`: Short/Duplicate/PlayAll-Titel und unter 2 min zählen nicht, ein unmarkierter Titel ≈ Summe anderer (Play all) auch nicht. Ein Titel ≥ 70 min + nur Kürzeres → Film (0,85); mehrere 15–70-min-Titel → Serie; Staffel im Disc-Namen → Serie (0,9); zwei lange Titel → unsicher.
+- Frontend `src/lib/mediaKind.ts` (`CONFIDENT_KIND`, `sortHits`, `kindMismatch`); `Match.svelte` fragt bei Widerspruch nach statt still zu übernehmen.
+- Tests: `tests/media_kind.rs` (10), `tests/ui/mediaKind.test.ts` (2), `tests/ui/MatchKind.test.ts` (4).
 
 ## Auffälligkeiten & Details
 
