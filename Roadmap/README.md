@@ -19,7 +19,7 @@ Plattenbau ist ein Windows-Desktopprogramm (Rust + Tauri), mit dem eine private 
 
 ## Aktueller Status
 
-Stand: 2026-12-02 - **Phase 1 (DVD) abgeschlossen**: alle 19 Tasks erledigt (Nachträge: Task_17 CSS-Entschlüsselung, Task_18 nicht lesbare Titel & manuelle Benennung, Task_19 deutsche Titel über Wikidata). **Phase 2 (Blu-ray/UHD)** ist als Task_20-31 angelegt; Task_20 (Erkennung und Fähigkeitsstatus), Task_21 (Playlists lesen), Task_22 (Schlüsselbibliotheken, KEYDB-Abruf), Task_23 (AACS entschlüsseln), Task_24 (BD+), Task_25 (Verschleierung auflösen), Task_26 (Blu-ray-Oberfläche), Task_27 (DVD-Strukturschutz), Task_28 (Prüfmatrix, Diagnose, Kurzhinweis) und Task_29 (MakeMKV als optionales Backend) sowie Task_30 (UHD, experimentell) und Task_31 (Hintergrund-Entschlüsseler) sind erledigt. **Phase 3 (Rettungsmodus für verkratzte Discs)**: Task_32-34 erledigt (Task_34 auf Wunsch des Nutzers vor der Prüfung mit echter verkratzter Disc umgesetzt, Version 0.5.0). **Phase 4 (Bedienkomfort, Nutzernotizen vom 2026-12-03)**: Task_35-40 – Serie/Film erkennen (erledigt), bessere Episodenzuordnung (erledigt), Knöpfe auf „Neue Disc“ (erledigt), Titelauswahl mit Filtern (erledigt), Warteschlange aufräumen (erledigt), Status in der Seitenleiste. Grundlage ist die Recherche in [../docs/bluray.md](../docs/bluray.md). Offene manuelle Prüfungen siehe "Auffälligkeiten & Details".
+Stand: 2026-12-02 - **Phase 1 (DVD) abgeschlossen**: alle 19 Tasks erledigt (Nachträge: Task_17 CSS-Entschlüsselung, Task_18 nicht lesbare Titel & manuelle Benennung, Task_19 deutsche Titel über Wikidata). **Phase 2 (Blu-ray/UHD)** ist als Task_20-31 angelegt; Task_20 (Erkennung und Fähigkeitsstatus), Task_21 (Playlists lesen), Task_22 (Schlüsselbibliotheken, KEYDB-Abruf), Task_23 (AACS entschlüsseln), Task_24 (BD+), Task_25 (Verschleierung auflösen), Task_26 (Blu-ray-Oberfläche), Task_27 (DVD-Strukturschutz), Task_28 (Prüfmatrix, Diagnose, Kurzhinweis) und Task_29 (MakeMKV als optionales Backend) sowie Task_30 (UHD, experimentell) und Task_31 (Hintergrund-Entschlüsseler) sind erledigt. **Phase 3 (Rettungsmodus für verkratzte Discs)**: Task_32-34 erledigt (Task_34 auf Wunsch des Nutzers vor der Prüfung mit echter verkratzter Disc umgesetzt, Version 0.5.0). **Phase 4 (Bedienkomfort, Nutzernotizen vom 2026-12-03)**: Task_35-40 – Serie/Film erkennen (erledigt), bessere Episodenzuordnung (erledigt), Knöpfe auf „Neue Disc“ (erledigt), Titelauswahl mit Filtern (erledigt), Warteschlange aufräumen (erledigt), Status in der Seitenleiste – alle erledigt (Version unverändert 0.5.0). Grundlage ist die Recherche in [../docs/bluray.md](../docs/bluray.md). Offene manuelle Prüfungen siehe "Auffälligkeiten & Details".
 
 | Task | Titel | Status |
 |---|---|---|
@@ -62,7 +62,7 @@ Stand: 2026-12-02 - **Phase 1 (DVD) abgeschlossen**: alle 19 Tasks erledigt (Nac
 | 37 | „Neue Disc“: Hauptweg hervorheben, Direktexport benennen | erledigt |
 | 38 | Titelauswahl: Alle/Keine und Filter | erledigt |
 | 39 | Warteschlange: Neueste oben, Fertige einklappen, Aufräumen | erledigt |
-| 40 | Laufender Auftrag in der Seitenleiste | offen |
+| 40 | Laufender Auftrag in der Seitenleiste | erledigt |
 
 Status ist `offen`, `läuft` (Datei trägt das Präfix `RUN_`) oder `erledigt` (Datei liegt in `Archiv/`). Die Tabelle wird beim Archivieren eines Tasks aktualisiert.
 
@@ -273,6 +273,9 @@ Globale Informationen, Architekturentscheidungen und Wissen, das für das gesamt
 **Umsetzung Task_38 (Titelauswahl und Filter):** `src/lib/titleFilter.ts` (`applyFilter`, `hiddenSelected`, `filterActive`, `NO_FILTER`), `TitleTable` mit bindbarem `filter`, Zustand in `session.titleFilter` (bleibt auch bei neuer Disc). **Wichtig:** Filter sind Knöpfe mit `aria-pressed`, keine Checkboxen – ältere Tests greifen über `getAllByRole("checkbox")[0]` auf die erste Titel-Checkbox zu. Tests: `tests/ui/titleFilter.test.ts` (6), `tests/ui/TitleTableFilter.svelte.test.ts` (4), `NewDiscButtons.test.ts` (+1).
 
 **Umsetzung Task_39 (Warteschlange aufräumen):** `Queue::remove_finished` (nur `Done`; Fehler/Abgebrochen bleiben für „Erneut“), Command `queue_remove_finished` löscht zusätzlich die Arbeitsordner der Aufträge (`remove_job_work`), nie Archivdateien. Frontend: `displayOrder` (neueste oben, Anzeige-only), `isCollapsed`, `QueueView` mit `SvelteSet` für aufgeklappte Aufträge, Prop `onRemoveFinished`. **Wichtig:** In der umgedrehten Anzeige ruft „nach oben“ `onMove(id, +1)`. Tests: `tests/queue_model.rs` +2, `tests/ui/QueueTidy.test.ts` (6), `tests/ui/QueuePageTidy.test.ts` (1).
+
+**Umsetzung Task_40 (Seitenleiste):** `activitySummary(queue)` in `src/lib/queue.ts` (nur `reading`/`encoding` gelten als Aktivität, Prozent = Mittel der laufenden, `waiting`+`staged` als wartend); `Sidebar` abonniert `queue-changed` app-weit und zeigt den Block unter „Warteschlange“. `QueuePage` abonniert weiterhin selbst (doppelt, harmlos). Tests: `tests/ui/queueActivity.test.ts` (4), `tests/ui/Sidebar.test.ts` (3).
+- **Offen (manuell) Phase 4:** Seitenleisten-Balken beim Seitenwechsel, Warteschlange aufräumen nach App-Neustart, Filterleiste und Knöpfe in hell/dunkel in der laufenden App ansehen.
 
 ## Auffälligkeiten & Details
 

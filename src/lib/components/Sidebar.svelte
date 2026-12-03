@@ -1,5 +1,22 @@
 <script lang="ts">
+  import { onMount } from "svelte";
+
+  import { onQueueChanged, queueGet } from "../api";
+  import { activitySummary } from "../queue";
   import { session, type Page } from "../session.svelte";
+
+  /** The sidebar is always there, so it keeps the queue mirror current app-wide (Task_40). */
+  onMount(() => {
+    queueGet()
+      .then((q) => (session.queue = q))
+      .catch(() => {});
+    const un = onQueueChanged((q) => (session.queue = q));
+    return () => {
+      un.then((f) => f());
+    };
+  });
+
+  let activity = $derived(activitySummary(session.queue));
 
   const items: { page: Page; label: string; icon: string }[] = [
     {
@@ -77,6 +94,26 @@
       </svg>
       {item.label}
     </button>
+    {#if item.page === "queue" && activity}
+      <div class="activity">
+        <button type="button" class="act-text" onclick={() => (session.page = "queue")}>
+          <span class="act-label">{activity.label}</span>
+          <span class="act-meta">
+            {activity.percent} %{activity.waiting > 0 ? ` · +${activity.waiting} wartend` : ""}
+          </span>
+        </button>
+        <div
+          class="act-bar"
+          role="progressbar"
+          aria-label="Fortschritt Warteschlange"
+          aria-valuenow={activity.percent}
+          aria-valuemin="0"
+          aria-valuemax="100"
+        >
+          <div class="act-fill" style:width="{activity.percent}%"></div>
+        </div>
+      </div>
+    {/if}
   {/each}
   <div class="grow"></div>
   <button type="button" class="item theme" onclick={() => (session.light = !session.light)}>
@@ -129,6 +166,42 @@
     color: var(--mu);
     text-align: left;
     cursor: pointer;
+  }
+  .activity {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0 0 6px 40px;
+    padding: 0 12px 0 0;
+  }
+  .act-text {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--mu);
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .act-label {
+    color: var(--tx);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .act-bar {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--s2);
+    overflow: hidden;
+  }
+  .act-fill {
+    height: 100%;
+    background: var(--ac);
+    transition: width 0.3s ease;
   }
   .item:hover {
     color: var(--tx);

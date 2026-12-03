@@ -82,3 +82,25 @@ export function displayOrder(jobs: Job[]): Job[] {
 export function isCollapsed(j: Job, expanded: ReadonlySet<number>): boolean {
   return j.status === "done" && !expanded.has(j.id);
 }
+
+export interface Activity {
+  /** "Kodieren · Doctor Who …" or "2 Aufträge in Arbeit". */
+  label: string;
+  /** 0..100, rounded; average of the running jobs. */
+  percent: number;
+  /** Jobs still waiting (including read and waiting for an encode slot). */
+  waiting: number;
+}
+
+/** What the sidebar shows while the queue works (Task_40); `null` when idle. */
+export function activitySummary(q: Queue): Activity | null {
+  const running = q.jobs.filter((j) => j.status === "reading" || j.status === "encoding");
+  if (running.length === 0) return null;
+  const percent = Math.round(running.reduce((s, j) => s + jobPercent(j), 0) / running.length);
+  const label =
+    running.length === 1
+      ? `${statusLabel(running[0]!.status)} · ${running[0]!.label}`
+      : `${running.length} Aufträge in Arbeit`;
+  const waiting = q.jobs.filter((j) => j.status === "waiting" || j.status === "staged").length;
+  return { label, percent, waiting };
+}

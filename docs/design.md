@@ -14,7 +14,7 @@
 3. **Ausgabe** (`Ausgabe.dc.html`): drei Formatkarten (Verlustfrei MKV / H.265 MKV „Empfohlen“ / H.264 MP4), Qualitätsstufe Hoch/Mittel/Klein, Encoder/Deinterlacing-Infos, Spurenauswahl nach Sprachfilter, Fußleiste mit Größenschätzung und Platzprüfung.
 4. **Warteschlange** (`Warteschlange.dc.html`): Gesamtfortschritt, Job-Karten mit Status-Chip (Kodieren, Einlesen, Fertig), Episodenliste mit Einzel-Fortschritt, Pausieren, „Nächste Disc“. Neueste Aufträge stehen oben (nur Anzeige, abgearbeitet wird weiter in Eingangsreihenfolge; die Pfeile verschieben sichtbar in ihre Richtung). Fertige Aufträge sind auf eine Kopfzeile eingeklappt (Titel, „Fertig“, Format · Dateianzahl, Knopf „Details“/„Einklappen“ mit `aria-expanded`; das Protokoll bleibt als Aufklapper). In der Gesamtkarte erscheint bei fertigen Aufträgen „Aufräumen (n fertig)“; es entfernt nur Listeneinträge und Arbeitsreste, nie Archivdateien. Fehlerhafte und abgebrochene Aufträge bleiben für „Erneut“.
 
-Gemeinsam: linke Seitenleiste (Logo, Navigation, Ziel-Laufwerk mit Füllstand, Hell/Dunkel-Umschalter, Quellen-Attribution); Schrittanzeige 1–3 oben rechts.
+Gemeinsam: linke Seitenleiste (Logo, Navigation – unter „Warteschlange“ erscheint, solange ein Auftrag einliest oder kodiert, ein kompakter Block: Phase · Auftrag (bei mehreren „n Aufträge in Arbeit“), „42 % · +n wartend“ und ein 4-px-Balken in `--ac` mit `role=progressbar`; Klick öffnet die Warteschlange, im Leerlauf kein Block – Ziel-Laufwerk mit Füllstand, Hell/Dunkel-Umschalter, Quellen-Attribution); Schrittanzeige 1–3 oben rechts.
 
 ## Blu-ray-Zustände (Task_26)
 

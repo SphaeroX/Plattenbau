@@ -50,4 +50,7 @@ Warteschlange.
 
 ## Erkenntnisse für Folge-Agenten
 
-(wird beim Abschluss ergänzt)
+- Das Queue-Ereignis wurde vorher nur auf der Warteschlangen-Seite abonniert; jetzt hält die Seitenleiste `session.queue` app-weit aktuell. Wer die Seitenleiste in Tests rendert, muss `queueGet` und `onQueueChanged` aus `api` mocken.
+- Der Fortschrittsbalken sitzt neben (nicht in) dem Knopf: Kinder eines Buttons gelten in der Barrierefreiheit als präsentational, ein `progressbar` darin wäre unsichtbar.
+- „Pausiert“ wird nicht gesondert angezeigt (läuft nichts, kein Block); bei Bedarf `activitySummary` um `paused` erweitern.
+- Manuelles Prüfprotokoll (Auftrag starten, Seiten wechseln) steht aus.
