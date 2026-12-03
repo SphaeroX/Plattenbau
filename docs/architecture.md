@@ -63,6 +63,12 @@ Blu-ray ist kein Sonderpfad neben der Pipeline, sondern eine Quelle wie DVD: Erk
 - Die Warteschlange nutzt den Weg bei `Job.rescue` für das Einlesen (Staging) und den verlustfreien Export; MakeMKV-Titel und Kodieren aus Dateien bleiben beim normalen Weg.
 - Sektorgenaue Rettung (Stufe 3, ddrescue-artig über libdvdcss bzw. Datei-Units) ist als Task_34 geplant und nur bei Bedarf umzusetzen.
 
+## Arbeitsordner (Einlesen vor dem Kodieren)
+
+- Soll kodiert werden, liest die Warteschlange die Disc zuerst verlustfrei in `<Arbeitsordner>/job-<id>/item-<n>.mkv` (Staging), damit die Disc früh wieder frei ist. Ohne Einstellung ist der Arbeitsordner `%LOCALAPPDATA%\…\work` auf dem Systemlaufwerk; `queue::choose_work_root` nimmt stattdessen `<Archiv-Ordner>/.plattenbau-arbeit`, wenn dort mehr Platz frei ist (eine ganze Disc passt oft nicht auf C:, die Archivplatte ist leer). Ein selbst gewählter Arbeitsordner (`settings.work_dir`) gilt immer.
+- Läuft eine Platte voll, meldet `export` `ExportError::DiskFull` mit dem Ordner und Laufwerk, das wirklich voll ist; beim Einlesen heißt es ausdrücklich „Arbeitsordner ist voll“ mit Hinweis auf die Einstellungen (früher stand dort irreführend „Zielfestplatte ist voll“).
+- Eingelesene Daten bleiben nicht liegen: `queue::remove_job_work` räumt sie nach Abschluss und beim Entfernen eines Auftrags weg (auch in einem anderen Arbeitsordner als dem aktuellen), `queue::cleanup_work_root` beim App-Start alle `job-<id>`-Ordner ohne Auftrag; ein leerer `.plattenbau-arbeit` verschwindet wieder.
+
 ## Auslieferung
 
 `npm run tauri build` erzeugt einen NSIS-Installer (`target/release/bundle/nsis/`, Installation pro Benutzer). FFmpeg/ffprobe werden als `externalBin` neben die Exe gelegt; Lizenzdateien (`licenses/`) als Ressourcen. libdvdcss, libaacs und libbdplus werden als DLL-Ressourcen neben die Exe gelegt (LGPL bzw. GPL, Lizenztexte liegen bei); die KEYDB wird nicht gebündelt, sondern zur Laufzeit nach `%APPDATA%\aacs\KEYDB.cfg` geladen. `beforeBuildCommand` erzeugt `src-tauri/licenses/THIRD_PARTY_LICENSES.txt` (`scripts/third-party-licenses.mjs`). Prüfung: `scripts/verify-bundle.ps1`. Keine Code-Signierung (SmartScreen-Hinweis in der README).

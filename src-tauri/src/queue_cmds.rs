@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use plattenbau_core::encode;
 use plattenbau_core::process::{CancelToken, SystemRunner};
 use plattenbau_core::queue::{
-    Action, Event, FfmpegExecutor, Job, JobStatus, Queue, QueueStore, execute_action, schedule,
-    transition,
+    Action, Event, FfmpegExecutor, Job, JobStatus, Queue, QueueStore, WORK_DIR_NAME,
+    choose_work_root, cleanup_work_root, execute_action, remove_job_work, schedule, transition,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_notification::NotificationExt;
@@ -58,10 +58,21 @@ pub fn init(app: &AppHandle, store_path: PathBuf, work_root: PathBuf) {
         *s = Some(store);
     }
     plattenbau_core::archive::cleanup_parts(&work_root);
-    if let Ok(s) = app.state::<MetaState>().load_settings()
-        && !s.target_dir.is_empty()
-    {
-        plattenbau_core::archive::cleanup_parts(&PathBuf::from(&s.target_dir));
+    let live: Vec<u64> = queue()
+        .lock()
+        .map(|q| q.jobs.iter().map(|j| j.id).collect())
+        .unwrap_or_default();
+    // Staged discs of removed or crashed jobs would fill the drive for good.
+    cleanup_work_root(&work_root, &live);
+    if let Ok(s) = app.state::<MetaState>().load_settings() {
+        if !s.target_dir.is_empty() {
+            let target = PathBuf::from(&s.target_dir);
+            plattenbau_core::archive::cleanup_parts(&target);
+            cleanup_work_root(&target.join(WORK_DIR_NAME), &live);
+        }
+        if !s.work_dir.is_empty() {
+            cleanup_work_root(&PathBuf::from(&s.work_dir), &live);
+        }
     }
     if let Ok(mut w) = state.work_root.lock() {
         *w = work_root;
@@ -156,7 +167,7 @@ fn spawn_action(app: AppHandle, action: Action) {
                 return;
             }
         }
-        let profile = job.and_then(|j| j.profile);
+        let profile = job.as_ref().and_then(|j| j.profile.clone());
         let encoder = match &profile {
             Some(p) => {
                 let hw = crate::hw_encoders(&app.state::<crate::AppState>(), &paths.ffmpeg);
@@ -179,7 +190,12 @@ fn spawn_action(app: AppHandle, action: Action) {
             ffmpeg: paths.ffmpeg,
             encoder,
             work_root: if settings_work.is_empty() {
-                work_root
+                match &job {
+                    Some(j) => {
+                        choose_work_root(&work_root, j, &plattenbau_core::archive::SystemDiskSpace)
+                    }
+                    None => work_root,
+                }
             } else {
                 PathBuf::from(settings_work)
             },
@@ -268,7 +284,14 @@ pub fn queue_cancel(app: AppHandle, state: State<'_, QueueState>, id: u64) {
 
 #[tauri::command]
 pub fn queue_remove(app: AppHandle, state: State<'_, QueueState>, id: u64) -> bool {
-    let ok = queue().lock().map(|mut q| q.remove(id)).unwrap_or(false);
+    let removed = queue().lock().ok().and_then(|mut q| {
+        let job = q.jobs.iter().find(|j| j.id == id).cloned()?;
+        q.remove(id).then_some(job)
+    });
+    if let Some(job) = &removed {
+        remove_job_work(job);
+    }
+    let ok = removed.is_some();
     changed(&state, &app);
     ok
 }

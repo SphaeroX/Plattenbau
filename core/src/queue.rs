@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::encode::OutputProfile;
-use crate::export::{ExportJob, ProgressSink};
+use crate::export::{ExportError, ExportJob, ProgressSink};
 use crate::metadata::{Movie, Season, Series};
 use crate::process::CancelToken;
 use crate::source::{Title, TitleInput};
@@ -541,6 +541,96 @@ fn rescue_notes(title: &Title, report: &crate::rescue::RescueReport) -> Vec<Stri
     )]
 }
 
+/// Name of the work folder the app puts next to the archive when the system
+/// drive has less room (a dot folder: Jellyfin does not scan it).
+pub const WORK_DIR_NAME: &str = ".plattenbau-arbeit";
+
+/// Where to read a disc to before encoding. The default sits on the system
+/// drive; a whole disc does not always fit there while the archive drive is
+/// empty. The archive's work folder is taken when its volume has more room.
+pub fn choose_work_root(
+    default: &Path,
+    job: &Job,
+    disk: &dyn crate::archive::DiskSpace,
+) -> PathBuf {
+    let Some(archive) = job.items.first().and_then(|i| {
+        crate::archive::media_dir_for(&i.output)
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(|p| p.join(WORK_DIR_NAME))
+    }) else {
+        return default.to_path_buf();
+    };
+    match (disk.free_bytes(default), disk.free_bytes(&archive)) {
+        (Some(here), Some(there)) if there > here => archive,
+        _ => default.to_path_buf(),
+    }
+}
+
+fn job_work_name(id: u64) -> String {
+    format!("job-{id}")
+}
+
+/// Remove the folders holding the staged files of `job` (wherever the work
+/// folder was when they were read).
+pub fn remove_job_work(job: &Job) {
+    let name = job_work_name(job.id);
+    for staged in job.staged.iter().flatten() {
+        if let Some(dir) = staged.parent()
+            && dir.file_name().is_some_and(|n| n == name.as_str())
+        {
+            let _ = std::fs::remove_dir_all(dir);
+            remove_empty_archive_work(dir.parent());
+        }
+    }
+}
+
+/// The work folder next to the archive goes once it is empty.
+fn remove_empty_archive_work(dir: Option<&Path>) {
+    if let Some(dir) = dir
+        && dir.file_name().is_some_and(|n| n == WORK_DIR_NAME)
+    {
+        // `remove_dir` refuses a folder that is not empty.
+        let _ = std::fs::remove_dir(dir);
+    }
+}
+
+/// Remove `job-N` folders below `root` whose job is gone from the queue
+/// (removed jobs, crashes). Returns the count.
+pub fn cleanup_work_root(root: &Path, live_ids: &[u64]) -> usize {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for e in entries.flatten() {
+        let p = e.path();
+        let id = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_prefix("job-"))
+            .and_then(|n| n.parse::<u64>().ok());
+        if let Some(id) = id
+            && p.is_dir()
+            && !live_ids.contains(&id)
+            && std::fs::remove_dir_all(&p).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    remove_empty_archive_work(Some(root));
+    removed
+}
+
+/// Reading failed: a full disk here is the work folder, not the archive.
+fn stage_error(e: ExportError) -> String {
+    match e {
+        ExportError::DiskFull { .. } => format!(
+            "Der Arbeitsordner ist voll. {e} Die Disc wird vor dem Kodieren dort zwischengespeichert; wählen Sie in den Einstellungen einen Arbeitsordner auf einer Festplatte mit mehr Platz."
+        ),
+        other => other.to_string(),
+    }
+}
+
 /// The real executor: FFmpeg for reading/encoding, NFO/artwork at the end.
 pub struct FfmpegExecutor {
     pub runner: Box<dyn crate::process::ProcessRunner>,
@@ -553,7 +643,7 @@ pub struct FfmpegExecutor {
 
 impl FfmpegExecutor {
     fn work_dir(&self, job: &Job) -> PathBuf {
-        self.work_root.join(format!("job-{}", job.id))
+        self.work_root.join(job_work_name(job.id))
     }
 }
 
@@ -583,7 +673,7 @@ impl JobExecutor for FfmpegExecutor {
                 cancel.clone(),
                 crate::export::stage_command,
             )
-            .map_err(|e| e.to_string())?;
+            .map_err(stage_error)?;
             return Ok((out, rescue_notes(&item.title, &report)));
         }
         crate::export::run_stage(
@@ -593,7 +683,7 @@ impl JobExecutor for FfmpegExecutor {
             sink,
             cancel.clone(),
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(stage_error)?;
         Ok((out, Vec::new()))
     }
 
@@ -729,6 +819,7 @@ impl JobExecutor for FfmpegExecutor {
             }
         }
         let _ = std::fs::remove_dir_all(self.work_dir(job));
+        remove_job_work(job);
         warnings
     }
 }

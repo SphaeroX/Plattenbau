@@ -24,6 +24,10 @@ pub enum ExportError {
         clock(*total_secs)
     )]
     ReadError { reached_secs: f64, total_secs: f64 },
+    /// The volume FFmpeg writes to ran out of space. Names that folder: it is
+    /// not always the archive (the work folder for encodes is elsewhere).
+    #[error("Kein Speicherplatz mehr in „{}“ ({}).", dir.display(), volume_of(dir))]
+    DiskFull { dir: PathBuf },
     #[error(transparent)]
     Process(#[from] ProcessError),
 }
@@ -36,6 +40,26 @@ pub const READ_ERROR_PREFIX: &str = "Lesefehler";
 pub fn clock(secs: f64) -> String {
     let s = secs.max(0.0).round() as u64;
     format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+}
+
+/// `Laufwerk C:` for messages, or the path's root when it has no drive letter.
+pub fn volume_of(path: &Path) -> String {
+    match path.components().next() {
+        Some(std::path::Component::Prefix(p)) => {
+            let s = p.as_os_str().to_string_lossy();
+            if s.len() == 2 && s.ends_with(':') {
+                format!("Laufwerk {}", s.to_uppercase())
+            } else {
+                format!("Laufwerk {s}")
+            }
+        }
+        _ => "Laufwerk unbekannt".into(),
+    }
+}
+
+/// True when FFmpeg's stderr shows that the output volume is full.
+pub fn has_disk_full(stderr: &str) -> bool {
+    stderr.to_ascii_lowercase().contains("no space left")
 }
 
 /// Read-error markers of FFmpeg, libdvdnav and the OS (lower case).
@@ -507,6 +531,11 @@ fn run_ffmpeg(
     }
     if !out.success() {
         cleanup();
+        if has_disk_full(&out.stderr) {
+            return Err(ExportError::DiskFull {
+                dir: output.parent().unwrap_or(Path::new("")).to_path_buf(),
+            });
+        }
         return Err(ExportError::Ffmpeg(summarize_ffmpeg_error(&out.stderr)));
     }
     if !part.is_file() {
