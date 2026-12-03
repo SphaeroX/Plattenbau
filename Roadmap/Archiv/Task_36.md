@@ -63,4 +63,8 @@ unsichere Zuordnungen sind klar markiert statt still falsch.
 
 ## Erkenntnisse für Folge-Agenten
 
-(wird beim Abschluss ergänzt)
+- Der gierige Algorithmus ist ersetzt; Kettenregeln: `align` (Laufzeiten bekannt) bzw. `sequential` (keine Liste/keine Laufzeiten). Chapter-Split bei Mehrfachfolgen unverändert in `push_multi`.
+- Kosten in relativer Abweichung: Ein Ausreißer bis ~45 % bleibt Episode (Extra kostet 0,5); eine fehlende Episode wird nur übersprungen, wenn der Titel dadurch klar besser passt (> 0,4 Abweichung). Bei gleich langen Episoden kann ein Bonus in Episodenlänge grundsätzlich nicht erkannt werden – dann entscheidet der Nutzer.
+- Die Startepisode aus `estimate_start_episode` ist nur nach vorn weich (Episoden überspringen); früher beginnen geht nicht.
+- „Kapitelgrenzen passen“ beim Play-all wurde nicht umgesetzt: Summe von ≥ 3 Titeln reicht in den Testfällen; bei Fehlerkennung zuerst hier nachschärfen.
+- Manuelles Prüfprotokoll steht aus (kein Laufwerk am Entwicklungsrechner), in README unter Auffälligkeiten vermerkt.

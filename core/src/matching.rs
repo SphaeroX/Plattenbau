@@ -171,9 +171,48 @@ fn unreadable_item(u: &UnreadableTitle) -> PlanItem {
     }
 }
 
+/// Cost of declaring a title in episode length an extra (relative deviation units).
+/// Above the deviation of a long cut (~30 %), so an outlier stays an episode.
+const SKIP_TITLE_COST: f64 = 0.5;
+/// Cost of an episode missing from the disc before or between its titles.
+/// Episodes after the last title are free: the disc simply ends there.
+const SKIP_EPISODE_COST: f64 = 0.4;
+/// Small extra cost for one title holding several episodes, so a single
+/// episode wins when both fit.
+const MULTI_COST: f64 = 0.05;
+/// Confidence of a title placed after skipped episodes: the gap is a guess.
+const AFTER_GAP_CONFIDENCE: f64 = 0.6;
+
+/// One entry of the disc in title order.
+enum Token<'a> {
+    /// Selected title that may become an episode.
+    Title(&'a Title),
+    /// Selected title that is clearly no episode (too short, or "play all").
+    Fixed(&'a Title, Assignment),
+    /// Unreadable title between selected titles: keeps one episode slot.
+    Slot(&'a UnreadableTitle),
+    /// Unreadable title before the first or after the last selected title.
+    Unread(&'a UnreadableTitle),
+}
+
+#[derive(Clone, Copy)]
+enum Step {
+    /// Episode `j` skipped (missing on the disc).
+    SkipEpisode,
+    /// Token handled without consuming episodes (extra, fixed, unread).
+    Pass,
+    /// Token took `k` episodes starting at the previous `j`.
+    Take(usize),
+}
+
 /// Like [`propose_series`]; unreadable titles appear in the plan (title order) and,
 /// when they lie between two selected titles, keep one episode slot free so the
 /// numbering of the following titles stays right.
+///
+/// With episode runtimes the titles are aligned to the episodes by dynamic
+/// programming (monotone; steps: one title = one episode, one title = 2–4
+/// episodes, title is an extra, episode is missing) instead of greedily, so one
+/// bonus title or one missing episode does not shift the rest of the disc.
 pub fn propose_series_with_unreadable(
     titles: &[Title],
     unreadable: &[UnreadableTitle],
@@ -184,191 +223,364 @@ pub fn propose_series_with_unreadable(
 ) -> MatchPlan {
     let mut eps: Vec<&Episode> = episodes.iter().filter(|e| e.season == season).collect();
     eps.sort_by_key(|e| e.number);
-    let known: Vec<f64> = eps
-        .iter()
-        .filter_map(|e| e.runtime_mins)
-        .map(|m| m as f64 * 60.0)
-        .collect();
     let median = {
-        let mut k = known.clone();
+        let mut k: Vec<f64> = eps
+            .iter()
+            .filter_map(|e| e.runtime_mins)
+            .map(|m| m as f64 * 60.0)
+            .collect();
         k.sort_by(f64::total_cmp);
         k.get(k.len() / 2).copied()
     };
-    let runtime = |e: &Episode| e.runtime_mins.map(|m| m as f64 * 60.0).or(median);
-
-    let mut cursor = eps
+    let cursor = eps
         .iter()
         .position(|e| e.number >= start_episode)
         .unwrap_or(eps.len());
-    let mut items = Vec::new();
-    let mut extra_no = 0;
-    // No episode list at all (named by hand): number sequentially from the start episode.
-    let mut next_manual = start_episode.max(1);
 
     let selected: Vec<&Title> = titles.iter().filter(|t| t.selected).collect();
+    let tokens = tokenize(&selected, unreadable, median, rules);
+
+    match median {
+        Some(typical) if !eps.is_empty() => {
+            let runtime = |e: &Episode| e.runtime_mins.map(|m| m as f64 * 60.0).unwrap_or(typical);
+            align(&tokens, &eps[cursor..], season, rules, &runtime)
+        }
+        _ => sequential(
+            &tokens,
+            &eps[cursor.min(eps.len())..],
+            season,
+            start_episode,
+        ),
+    }
+}
+
+/// Merge selected and unreadable titles in title order and classify them.
+fn tokenize<'a>(
+    selected: &[&'a Title],
+    unreadable: &'a [UnreadableTitle],
+    typical: Option<f64>,
+    rules: &MatchRules,
+) -> Vec<Token<'a>> {
     let first_sel = selected.iter().map(|t| t.number).min();
     let last_sel = selected.iter().map(|t| t.number).max();
-    let mut pending: Vec<&UnreadableTitle> = unreadable.iter().collect();
-    pending.sort_by_key(|u| u.number);
-    let mut pending = pending.into_iter().peekable();
+    let short = |t: &Title| typical.is_some_and(|rt| t.duration_secs < rt * rules.extra_ratio);
+    let candidates: Vec<f64> = selected
+        .iter()
+        .filter(|t| !short(t))
+        .map(|t| t.duration_secs)
+        .collect();
 
+    let mut tokens: Vec<(u32, Token)> = Vec::new();
+    let mut extra_no = 0;
     for t in selected.iter().copied() {
-        while let Some(u) = pending.next_if(|u| u.number < t.number) {
-            items.push(unreadable_item(u));
-            let inside =
-                first_sel.is_some_and(|f| u.number > f) && last_sel.is_some_and(|l| u.number < l);
+        let tok = if short(t) {
+            extra_no += 1;
+            Token::Fixed(t, extra(format!("Extra {extra_no}")))
+        } else if typical.is_some() && is_sum_of_parts(t.duration_secs, &candidates, 3) {
+            Token::Fixed(t, Assignment::Ignore)
+        } else {
+            Token::Title(t)
+        };
+        tokens.push((t.number, tok));
+    }
+    for u in unreadable {
+        let inside =
+            first_sel.is_some_and(|f| u.number > f) && last_sel.is_some_and(|l| u.number < l);
+        tokens.push((
+            u.number,
             if inside {
+                Token::Slot(u)
+            } else {
+                Token::Unread(u)
+            },
+        ));
+    }
+    tokens.sort_by_key(|(n, _)| *n);
+    tokens.into_iter().map(|(_, t)| t).collect()
+}
+
+fn plain_item(t: &Title, assignment: Assignment, confidence: f64, dev: Option<f64>) -> PlanItem {
+    PlanItem {
+        title_number: t.number,
+        part: None,
+        range: None,
+        duration_secs: t.duration_secs,
+        assignment,
+        confidence,
+        deviation_secs: dev,
+    }
+}
+
+/// No runtimes (or no episode list): titles take the episodes in order.
+fn sequential(tokens: &[Token], eps: &[&Episode], season: u32, start_episode: u32) -> MatchPlan {
+    let mut items = Vec::new();
+    let mut cursor = 0;
+    let mut next_manual = start_episode.max(1);
+    let mut extra_no = 0;
+    for tok in tokens {
+        match tok {
+            Token::Slot(u) => {
+                items.push(unreadable_item(u));
                 cursor += 1;
                 next_manual += 1;
             }
-        }
-        let dur = t.duration_secs;
-        if eps.is_empty() {
-            items.push(PlanItem {
-                title_number: t.number,
-                part: None,
-                range: None,
-                duration_secs: dur,
-                assignment: Assignment::Episodes {
-                    season,
-                    numbers: vec![next_manual],
-                },
-                confidence: 0.5,
-                deviation_secs: None,
-            });
-            next_manual += 1;
-            continue;
-        }
-        let Some(first) = eps.get(cursor) else {
-            extra_no += 1;
-            items.push(PlanItem {
-                title_number: t.number,
-                part: None,
-                range: None,
-                duration_secs: dur,
-                assignment: extra(format!("Extra {extra_no}")),
-                confidence: 0.2,
-                deviation_secs: None,
-            });
-            continue;
-        };
-
-        let Some(rt) = runtime(first) else {
-            // No runtimes at all: plain sequential mapping.
-            items.push(PlanItem {
-                title_number: t.number,
-                part: None,
-                range: None,
-                duration_secs: dur,
-                assignment: Assignment::Episodes {
-                    season,
-                    numbers: vec![first.number],
-                },
-                confidence: 0.5,
-                deviation_secs: None,
-            });
-            cursor += 1;
-            continue;
-        };
-
-        if dur < rt * rules.extra_ratio {
-            extra_no += 1;
-            items.push(PlanItem {
-                title_number: t.number,
-                part: None,
-                range: None,
-                duration_secs: dur,
-                assignment: extra(format!("Extra {extra_no}")),
-                confidence: 0.4,
-                deviation_secs: None,
-            });
-            continue;
-        }
-
-        // Several episodes in one title? Try k = 2..=4 consecutive episodes.
-        let single_dev = dur - rt;
-        let mut multi: Option<(usize, f64)> = None;
-        if single_dev > tolerance(rt, rules) {
-            for k in 2..=4usize {
-                let Some(group) = eps.get(cursor..cursor + k) else {
-                    break;
-                };
-                let sum: f64 = group.iter().filter_map(|e| runtime(e)).sum();
-                let dev = dur - sum;
-                if dev.abs() <= tolerance(sum, rules) {
-                    multi = Some((k, dev));
-                    break;
-                }
-            }
-        }
-
-        match multi {
-            Some((k, dev)) => {
-                let group = &eps[cursor..cursor + k];
-                let total: f64 = group.iter().filter_map(|e| runtime(e)).sum();
-                let scale = dur / total;
-                // Ideal split points scaled to the real title length, snapped to chapters.
-                let mut cuts = Vec::new();
-                let mut acc = 0.0;
-                for e in &group[..k - 1] {
-                    acc += runtime(e).unwrap_or(0.0) * scale;
-                    cuts.push(snap_to_chapter(t, acc, rules.chapter_snap_secs));
-                }
-                let conf = confidence(dev, tolerance(total, rules)).min(0.9);
-                if cuts.iter().all(Option::is_some) {
-                    let mut bounds: Vec<f64> = vec![0.0];
-                    bounds.extend(cuts.into_iter().flatten());
-                    bounds.push(dur);
-                    for (i, e) in group.iter().enumerate() {
-                        let (s, en) = (bounds[i], bounds[i + 1]);
-                        items.push(PlanItem {
-                            title_number: t.number,
-                            part: Some(i as u32 + 1),
-                            range: Some((s, en)),
-                            duration_secs: en - s,
-                            assignment: Assignment::Episodes {
-                                season,
-                                numbers: vec![e.number],
-                            },
-                            confidence: conf,
-                            deviation_secs: Some(dev),
-                        });
-                    }
-                } else {
-                    items.push(PlanItem {
-                        title_number: t.number,
-                        part: None,
-                        range: None,
-                        duration_secs: dur,
-                        assignment: Assignment::Episodes {
+            Token::Unread(u) => items.push(unreadable_item(u)),
+            Token::Fixed(t, _) | Token::Title(t) => {
+                let (assignment, conf) = if eps.is_empty() {
+                    next_manual += 1;
+                    (
+                        Assignment::Episodes {
                             season,
-                            numbers: group.iter().map(|e| e.number).collect(),
+                            numbers: vec![next_manual - 1],
                         },
-                        confidence: conf,
-                        deviation_secs: Some(dev),
-                    });
-                }
-                cursor += k;
-            }
-            None => {
-                items.push(PlanItem {
-                    title_number: t.number,
-                    part: None,
-                    range: None,
-                    duration_secs: dur,
-                    assignment: Assignment::Episodes {
-                        season,
-                        numbers: vec![first.number],
-                    },
-                    confidence: confidence(single_dev, tolerance(rt, rules)),
-                    deviation_secs: Some(single_dev),
-                });
-                cursor += 1;
+                        0.5,
+                    )
+                } else if let Some(e) = eps.get(cursor) {
+                    cursor += 1;
+                    (
+                        Assignment::Episodes {
+                            season,
+                            numbers: vec![e.number],
+                        },
+                        0.5,
+                    )
+                } else {
+                    extra_no += 1;
+                    (extra(format!("Extra {extra_no}")), 0.2)
+                };
+                items.push(plain_item(t, assignment, conf, None));
             }
         }
     }
-    items.extend(pending.map(unreadable_item));
     MatchPlan { items }
+}
+
+fn rel(dur: f64, expected: f64) -> f64 {
+    (dur - expected).abs() / expected.max(1.0)
+}
+
+/// Monotone alignment of tokens to episodes with minimal total cost.
+fn align(
+    tokens: &[Token],
+    eps: &[&Episode],
+    season: u32,
+    rules: &MatchRules,
+    runtime: &dyn Fn(&Episode) -> f64,
+) -> MatchPlan {
+    let (nt, ne) = (tokens.len(), eps.len());
+    let mut cost = vec![vec![f64::INFINITY; ne + 1]; nt + 1];
+    let mut from: Vec<Vec<Option<Step>>> = vec![vec![None; ne + 1]; nt + 1];
+    cost[0][0] = 0.0;
+    let relax = |cost: &mut Vec<Vec<f64>>,
+                 from: &mut Vec<Vec<Option<Step>>>,
+                 i: usize,
+                 j: usize,
+                 c: f64,
+                 s: Step| {
+        if c < cost[i][j] {
+            cost[i][j] = c;
+            from[i][j] = Some(s);
+        }
+    };
+    for i in 0..=nt {
+        for j in 0..=ne {
+            let here = cost[i][j];
+            if !here.is_finite() {
+                continue;
+            }
+            if j < ne && i < nt {
+                relax(
+                    &mut cost,
+                    &mut from,
+                    i,
+                    j + 1,
+                    here + SKIP_EPISODE_COST,
+                    Step::SkipEpisode,
+                );
+            }
+            let Some(tok) = tokens.get(i) else { continue };
+            match tok {
+                Token::Slot(_) if j < ne => {
+                    relax(&mut cost, &mut from, i + 1, j + 1, here, Step::Take(1))
+                }
+                Token::Slot(_) | Token::Unread(_) | Token::Fixed(..) => {
+                    relax(&mut cost, &mut from, i + 1, j, here, Step::Pass)
+                }
+                Token::Title(t) => {
+                    let dur = t.duration_secs;
+                    if j < ne {
+                        let c = here + rel(dur, runtime(eps[j]));
+                        relax(&mut cost, &mut from, i + 1, j + 1, c, Step::Take(1));
+                    }
+                    for k in 2..=4usize {
+                        if j + k > ne {
+                            break;
+                        }
+                        let sum: f64 = eps[j..j + k].iter().map(|e| runtime(e)).sum();
+                        let c = here + rel(dur, sum) + MULTI_COST;
+                        relax(&mut cost, &mut from, i + 1, j + k, c, Step::Take(k));
+                    }
+                    relax(
+                        &mut cost,
+                        &mut from,
+                        i + 1,
+                        j,
+                        here + SKIP_TITLE_COST,
+                        Step::Pass,
+                    );
+                }
+            }
+        }
+    }
+
+    // Walk back from the cheapest end state.
+    let mut j = (0..=ne)
+        .min_by(|a, b| cost[nt][*a].total_cmp(&cost[nt][*b]))
+        .unwrap_or(0);
+    let mut i = nt;
+    let mut path: Vec<(usize, usize, Step)> = Vec::new(); // (token, first episode, step)
+    while i > 0 || j > 0 {
+        let Some(step) = from[i][j] else { break };
+        match step {
+            Step::SkipEpisode => {
+                j -= 1;
+                path.push((usize::MAX, j, step));
+            }
+            Step::Pass => {
+                i -= 1;
+                path.push((i, j, step));
+            }
+            Step::Take(k) => {
+                i -= 1;
+                j -= k;
+                path.push((i, j, step));
+            }
+        }
+    }
+    path.reverse();
+
+    let mut items = Vec::new();
+    let mut extra_no = 0;
+    let mut after_gap = false;
+    for (ti, j, step) in path {
+        if matches!(step, Step::SkipEpisode) {
+            after_gap = true;
+            continue;
+        }
+        match (&tokens[ti], step) {
+            (Token::Slot(u) | Token::Unread(u), _) => items.push(unreadable_item(u)),
+            (Token::Fixed(t, a), _) => {
+                let a = match a {
+                    Assignment::Extra { .. } => {
+                        extra_no += 1;
+                        extra(format!("Extra {extra_no}"))
+                    }
+                    other => other.clone(),
+                };
+                items.push(plain_item(t, a, 0.4, None));
+            }
+            (Token::Title(t), Step::Pass) => {
+                extra_no += 1;
+                let conf = if j < eps.len() { 0.4 } else { 0.2 };
+                items.push(plain_item(
+                    t,
+                    extra(format!("Extra {extra_no}")),
+                    conf,
+                    None,
+                ));
+            }
+            (Token::Title(t), Step::Take(1)) => {
+                let rt = runtime(eps[j]);
+                let dev = t.duration_secs - rt;
+                let mut conf = confidence(dev, tolerance(rt, rules));
+                if after_gap {
+                    conf = conf.min(AFTER_GAP_CONFIDENCE);
+                }
+                items.push(plain_item(
+                    t,
+                    Assignment::Episodes {
+                        season,
+                        numbers: vec![eps[j].number],
+                    },
+                    conf,
+                    Some(dev),
+                ));
+                after_gap = false;
+            }
+            (Token::Title(t), Step::Take(k)) => {
+                push_multi(
+                    &mut items,
+                    t,
+                    &eps[j..j + k],
+                    season,
+                    rules,
+                    runtime,
+                    after_gap,
+                );
+                after_gap = false;
+            }
+            (Token::Title(_), Step::SkipEpisode) => unreachable!(),
+        }
+    }
+    MatchPlan { items }
+}
+
+/// One title holding several consecutive episodes: split at chapters when
+/// every ideal cut lies near one, otherwise one file for all of them.
+fn push_multi(
+    items: &mut Vec<PlanItem>,
+    t: &Title,
+    group: &[&Episode],
+    season: u32,
+    rules: &MatchRules,
+    runtime: &dyn Fn(&Episode) -> f64,
+    after_gap: bool,
+) {
+    let dur = t.duration_secs;
+    let total: f64 = group.iter().map(|e| runtime(e)).sum();
+    let dev = dur - total;
+    let scale = dur / total;
+    // Ideal split points scaled to the real title length, snapped to chapters.
+    let mut cuts = Vec::new();
+    let mut acc = 0.0;
+    for e in &group[..group.len() - 1] {
+        acc += runtime(e) * scale;
+        cuts.push(snap_to_chapter(t, acc, rules.chapter_snap_secs));
+    }
+    let mut conf = confidence(dev, tolerance(total, rules)).min(0.9);
+    if after_gap {
+        conf = conf.min(AFTER_GAP_CONFIDENCE);
+    }
+    if cuts.iter().all(Option::is_some) {
+        let mut bounds: Vec<f64> = vec![0.0];
+        bounds.extend(cuts.into_iter().flatten());
+        bounds.push(dur);
+        for (i, e) in group.iter().enumerate() {
+            let (s, en) = (bounds[i], bounds[i + 1]);
+            items.push(PlanItem {
+                title_number: t.number,
+                part: Some(i as u32 + 1),
+                range: Some((s, en)),
+                duration_secs: en - s,
+                assignment: Assignment::Episodes {
+                    season,
+                    numbers: vec![e.number],
+                },
+                confidence: conf,
+                deviation_secs: Some(dev),
+            });
+        }
+    } else {
+        items.push(plain_item(
+            t,
+            Assignment::Episodes {
+                season,
+                numbers: group.iter().map(|e| e.number).collect(),
+            },
+            conf,
+            Some(dev),
+        ));
+    }
 }
 
 /// Copy of `season` whose episode titles are replaced by the titles typed by the user
@@ -507,8 +719,14 @@ fn length_text(secs: f64) -> String {
 /// True when `d` is the length of at least two of `others` together
 /// (a "play all" title the analysis did not flag).
 fn is_sum_of(d: f64, others: &[f64]) -> bool {
+    is_sum_of_parts(d, others, 2)
+}
+
+/// True when `d` is the length of all shorter `others` together, and there
+/// are at least `min_parts` of them.
+fn is_sum_of_parts(d: f64, others: &[f64], min_parts: usize) -> bool {
     let parts: Vec<f64> = others.iter().copied().filter(|o| *o < d * 0.9).collect();
-    parts.len() >= 2 && {
+    parts.len() >= min_parts && {
         let sum: f64 = parts.iter().sum();
         (sum - d).abs() <= (d * 0.03).max(60.0)
     }

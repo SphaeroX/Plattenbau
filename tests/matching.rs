@@ -214,3 +214,125 @@ fn plan_serializes_for_the_ui() {
     assert_eq!(v["items"][0]["assignment"]["numbers"][0], 1);
     assert_eq!(v["items"][0]["titleNumber"], 1);
 }
+
+// --- Task_36: alignment instead of greedy matching ---
+
+/// Season 1 with one runtime (minutes) per episode.
+fn eps_rt(mins: &[u32]) -> Vec<Episode> {
+    let mut e = eps(mins.len() as u32, None);
+    for (ep, m) in e.iter_mut().zip(mins) {
+        ep.runtime_mins = Some(*m);
+    }
+    e
+}
+
+fn got(plan: &plattenbau_core::matching::MatchPlan) -> Vec<Vec<u32>> {
+    plan.items.iter().map(|i| numbers(&i.assignment)).collect()
+}
+
+#[test]
+fn unmarkierter_play_all_titel_wird_ignoriert_statt_mehrfachfolge() {
+    let titles = vec![
+        title(1, 2700.0),
+        title(2, 2690.0),
+        title(3, 10_800.0), // play all: the four episodes together
+        title(4, 2710.0),
+        title(5, 2700.0),
+    ];
+    let plan = propose_series(&titles, &eps(13, Some(45)), 1, 1, &MatchRules::default());
+    assert_eq!(got(&plan), vec![vec![1], vec![2], vec![], vec![3], vec![4]]);
+    assert!(matches!(plan.items[2].assignment, Assignment::Ignore));
+    assert!(plan.items[2].confidence < 0.7, "bitte prüfen");
+}
+
+#[test]
+fn bonus_in_episodenlaenge_verschiebt_nicht_die_restlichen_folgen() {
+    // Episodes 30, 60, 30 min; title 2 is a 31-minute bonus.
+    let titles = vec![
+        title(1, 1800.0),
+        title(2, 1860.0),
+        title(3, 3600.0),
+        title(4, 1790.0),
+    ];
+    let plan = propose_series(
+        &titles,
+        &eps_rt(&[30, 60, 30]),
+        1,
+        1,
+        &MatchRules::default(),
+    );
+    assert_eq!(got(&plan), vec![vec![1], vec![], vec![2], vec![3]]);
+    assert!(matches!(plan.items[1].assignment, Assignment::Extra { .. }));
+    assert!(plan.items[1].confidence < 0.7);
+}
+
+#[test]
+fn fehlende_erste_episode_wird_uebersprungen() {
+    // Episode 1 is a 90-minute pilot that is not on this disc.
+    let titles = vec![title(1, 2700.0), title(2, 2680.0), title(3, 2710.0)];
+    let plan = propose_series(
+        &titles,
+        &eps_rt(&[90, 45, 45, 45]),
+        1,
+        1,
+        &MatchRules::default(),
+    );
+    assert_eq!(got(&plan), vec![vec![2], vec![3], vec![4]]);
+}
+
+#[test]
+fn ein_ausreisser_verschiebt_nicht_die_folgenden_episoden() {
+    let titles = vec![
+        title(1, 2700.0),
+        title(2, 2700.0),
+        title(3, 3400.0), // extended cut
+        title(4, 2700.0),
+        title(5, 2700.0),
+    ];
+    let plan = propose_series(&titles, &eps(13, Some(45)), 1, 1, &MatchRules::default());
+    assert_eq!(
+        got(&plan),
+        vec![vec![1], vec![2], vec![3], vec![4], vec![5]]
+    );
+    assert!(plan.items[2].confidence < 0.7);
+    assert!(plan.items[0].confidence >= 0.7);
+}
+
+#[test]
+fn episoden_mit_unterschiedlicher_laufzeit() {
+    // 22-minute episodes with a 44-minute special in the middle.
+    let titles = vec![
+        title(1, 1320.0),
+        title(2, 2650.0),
+        title(3, 1310.0),
+        title(4, 1330.0),
+    ];
+    let plan = propose_series(
+        &titles,
+        &eps_rt(&[22, 44, 22, 22]),
+        1,
+        1,
+        &MatchRules::default(),
+    );
+    assert_eq!(got(&plan), vec![vec![1], vec![2], vec![3], vec![4]]);
+    assert!(plan.items.iter().all(|i| i.confidence >= 0.7));
+}
+
+#[test]
+fn doppelfolge_neben_zwei_einzelfolgen_bleibt_doppelfolge() {
+    // Sum of the neighbours is also ~5400 s: not a play-all title (only two parts).
+    let titles = vec![title(1, 2700.0), title(2, 5400.0), title(3, 2650.0)];
+    let plan = propose_series(&titles, &eps(13, Some(45)), 1, 1, &MatchRules::default());
+    assert_eq!(got(&plan), vec![vec![1], vec![2, 3], vec![4]]);
+}
+
+#[test]
+fn alles_passt_bleibt_sicher() {
+    let titles: Vec<Title> = (1..=6).map(|n| title(n, 2690.0 + n as f64)).collect();
+    let plan = propose_series(&titles, &eps(13, Some(45)), 1, 7, &MatchRules::default());
+    assert_eq!(
+        got(&plan),
+        vec![vec![7], vec![8], vec![9], vec![10], vec![11], vec![12]]
+    );
+    assert!(plan.items.iter().all(|i| i.confidence >= 0.9));
+}

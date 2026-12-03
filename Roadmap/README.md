@@ -19,7 +19,7 @@ Plattenbau ist ein Windows-Desktopprogramm (Rust + Tauri), mit dem eine private 
 
 ## Aktueller Status
 
-Stand: 2026-12-02 - **Phase 1 (DVD) abgeschlossen**: alle 19 Tasks erledigt (Nachträge: Task_17 CSS-Entschlüsselung, Task_18 nicht lesbare Titel & manuelle Benennung, Task_19 deutsche Titel über Wikidata). **Phase 2 (Blu-ray/UHD)** ist als Task_20-31 angelegt; Task_20 (Erkennung und Fähigkeitsstatus), Task_21 (Playlists lesen), Task_22 (Schlüsselbibliotheken, KEYDB-Abruf), Task_23 (AACS entschlüsseln), Task_24 (BD+), Task_25 (Verschleierung auflösen), Task_26 (Blu-ray-Oberfläche), Task_27 (DVD-Strukturschutz), Task_28 (Prüfmatrix, Diagnose, Kurzhinweis) und Task_29 (MakeMKV als optionales Backend) sowie Task_30 (UHD, experimentell) und Task_31 (Hintergrund-Entschlüsseler) sind erledigt. **Phase 3 (Rettungsmodus für verkratzte Discs)**: Task_32-34 erledigt (Task_34 auf Wunsch des Nutzers vor der Prüfung mit echter verkratzter Disc umgesetzt, Version 0.5.0). **Phase 4 (Bedienkomfort, Nutzernotizen vom 2026-12-03)**: Task_35-40 – Serie/Film erkennen (erledigt), bessere Episodenzuordnung, Knöpfe auf „Neue Disc“, Titelauswahl mit Filtern, Warteschlange aufräumen, Status in der Seitenleiste. Grundlage ist die Recherche in [../docs/bluray.md](../docs/bluray.md). Offene manuelle Prüfungen siehe "Auffälligkeiten & Details".
+Stand: 2026-12-02 - **Phase 1 (DVD) abgeschlossen**: alle 19 Tasks erledigt (Nachträge: Task_17 CSS-Entschlüsselung, Task_18 nicht lesbare Titel & manuelle Benennung, Task_19 deutsche Titel über Wikidata). **Phase 2 (Blu-ray/UHD)** ist als Task_20-31 angelegt; Task_20 (Erkennung und Fähigkeitsstatus), Task_21 (Playlists lesen), Task_22 (Schlüsselbibliotheken, KEYDB-Abruf), Task_23 (AACS entschlüsseln), Task_24 (BD+), Task_25 (Verschleierung auflösen), Task_26 (Blu-ray-Oberfläche), Task_27 (DVD-Strukturschutz), Task_28 (Prüfmatrix, Diagnose, Kurzhinweis) und Task_29 (MakeMKV als optionales Backend) sowie Task_30 (UHD, experimentell) und Task_31 (Hintergrund-Entschlüsseler) sind erledigt. **Phase 3 (Rettungsmodus für verkratzte Discs)**: Task_32-34 erledigt (Task_34 auf Wunsch des Nutzers vor der Prüfung mit echter verkratzter Disc umgesetzt, Version 0.5.0). **Phase 4 (Bedienkomfort, Nutzernotizen vom 2026-12-03)**: Task_35-40 – Serie/Film erkennen (erledigt), bessere Episodenzuordnung (erledigt), Knöpfe auf „Neue Disc“, Titelauswahl mit Filtern, Warteschlange aufräumen, Status in der Seitenleiste. Grundlage ist die Recherche in [../docs/bluray.md](../docs/bluray.md). Offene manuelle Prüfungen siehe "Auffälligkeiten & Details".
 
 | Task | Titel | Status |
 |---|---|---|
@@ -58,7 +58,7 @@ Stand: 2026-12-02 - **Phase 1 (DVD) abgeschlossen**: alle 19 Tasks erledigt (Nac
 | 33 | Rettungsexport mit Segment-Neustart (Rettungsmodus 2) | erledigt |
 | 34 | Sektorgenaue Rettung (Rettungsmodus 3) | erledigt |
 | 35 | Serie oder Film erkennen | erledigt |
-| 36 | Bessere automatische Episodenzuordnung | offen |
+| 36 | Bessere automatische Episodenzuordnung | erledigt |
 | 37 | „Neue Disc“: Hauptweg hervorheben, Direktexport benennen | offen |
 | 38 | Titelauswahl: Alle/Keine und Filter | offen |
 | 39 | Warteschlange: Neueste oben, Fertige einklappen, Aufräumen | offen |
@@ -263,6 +263,11 @@ Globale Informationen, Architekturentscheidungen und Wissen, das für das gesamt
 - Frontend `src/lib/mediaKind.ts` (`CONFIDENT_KIND`, `sortHits`, `kindMismatch`); `Match.svelte` fragt bei Widerspruch nach statt still zu übernehmen.
 - Tests: `tests/media_kind.rs` (10), `tests/ui/mediaKind.test.ts` (2), `tests/ui/MatchKind.test.ts` (4).
 
+**Umsetzung Task_36 (Episodenzuordnung als Alignment):**
+- `propose_series_with_unreadable` zerlegt die Disc in Tokens (Titel, feste Extras/Play all, unlesbare Titel mit/ohne Episodenplatz) und richtet sie per DP an den Episoden aus (`align`); ohne Laufzeiten bleibt die reine Reihenfolge (`sequential`). Kostenkonstanten oben in `matching.rs` (`SKIP_TITLE_COST`, `SKIP_EPISODE_COST`, `MULTI_COST`) mit Begründung.
+- Titel nach übersprungenen Episoden: Konfidenz höchstens 0,6 („bitte prüfen“). Play-all braucht ≥ 3 Teile, damit eine Doppelfolge neben zwei Einzelfolgen Doppelfolge bleibt.
+- Tests: `tests/matching.rs` +7 (alle alten unverändert grün).
+
 ## Auffälligkeiten & Details
 
 - **Offen (manuell):** Installer auf frischem System (VM/zweiter Rechner) installieren und deinstallieren.
@@ -280,6 +285,7 @@ Globale Informationen, Architekturentscheidungen und Wissen, das für das gesamt
 - **Offen (manuell):** UHD-Handprotokoll (Task_30): LibreDrive-Laufwerk/Firmware/SDF, Bus-Encryption-Disc, Unit-Key-ISO, AACS-v82-Disc, HDR-Wiedergabe, Platzabbruch, Nicht-LibreDrive-Laufwerk; ohne Laufwerk nur vorbereitet.
 - **Offen (manuell):** Entschlüsseler-Handprotokoll (Task_31): Xreveal/Passkey starten, Disc ohne KEYDB, Hinweis und transparenter Export, Kapitel/Laufzeit prüfen, Prozess beenden; kein solches Programm auf dem Entwicklungsrechner.
 
+- **Offen (manuell):** Serie/Film-Erkennung und neue Episodenzuordnung (Task_35/36) mit echten Discs prüfen: Two and a Half Men S1 D1 (17 Titel) gegen die echte Episodenfolge, ein Spielfilm landet im Filmordner.
 - **Offen (manuell):** Sektorgenaue Rettung (Task_34) mit echter verkratzter DVD und Blu-ray: Stream-ID-Mapping gegen den echten `dvdvideo`-Demuxer, Fortsetzen nach Abbruch, Zeitlimit (Protokoll in `Archiv/Task_34.md`).
 
 Dinge, die global noch zu beachten sind: Besonderheiten, bekannte Einschränkungen, kleinere Details. Wird laufend ergänzt.
