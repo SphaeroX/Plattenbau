@@ -62,6 +62,8 @@ pub struct Settings {
     /// Decryption backend for Blu-rays.
     #[serde(default)]
     pub bluray_backend: crate::bluray::makemkv::Backend,
+    /// Per-episode `.nfo` and thumbnail next to the videos.
+    pub sidecars: crate::nfo::SidecarOptions,
 }
 
 fn yes() -> bool {
@@ -91,6 +93,7 @@ impl Default for Settings {
             bluray_allow_bdplus_risk: true,
             bluray_legal_ack: false,
             bluray_backend: crate::bluray::makemkv::Backend::Auto,
+            sidecars: crate::nfo::SidecarOptions::default(),
         }
     }
 }
@@ -120,6 +123,7 @@ impl std::fmt::Debug for Settings {
             .field("bluray_allow_bdplus_risk", &self.bluray_allow_bdplus_risk)
             .field("bluray_legal_ack", &self.bluray_legal_ack)
             .field("bluray_backend", &self.bluray_backend)
+            .field("sidecars", &self.sidecars)
             .finish()
     }
 }

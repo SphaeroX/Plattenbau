@@ -22,6 +22,27 @@ pub enum MetadataInput {
     },
 }
 
+/// Which per-episode files are written next to each video. The series folder
+/// files (`tvshow.nfo`, posters …) are always written: `tvshow.nfo` lets a
+/// later disc of the same show find its folder again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SidecarOptions {
+    /// `<video>.nfo` per episode.
+    pub episode_nfo: bool,
+    /// `<video>-thumb.jpg` per episode.
+    pub episode_thumbs: bool,
+}
+
+impl Default for SidecarOptions {
+    fn default() -> Self {
+        Self {
+            episode_nfo: true,
+            episode_thumbs: true,
+        }
+    }
+}
+
 /// One archived video file and what it contains.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ArchiveItem {
@@ -268,6 +289,25 @@ pub fn write_archive_metadata(
     input: &MetadataInput,
     items: &[ArchiveItem],
 ) -> Vec<String> {
+    write_archive_metadata_with(
+        http,
+        runner,
+        ffmpeg,
+        input,
+        items,
+        &SidecarOptions::default(),
+    )
+}
+
+/// Like [`write_archive_metadata`], leaving out the per-episode files `opts` switches off.
+pub fn write_archive_metadata_with(
+    http: &HttpClient,
+    runner: &dyn ProcessRunner,
+    ffmpeg: &Path,
+    input: &MetadataInput,
+    items: &[ArchiveItem],
+    opts: &SidecarOptions,
+) -> Vec<String> {
     let mut w = Vec::new();
     match input {
         MetadataInput::Series { series, season } => {
@@ -328,11 +368,16 @@ pub fn write_archive_metadata(
                             })
                     })
                     .collect();
-                write_text(
-                    &sibling(&item.video, ".nfo"),
-                    &episode_nfo(&series.title, &eps),
-                    &mut w,
-                );
+                if opts.episode_nfo {
+                    write_text(
+                        &sibling(&item.video, ".nfo"),
+                        &episode_nfo(&series.title, &eps),
+                        &mut w,
+                    );
+                }
+                if !opts.episode_thumbs {
+                    continue;
+                }
                 let thumb = sibling(&item.video, "-thumb.jpg");
                 let got = eps
                     .first()

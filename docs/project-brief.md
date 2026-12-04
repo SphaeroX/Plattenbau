@@ -13,7 +13,7 @@ Plattenbau archiviert eine private DVD- **und Blu-ray-Sammlung** (Serien wie Doc
 - Titelanalyse: Laufzeit, Kapitel, Ton- und Untertitelspuren; unwichtige Titel markieren.
 - Metadaten kostenlos aus TMDB (Deutsch, Fallback Englisch), TVmaze und Fanart.tv; ohne TMDB-Schlüssel kommen deutsche (bzw. eingestellte) Titel von Wikidata.
 - Episodenzuordnung als Vorschlag, vom Nutzer bestätigt oder korrigiert; Mehrfachfolgen und Extras.
-- Benennung nach Jellyfin-Schema (`Serie (Jahr) - S01E01 - Titel`), `.nfo`-Dateien, Poster, Fanart, Thumbs.
+- Benennung nach Jellyfin-Schema (`Serie (Jahr) - S01E01 - Titel`), `.nfo`-Dateien, Poster, Fanart, Thumbs (`.nfo` und Vorschaubild je Episode in den Einstellungen abschaltbar).
 - Ausgabe: MKV verlustfrei, H.265/H.264 in MKV/MP4 mit Qualitätsstufen, Hardware-Encoder mit CPU-Fallback.
 - Sprachfilter für Spuren (Standard Deutsch + Englisch).
 - Warteschlange mit Fortschritt, Pause und Fortsetzen; Archiv-Sicherheit (Speicherplatz, Temp-Datei, Prüfsummen).

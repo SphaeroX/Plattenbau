@@ -200,3 +200,27 @@ fn drive_letter_is_derived_from_the_title_input() {
         "a VIDEO_TS folder is not a drive"
     );
 }
+
+#[test]
+fn episode_sidecars_default_on_and_survive_a_roundtrip() {
+    let mut s = Settings::default();
+    assert!(s.sidecars.episode_nfo && s.sidecars.episode_thumbs);
+    s.sidecars.episode_nfo = false;
+    s.sidecars.episode_thumbs = false;
+    let d = common::scratch_dir("settings-sidecars");
+    let p = d.join("settings.json");
+    s.save(&p).unwrap();
+    let loaded = Settings::load(&p).unwrap();
+    assert!(!loaded.sidecars.episode_nfo && !loaded.sidecars.episode_thumbs);
+
+    std::fs::write(&p, r#"{"targetDir":"F:\\Archiv"}"#).unwrap();
+    let old = Settings::load(&p).unwrap();
+    assert!(old.sidecars.episode_nfo && old.sidecars.episode_thumbs);
+}
+
+#[test]
+fn queued_jobs_without_sidecar_options_write_everything() {
+    let json = r#"{"series":null,"season":null,"movie":null}"#;
+    let m: plattenbau_core::queue::JobMetadata = serde_json::from_str(json).unwrap();
+    assert!(m.sidecars.episode_nfo && m.sidecars.episode_thumbs);
+}

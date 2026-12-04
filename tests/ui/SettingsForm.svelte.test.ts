@@ -111,3 +111,18 @@ describe("Jahr im Ordnernamen", () => {
     expect(p.settings.naming.folderYear).toBe(false);
   });
 });
+
+describe("Zusatzdateien je Episode", () => {
+  it("sind ohne Eintrag eingeschaltet und lassen sich einzeln abschalten", async () => {
+    const p = props(settings());
+    render(SettingsForm, p);
+    const nfo = screen.getByLabelText(/Infodatei \(\.nfo\) je Episode/) as HTMLInputElement;
+    const thumb = screen.getByLabelText(/Vorschaubild \(\.jpg\) je Episode/) as HTMLInputElement;
+    expect(nfo.checked).toBe(true);
+    expect(thumb.checked).toBe(true);
+    await fireEvent.click(thumb);
+    expect(p.settings.sidecars).toEqual({ episodeNfo: true, episodeThumbs: false });
+    await fireEvent.click(nfo);
+    expect(p.settings.sidecars).toEqual({ episodeNfo: false, episodeThumbs: false });
+  });
+});

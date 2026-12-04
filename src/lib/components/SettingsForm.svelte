@@ -1,7 +1,7 @@
 <script lang="ts">
   import { previewName, templateError } from "../naming";
   import { DEFAULT_PROFILE, QUALITIES } from "../profiles";
-  import type { Settings } from "../types";
+  import type { Settings, SidecarOptions } from "../types";
 
   let {
     settings = $bindable(),
@@ -29,6 +29,13 @@
       .split(/[,\s]+/)
       .map((x) => x.trim().toLowerCase())
       .filter(Boolean);
+
+  let sidecars = $derived<SidecarOptions>(
+    settings.sidecars ?? { episodeNfo: true, episodeThumbs: true },
+  );
+  function setSidecar(key: keyof SidecarOptions, on: boolean) {
+    settings.sidecars = { ...sidecars, [key]: on };
+  }
 
   let formatValue = $derived(
     settings.defaultProfile === null
@@ -214,6 +221,24 @@
   <label class="check">
     <input type="checkbox" bind:checked={settings.autoEject} /> Disc nach dem Einlesen auswerfen
   </label>
+  <label class="check">
+    <input
+      type="checkbox"
+      checked={sidecars.episodeNfo}
+      onchange={(e) => setSidecar("episodeNfo", e.currentTarget.checked)}
+    /> Infodatei (.nfo) je Episode schreiben
+  </label>
+  <label class="check">
+    <input
+      type="checkbox"
+      checked={sidecars.episodeThumbs}
+      onchange={(e) => setSidecar("episodeThumbs", e.currentTarget.checked)}
+    /> Vorschaubild (.jpg) je Episode schreiben
+  </label>
+  <p class="muted">
+    Jellyfin holt Titel und Bilder auch selbst. Ordnerbilder und <code>tvshow.nfo</code> im Serienordner
+    bleiben immer erhalten.
+  </p>
 </section>
 
 <section class="card" aria-label="Erweitert">

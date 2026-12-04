@@ -397,6 +397,14 @@ export interface Settings {
   /** One-time "own discs, legal copies" hint acknowledged. */
   blurayLegalAck: boolean;
   blurayBackend: BlurayBackend;
+  /** Per-episode files next to the videos; missing = both on. */
+  sidecars?: SidecarOptions;
+}
+
+/** Mirrors `plattenbau_core::nfo::SidecarOptions`. */
+export interface SidecarOptions {
+  episodeNfo: boolean;
+  episodeThumbs: boolean;
 }
 
 export type BlurayBackend = "auto" | "libbluray" | "makemkv";

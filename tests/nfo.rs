@@ -5,8 +5,8 @@ use plattenbau_core::metadata::{
     Episode, ExternalIds, HttpClient, HttpConfig, ImageKind, ImageRef, Movie, Season, Series,
 };
 use plattenbau_core::nfo::{
-    ArchiveItem, MetadataInput, episode_nfo, movie_nfo, tvshow_nfo, write_archive_metadata,
-    xml_escape,
+    ArchiveItem, MetadataInput, SidecarOptions, episode_nfo, movie_nfo, tvshow_nfo,
+    write_archive_metadata, write_archive_metadata_with, xml_escape,
 };
 use plattenbau_core::process::SystemRunner;
 
@@ -280,4 +280,113 @@ fn failed_downloads_only_warn() {
         root.join("Serien/Doctor Who (2005)/tvshow.nfo").is_file(),
         "NFO is still written"
     );
+}
+
+#[test]
+fn episode_nfo_and_thumbnail_can_be_switched_off() {
+    let server = TestServer::start(|r| {
+        if r.path.starts_with("/img/") {
+            Response::json(200, format!("BYTES:{}", r.path))
+        } else {
+            Response::not_found()
+        }
+    });
+    let base = server.base.clone();
+    let root = common::scratch_dir("archive-meta-sidecars-off");
+    let show_dir = root.join("Serien/Doctor Who (2005)");
+    let season_dir = show_dir.join("Season 01");
+    std::fs::create_dir_all(&season_dir).unwrap();
+    let video = season_dir.join("Doctor Who (2005) - S01E01 - Rose.mkv");
+    std::fs::write(&video, b"not a video").unwrap();
+    let http = HttpClient::new(HttpConfig {
+        min_interval: std::time::Duration::ZERO,
+        ..Default::default()
+    });
+    let input = MetadataInput::Series {
+        series: series(&base),
+        season: Some(Season {
+            number: 1,
+            name: "Staffel 1".into(),
+            overview: String::new(),
+            poster: None,
+            episodes: vec![ep(1, "Rose", Some(img(&base, "e1.jpg", ImageKind::Still)))],
+        }),
+    };
+    let items = vec![ArchiveItem {
+        video,
+        season: 1,
+        episodes: vec![1],
+    }];
+    let off = SidecarOptions {
+        episode_nfo: false,
+        episode_thumbs: false,
+    };
+    let warnings = write_archive_metadata_with(
+        &http,
+        &SystemRunner,
+        &common::ffmpeg_paths().ffmpeg,
+        &input,
+        &items,
+        &off,
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let names: Vec<String> = std::fs::read_dir(&season_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, vec!["Doctor Who (2005) - S01E01 - Rose.mkv"]);
+    // The series folder keeps its NFO: it identifies the folder for later discs.
+    assert!(show_dir.join("tvshow.nfo").is_file());
+    assert!(show_dir.join("poster.jpg").is_file());
+    assert!(
+        !server.requests().iter().any(|r| r.path.ends_with("e1.jpg")),
+        "no still downloaded"
+    );
+}
+
+#[test]
+fn only_the_thumbnail_switched_off_keeps_the_episode_nfo() {
+    let server = TestServer::start(|_| Response::not_found());
+    let root = common::scratch_dir("archive-meta-thumb-off");
+    let dir = root.join("Serien/Doctor Who (2005)/Season 01");
+    std::fs::create_dir_all(&dir).unwrap();
+    let video = dir.join("x.mkv");
+    std::fs::write(&video, b"not a video").unwrap();
+    let http = HttpClient::new(HttpConfig {
+        min_interval: std::time::Duration::ZERO,
+        ..Default::default()
+    });
+    let input = MetadataInput::Series {
+        series: series(&server.base),
+        season: None,
+    };
+    let items = vec![ArchiveItem {
+        video,
+        season: 1,
+        episodes: vec![1],
+    }];
+    let opts = SidecarOptions {
+        episode_nfo: true,
+        episode_thumbs: false,
+    };
+    let warnings = write_archive_metadata_with(
+        &http,
+        &SystemRunner,
+        &common::ffmpeg_paths().ffmpeg,
+        &input,
+        &items,
+        &opts,
+    );
+    assert!(dir.join("x.nfo").is_file());
+    assert!(!dir.join("x-thumb.jpg").exists());
+    assert!(
+        !warnings.iter().any(|w| w.contains("Vorschaubild")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn sidecars_are_written_by_default() {
+    let d = SidecarOptions::default();
+    assert!(d.episode_nfo && d.episode_thumbs);
 }

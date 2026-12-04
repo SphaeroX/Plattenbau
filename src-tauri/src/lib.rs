@@ -571,7 +571,9 @@ async fn export_plan(
 ) -> Result<ExportResult, String> {
     archive::require_target_root(Path::new(&request.target_dir)).map_err(|e| e.to_string())?;
     let paths = ffmpeg_paths()?;
-    let naming = meta.load_settings()?.naming;
+    let settings = meta.load_settings()?;
+    let naming = settings.naming;
+    let sidecars = settings.sidecars;
     let http = meta.http();
     let hw = if request.profile.is_some() {
         hw_encoders(&state, &paths.ffmpeg)
@@ -642,8 +644,14 @@ async fn export_plan(
                 .into_iter()
                 .filter(|i| i.video.is_file())
                 .collect();
-            result.warnings =
-                nfo::write_archive_metadata(&http, &SystemRunner, &paths.ffmpeg, &input, &done);
+            result.warnings = nfo::write_archive_metadata_with(
+                &http,
+                &SystemRunner,
+                &paths.ffmpeg,
+                &input,
+                &done,
+                &sidecars,
+            );
         }
         Ok(result)
     })
@@ -668,7 +676,8 @@ fn queue_add(
     queue_state: State<'_, queue_cmds::QueueState>,
     request: QueueAddRequest,
 ) -> Result<u64, String> {
-    let naming = meta.load_settings()?.naming;
+    let settings = meta.load_settings()?;
+    let naming = settings.naming;
     let r = request.export;
     archive::require_target_root(Path::new(&r.target_dir)).map_err(|e| e.to_string())?;
     let targets = plan_targets(
@@ -737,6 +746,7 @@ fn queue_add(
             .season
             .map(|s| matching::season_with_custom_titles(&r.plan, &s)),
         movie: r.movie,
+        sidecars: settings.sidecars,
     };
     let id = queue_cmds::add_job(
         |id| {

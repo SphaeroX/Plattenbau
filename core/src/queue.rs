@@ -86,6 +86,9 @@ pub struct JobMetadata {
     pub series: Option<Series>,
     pub season: Option<Season>,
     pub movie: Option<Movie>,
+    /// Per-episode files, as set when the job was queued.
+    #[serde(default)]
+    pub sidecars: crate::nfo::SidecarOptions,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1083,12 +1086,13 @@ impl JobExecutor for FfmpegExecutor {
                         })
                     })
                     .collect();
-                warnings = crate::nfo::write_archive_metadata(
+                warnings = crate::nfo::write_archive_metadata_with(
                     http,
                     self.runner.as_ref(),
                     &self.ffmpeg,
                     &input,
                     &items,
+                    &meta.sidecars,
                 );
             }
         }
