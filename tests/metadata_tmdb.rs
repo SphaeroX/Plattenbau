@@ -241,3 +241,30 @@ fn v4_tokens_are_sent_as_bearer_and_v3_keys_as_parameter() {
     );
     assert!(bearer.param("api_key").is_none());
 }
+
+#[test]
+fn platzhaltertitel_kommen_aus_der_ersatzsprache_und_werden_gemeldet() {
+    let s = tmdb_server();
+    let (season, fallback) = provider(&s, "k").localized_season("57243", 1).unwrap();
+    let titles: Vec<&str> = season.episodes.iter().map(|e| e.title.as_str()).collect();
+    // „Episode 3“ ist TMDBs Platzhalter für eine fehlende Übersetzung.
+    assert_eq!(titles, ["Rose", "The End of the World", "The Unquiet Dead"]);
+    assert_eq!(fallback, [2, 3]);
+}
+
+#[test]
+fn platzhalter_werden_in_mehreren_sprachen_erkannt() {
+    use plattenbau_core::metadata::is_placeholder_title;
+    for t in [
+        "Episode 3",
+        "Folge 12",
+        "Épisode 4",
+        "Episodio 7",
+        "episode 1",
+    ] {
+        assert!(is_placeholder_title(t), "{t}");
+    }
+    for t in ["Rose", "Episode", "Folge 3: Der Anfang", "3", "Episode III"] {
+        assert!(!is_placeholder_title(t), "{t}");
+    }
+}

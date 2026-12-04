@@ -128,14 +128,14 @@ export function searchMedia(
 export function seriesDetails(
   provider: string,
   id: string,
-): Promise<{ series: Series; warnings: string[] }> {
+): Promise<{ series: Series; warnings: string[]; titleFallback?: boolean }> {
   return invoke("series_details", { provider, id });
 }
 
 export function seasonDetails(
   series: Series,
   number: number,
-): Promise<{ season: Season; warnings: string[] }> {
+): Promise<{ season: Season; warnings: string[]; fallbackTitles?: number[] }> {
   return invoke("season_details", { series, number });
 }
 

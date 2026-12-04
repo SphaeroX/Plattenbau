@@ -366,6 +366,8 @@ export interface MediaSelection {
   /** Series only. */
   season: number | null;
   disc: number | null;
+  /** Series title not in the preferred language (English TVmaze title). */
+  titleFallback?: boolean;
   series: Series | null;
   movie: Movie | null;
 }

@@ -168,6 +168,36 @@ pub trait MetadataProvider: Send + Sync {
     fn series(&self, id: &str) -> Result<Series, MetadataError>;
     fn season(&self, series_id: &str, number: u32) -> Result<Season, MetadataError>;
     fn movie(&self, id: &str) -> Result<Movie, MetadataError>;
+    /// Like [`season`](Self::season), plus the numbers of episodes whose title
+    /// is not in the preferred language (taken from the fallback language).
+    fn localized_season(
+        &self,
+        series_id: &str,
+        number: u32,
+    ) -> Result<(Season, Vec<u32>), MetadataError> {
+        Ok((self.season(series_id, number)?, Vec::new()))
+    }
+}
+
+/// A generic title a database shows when no translation exists
+/// (`Episode 3`, `Folge 12` …): as good as no title.
+pub fn is_placeholder_title(title: &str) -> bool {
+    const WORDS: [&str; 7] = [
+        "episode",
+        "folge",
+        "épisode",
+        "episodio",
+        "episódio",
+        "aflevering",
+        "odcinek",
+    ];
+    let mut parts = title.split_whitespace();
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(w), Some(n), None) => {
+            WORDS.contains(&w.to_lowercase().as_str()) && n.chars().all(|c| c.is_ascii_digit())
+        }
+        _ => false,
+    }
 }
 
 /// `2005-03-26` → 2005

@@ -9,7 +9,8 @@ use serde_json::Value;
 
 use super::{
     Episode, ExternalIds, HttpClient, ImageKind, ImageRef, MediaKind, MetadataError,
-    MetadataProvider, Movie, SearchHit, Season, SeasonSummary, Series, year_of,
+    MetadataProvider, Movie, SearchHit, Season, SeasonSummary, Series, is_placeholder_title,
+    year_of,
 };
 
 const DEFAULT_BASE: &str = "https://api.themoviedb.org/3";
@@ -230,12 +231,22 @@ impl MetadataProvider for TmdbProvider {
     }
 
     fn season(&self, series_id: &str, number: u32) -> Result<Season, MetadataError> {
+        Ok(self.localized_season(series_id, number)?.0)
+    }
+
+    fn localized_season(
+        &self,
+        series_id: &str,
+        number: u32,
+    ) -> Result<(Season, Vec<u32>), MetadataError> {
         let path = format!("/tv/{series_id}/season/{number}");
         let v = self.get(&path, &[("language", &self.language)])?;
         let eps = v["episodes"].as_array().cloned().unwrap_or_default();
+        // No translation: TMDB sends an empty name or a placeholder.
+        let name = |e: &Value| Some(text(&e["name"])).filter(|n| !is_placeholder_title(n));
         let needs_fallback = text(&v["overview"]).is_empty()
             || eps.iter().any(|e| {
-                text(&e["name"]).is_empty()
+                name(e).unwrap_or_default().is_empty()
                     || text(&e["overview"]).is_empty()
                     || e["runtime"].is_null()
             });
@@ -251,15 +262,27 @@ impl MetadataProvider for TmdbProvider {
                 .find(|e| e["episode_number"].as_u64() == Some(n))
                 .cloned()
         };
+        let mut fallback = Vec::new();
         let episodes = eps
             .iter()
             .map(|e| {
                 let n = e["episode_number"].as_u64().unwrap_or(0);
                 let f = fb_ep(n).unwrap_or(Value::Null);
+                let title = match name(e).filter(|t| !t.is_empty()) {
+                    Some(t) => t,
+                    None => match name(&f).filter(|t| !t.is_empty()) {
+                        Some(t) => {
+                            fallback.push(n as u32);
+                            t
+                        }
+                        // Better a placeholder than nothing.
+                        None => or_fallback(text(&e["name"]), || text(&f["name"])),
+                    },
+                };
                 Episode {
                     season: e["season_number"].as_u64().unwrap_or(number as u64) as u32,
                     number: n as u32,
-                    title: or_fallback(text(&e["name"]), || text(&f["name"])),
+                    title,
                     overview: or_fallback(text(&e["overview"]), || text(&f["overview"])),
                     air_date: opt_text(&e["air_date"]).or_else(|| opt_text(&f["air_date"])),
                     runtime_mins: e["runtime"]
@@ -272,7 +295,7 @@ impl MetadataProvider for TmdbProvider {
                 }
             })
             .collect();
-        Ok(Season {
+        let season = Season {
             number,
             name: or_fallback(text(&v["name"]), || {
                 fb.as_ref().map(|f| text(&f["name"])).unwrap_or_default()
@@ -284,7 +307,8 @@ impl MetadataProvider for TmdbProvider {
             }),
             poster: image(&v["poster_path"], ImageKind::SeasonPoster, "w185"),
             episodes,
-        })
+        };
+        Ok((season, fallback))
     }
 
     fn movie(&self, id: &str) -> Result<Movie, MetadataError> {

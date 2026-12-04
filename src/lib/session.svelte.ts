@@ -25,6 +25,8 @@ export const session = $state({
   selection: null as MediaSelection | null,
   /** Loaded season of the selected series (Task_08). */
   season: null as Season | null,
+  /** Episodes of `season` whose title is not in the preferred language. */
+  fallbackTitles: [] as number[],
   /** Confirmed title → episode plan (Task_08). */
   plan: null as MatchPlan | null,
   startEpisode: 1,
@@ -44,6 +46,7 @@ export function resetSource() {
   session.selection = null;
   session.mediaDir = "";
   session.season = null;
+  session.fallbackTitles = [];
   session.plan = null;
   session.startEpisode = 1;
   session.fromDrive = false;

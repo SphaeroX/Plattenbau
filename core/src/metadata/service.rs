@@ -22,6 +22,8 @@ pub struct SearchOutcome {
 pub struct SeriesOutcome {
     pub series: Series,
     pub warnings: Vec<String>,
+    /// The title is not in the preferred language (English TVmaze title).
+    pub title_fallback: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -29,6 +31,9 @@ pub struct SeriesOutcome {
 pub struct SeasonOutcome {
     pub season: Season,
     pub warnings: Vec<String>,
+    /// Episodes whose title is not in the preferred language (fallback language
+    /// or English TVmaze title without translation).
+    pub fallback_titles: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -127,7 +132,16 @@ impl MetadataService {
             }
         }
         self.add_series_art(&mut series, &mut warnings);
-        Ok(SeriesOutcome { series, warnings })
+        Ok(SeriesOutcome {
+            series,
+            warnings,
+            title_fallback: false,
+        })
+    }
+
+    /// TVmaze only speaks English.
+    fn prefers_english(&self) -> bool {
+        self.lang.is_empty() || self.lang.starts_with("en")
     }
 
     /// Series picked from a TVmaze search hit (fallback without TMDB).
@@ -138,15 +152,25 @@ impl MetadataService {
             .ok_or_else(|| MetadataError::NotFound("TVmaze".into()))?;
         let mut warnings = Vec::new();
         let mut series = t.series(id)?;
+        let mut title_fallback = !self.prefers_english();
         if let Some(l) = &self.localizer {
             match l.lookup(&series.ids) {
-                Ok(Some(loc)) => loc.apply_to_series(&mut series),
+                Ok(Some(loc)) => {
+                    if loc.title.as_ref().is_some_and(|t| !t.trim().is_empty()) {
+                        title_fallback = false;
+                    }
+                    loc.apply_to_series(&mut series)
+                }
                 Ok(None) => {}
                 Err(e) => warnings.push(format!("Wikidata: {e}")),
             }
         }
         self.add_series_art(&mut series, &mut warnings);
-        Ok(SeriesOutcome { series, warnings })
+        Ok(SeriesOutcome {
+            series,
+            warnings,
+            title_fallback,
+        })
     }
 
     fn needs_gap_fill(series: &Series, season: &Season) -> bool {
@@ -167,9 +191,13 @@ impl MetadataService {
             .ids
             .tmdb
             .as_ref()
-            .map(|id| self.primary.season(id, number));
+            .map(|id| self.primary.localized_season(id, number));
+        let mut fallback: Vec<u32> = Vec::new();
         let mut season = match primary {
-            Some(Ok(s)) => s,
+            Some(Ok((s, f))) => {
+                fallback = f;
+                s
+            }
             other => {
                 if let Some(Err(e)) = other {
                     warnings.push(format!("{}: {e}", self.primary.name()));
@@ -184,6 +212,7 @@ impl MetadataService {
             }
         };
         let gap = season.episodes.is_empty() || Self::needs_gap_fill(series, &season);
+        let mut tvmaze_titles: Vec<u32> = Vec::new();
         if let (Some(t), true) = (&self.tvmaze, gap) {
             // Retry the lookup if it was not possible when loading the series.
             let tvmaze_id = match series.ids.tvmaze.clone() {
@@ -204,6 +233,7 @@ impl MetadataService {
                                 if x.title.is_empty() && !e.title.is_empty() {
                                     x.title = e.title.clone();
                                     filled = true;
+                                    tvmaze_titles.push(x.number);
                                 }
                                 if x.overview.is_empty() && !e.overview.is_empty() {
                                     x.overview = e.overview.clone();
@@ -217,7 +247,12 @@ impl MetadataService {
                                     x.source = format!("{}+tvmaze", x.source);
                                 }
                             }
-                            None => season.episodes.push(e),
+                            None => {
+                                if !e.title.is_empty() {
+                                    tvmaze_titles.push(e.number);
+                                }
+                                season.episodes.push(e)
+                            }
                         }
                     }
                     season.episodes.sort_by_key(|e| e.number);
@@ -228,17 +263,28 @@ impl MetadataService {
         if season.episodes.is_empty() {
             return Err(MetadataError::NotFound(format!("Staffel {number}")));
         }
+        if !self.prefers_english() {
+            fallback.extend(&tvmaze_titles);
+        }
         let english = season.episodes.iter().any(|e| e.source.contains("tvmaze"));
         if let (Some(l), true) = (&self.localizer, english) {
             match l.lookup(&series.ids) {
                 Ok(Some(loc)) => {
+                    let translated = loc.localized_numbers(&season);
+                    fallback.retain(|n| !translated.contains(n));
                     loc.apply_to_season(&mut season);
                 }
                 Ok(None) => {}
                 Err(e) => warnings.push(format!("Wikidata: {e}")),
             }
         }
-        Ok(SeasonOutcome { season, warnings })
+        fallback.sort_unstable();
+        fallback.dedup();
+        Ok(SeasonOutcome {
+            season,
+            warnings,
+            fallback_titles: fallback,
+        })
     }
 
     pub fn movie(&self, id: &str) -> Result<MovieOutcome, MetadataError> {

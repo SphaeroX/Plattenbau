@@ -321,3 +321,24 @@ fn wikipedia_disambiguation_is_dropped_from_series_title() {
     let loc = localizer(&s, "de").lookup(&ids()).unwrap().unwrap();
     assert_eq!(loc.title.as_deref(), Some("Lost"));
 }
+
+#[test]
+fn uebersetzte_titel_gelten_nicht_als_ersatz() {
+    let s = server(Arc::new(AtomicBool::new(false)));
+    let svc = service(&s);
+    let out = svc.series_from_tvmaze("210").unwrap();
+    assert!(!out.title_fallback);
+    let season = svc.season(&out.series, 1).unwrap();
+    // „Rose“ heißt auf Deutsch genauso; nur Folge 4 fehlt bei Wikidata.
+    assert_eq!(season.fallback_titles, [4]);
+}
+
+#[test]
+fn ohne_wikidata_bleiben_englische_titel_markiert() {
+    let s = server(Arc::new(AtomicBool::new(true)));
+    let svc = service(&s);
+    let out = svc.series_from_tvmaze("210").unwrap();
+    assert!(out.title_fallback, "englischer TVmaze-Serientitel");
+    let season = svc.season(&out.series, 1).unwrap();
+    assert_eq!(season.fallback_titles, [1, 2, 3, 4]);
+}

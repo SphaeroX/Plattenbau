@@ -9,6 +9,7 @@
 - Frontend: Svelte + TypeScript, gebaut mit Vite; Node ≥ 26, Paketmanager npm.
 - Video: FFmpeg/ffprobe als externe Prozesse (Tauri-Sidecar, `externalBin`). Ziel: FFmpeg ≥ 7.1 mit `dvdvideo`-Demuxer (libdvdnav/libdvdread) und `bluray`-Protokoll (libbluray). CSS-Entschlüsselung über libdvdcss (statisch im Build bzw. `libdvdcss-2.dll` als Sidecar); Blu-ray über libaacs/libbdplus (LGPL, optionale DLLs) und eine externe KEYDB. Hintergrund und Stufenplan: `docs/bluray.md`.
 - Metadaten: TMDB (Hauptquelle), TVmaze (Fallback, ohne Key, nur Englisch), Wikidata (ohne Key: übersetzt englische TVmaze-Serien- und Episodentitel in die Metadatensprache, Zuordnung über den englischen Titel), Fanart.tv (optional). Kein kostenpflichtiger Dienst.
+- Titelsprache: zuerst die Metadatensprache (Einstellung „Sprache“), sonst die Ersatzsprache. TMDB-Platzhalter wie „Episode 3“/„Folge 3“ (`metadata::is_placeholder_title`) gelten als fehlender Titel. `MetadataProvider::localized_season` meldet Folgen mit Titel aus der Ersatzsprache; `SeasonOutcome.fallback_titles` sammelt sie samt unübersetzten TVmaze-Titeln (nicht, wenn Wikidata die Folge kennt), `SeriesOutcome.title_fallback` markiert einen englischen TVmaze-Serientitel. Die Zuordnung zeigt dazu einen kurzen Hinweis.
 - Datenhaltung: lokal im App-Datenordner (Einstellungen, Metadaten-Cache, Warteschlange); das Archiv selbst sind Dateien auf dem Ziel-Laufwerk.
 
 ## Architektur

@@ -105,6 +105,7 @@
         if (!session.season || session.season.number !== season) {
           const r = await seasonDetails($state.snapshot(sel.series), season);
           session.season = r.season;
+          session.fallbackTitles = r.fallbackTitles ?? [];
           warnings = [...warnings, ...r.warnings];
         }
         episodes = session.season?.episodes ?? [];
@@ -198,8 +199,10 @@
           disc,
           series: r.series,
           movie: null,
+          titleFallback: r.titleFallback ?? false,
         };
         session.season = null;
+        session.fallbackTitles = [];
         session.plan = null;
         await lookupMediaDir(
           { kind: "series", title: r.series.title, year: r.series.year },
@@ -221,6 +224,7 @@
           movie: r.movie,
         };
         session.season = null;
+        session.fallbackTitles = [];
         session.plan = null;
         await lookupMediaDir(
           { kind: "movie", title: r.movie.title, year: r.movie.year },
@@ -262,6 +266,7 @@
       movie: null,
     };
     session.season = null;
+    session.fallbackTitles = [];
     session.plan = null;
     session.mediaDir = "";
     mediaDirFound = false;
@@ -418,6 +423,17 @@
         {#if session.selection.provider === "manual"}
           · von Hand benannt (ohne Metadaten){/if}
       </p>
+      {#if session.selection.titleFallback}
+        <p class="hint">
+          Kein Serientitel in der bevorzugten Sprache gefunden – der englische Titel wird verwendet.
+        </p>
+      {/if}
+      {#if session.selection.kind === "series" && session.fallbackTitles.length > 0}
+        <p class="hint">
+          Folge {session.fallbackTitles.join(", ")}: kein Titel in der bevorzugten Sprache, Titel
+          aus der Ersatzsprache.
+        </p>
+      {/if}
       <div class="field grow">
         <label for="zielordner">Zielordner</label>
         <input
@@ -565,6 +581,11 @@
   .muted {
     margin: 0;
     color: var(--mu);
+  }
+  .hint {
+    margin: 0;
+    color: var(--mu);
+    font-size: 13px;
   }
   .ghost {
     min-height: 44px;

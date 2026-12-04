@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use super::{ExternalIds, HttpClient, MetadataError, Season, Series};
+use super::{Episode, ExternalIds, HttpClient, MetadataError, Season, Series};
 
 const DEFAULT_BASE: &str = "https://query.wikidata.org/sparql";
 const NAME: &str = "Wikidata";
@@ -60,25 +60,10 @@ impl LocalizedSeries {
     /// season/number wins, otherwise nothing changes. Entries without an English
     /// title are matched by season and number.
     pub fn apply_to_season(&self, season: &mut Season) -> usize {
-        let mut by_title: HashMap<String, Vec<&LocalizedEpisode>> = HashMap::new();
-        for e in self.episodes.iter().filter(|e| !e.title.trim().is_empty()) {
-            by_title.entry(normalize(&e.original)).or_default().push(e);
-        }
-        let at = |e: &&LocalizedEpisode, s: u32, n: u32| e.season == Some(s) && e.number == Some(n);
+        let index = self.by_title();
         let mut changed = 0;
         for ep in &mut season.episodes {
-            let key = normalize(&ep.title);
-            if key.is_empty() {
-                continue;
-            }
-            let found = match by_title.get(&key).map(Vec::as_slice) {
-                Some([one]) => Some(*one),
-                Some(many) => many.iter().find(|e| at(e, ep.season, ep.number)).copied(),
-                None => by_title
-                    .get("")
-                    .and_then(|c| c.iter().find(|e| at(e, ep.season, ep.number)).copied()),
-            };
-            if let Some(f) = found.filter(|f| f.title != ep.title) {
+            if let Some(f) = Self::find(&index, ep).filter(|f| f.title != ep.title) {
                 ep.title = f.title.clone();
                 if !ep.source.contains("wikidata") {
                     ep.source = format!("{}+wikidata", ep.source);
@@ -87,6 +72,43 @@ impl LocalizedSeries {
             }
         }
         changed
+    }
+
+    /// Numbers of the episodes Wikidata has a translation for (even one equal
+    /// to the English title), matched like [`apply_to_season`](Self::apply_to_season).
+    pub fn localized_numbers(&self, season: &Season) -> Vec<u32> {
+        let index = self.by_title();
+        season
+            .episodes
+            .iter()
+            .filter(|ep| Self::find(&index, ep).is_some())
+            .map(|ep| ep.number)
+            .collect()
+    }
+
+    fn by_title(&self) -> HashMap<String, Vec<&LocalizedEpisode>> {
+        let mut by_title: HashMap<String, Vec<&LocalizedEpisode>> = HashMap::new();
+        for e in self.episodes.iter().filter(|e| !e.title.trim().is_empty()) {
+            by_title.entry(normalize(&e.original)).or_default().push(e);
+        }
+        by_title
+    }
+
+    fn find<'a>(
+        by_title: &HashMap<String, Vec<&'a LocalizedEpisode>>,
+        ep: &Episode,
+    ) -> Option<&'a LocalizedEpisode> {
+        let at =
+            |e: &&&LocalizedEpisode| e.season == Some(ep.season) && e.number == Some(ep.number);
+        let key = normalize(&ep.title);
+        if key.is_empty() {
+            return None;
+        }
+        match by_title.get(&key).map(Vec::as_slice) {
+            Some([one]) => Some(*one),
+            Some(many) => many.iter().find(at).copied(),
+            None => by_title.get("").and_then(|c| c.iter().find(at).copied()),
+        }
     }
 }
 

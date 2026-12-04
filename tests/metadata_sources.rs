@@ -242,3 +242,31 @@ fn tvmaze_only_series_loads_seasons_without_tmdb_warning() {
     assert_eq!(out.season.episodes.len(), 4);
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
 }
+
+#[test]
+fn staffel_meldet_titel_aus_der_ersatzsprache() {
+    let s = server(true, Arc::new(AtomicBool::new(false)));
+    let svc = service(&s, "k", "f");
+    let series = svc.series("57243").unwrap();
+    assert!(
+        !series.title_fallback,
+        "TMDB liefert den deutschen Serientitel"
+    );
+    let out = svc.season(&series.series, 1).unwrap();
+    // 2 per TMDB-Ersatzsprache, 3 und 4 englisch von TVmaze.
+    assert_eq!(out.fallback_titles, [2, 3, 4]);
+}
+
+#[test]
+fn englisch_bevorzugt_meldet_keine_ersatztitel() {
+    let s = server(true, Arc::new(AtomicBool::new(false)));
+    let svc = MetadataService::new(
+        Box::new(tmdb(&s, "k").with_languages("en-US", "de-DE")),
+        Some(Box::new(tvmaze(&s))),
+        vec![],
+    )
+    .with_artwork_language("en");
+    let series = svc.series("57243").unwrap();
+    let out = svc.season(&series.series, 1).unwrap();
+    assert_eq!(out.fallback_titles, Vec::<u32>::new());
+}
