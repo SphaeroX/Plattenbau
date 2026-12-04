@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { activitySummary } from "../../src/lib/queue";
+import { activitySummary, overallPercent } from "../../src/lib/queue";
 import type { Job, Queue, Title } from "../../src/lib/types";
 
 const title = { number: 1, durationSecs: 60 } as unknown as Title;
@@ -67,5 +67,24 @@ describe("activitySummary", () => {
       ),
     );
     expect(s).toEqual({ label: "2 Aufträge in Arbeit", percent: 25, waiting: 2 });
+  });
+});
+
+describe("overallPercent", () => {
+  it("zählt nur Aufträge des laufenden Durchgangs", () => {
+    const queue = q(
+      job(1, "done", { earlierRound: true }),
+      job(2, "done", { earlierRound: true }),
+      job(3, "encoding", { encodeNext: 1 }),
+    );
+    expect(overallPercent(queue)).toBe(50);
+  });
+
+  it("ohne Angabe zählen alle Aufträge wie bisher", () => {
+    expect(overallPercent(q(job(1, "done"), job(2, "waiting")))).toBe(50);
+  });
+
+  it("nichts im Durchgang: 0 %", () => {
+    expect(overallPercent(q(job(1, "done", { earlierRound: true })))).toBe(0);
   });
 });

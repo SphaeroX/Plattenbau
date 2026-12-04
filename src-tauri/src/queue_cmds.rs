@@ -251,7 +251,7 @@ pub fn add_job(job_builder: impl FnOnce(u64) -> Job, state: &QueueState, app: &A
     let id = {
         let Ok(mut q) = queue().lock() else { return 0 };
         let id = q.next_id();
-        q.jobs.push(job_builder(id));
+        q.add(job_builder(id));
         id
     };
     changed(state, app);

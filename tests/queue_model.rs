@@ -218,3 +218,61 @@ fn remove_finished_laesst_archivdateien_liegen() {
     assert_eq!(removed.len(), 1);
     assert_eq!(std::fs::read(&archived).unwrap(), b"archiv");
 }
+
+#[test]
+fn overall_progress_ignores_jobs_finished_before_a_restart() {
+    let dir = common::scratch_dir("queue-store-batch");
+    let store = QueueStore::new(dir.join("queue.json"));
+    let mut q = Queue {
+        jobs: vec![
+            job(1, false, false),
+            job(2, false, false),
+            job(3, false, false),
+        ],
+        ..Default::default()
+    };
+    q.jobs[0].status = JobStatus::Done;
+    q.jobs[1].status = JobStatus::Done;
+    store.save(&q).unwrap();
+
+    let mut loaded = store.load().unwrap();
+    assert!(
+        loaded.overall_percent().abs() < 0.01,
+        "only the waiting job counts, got {}",
+        loaded.overall_percent()
+    );
+    loaded.jobs[2].status = JobStatus::Encoding;
+    loaded.jobs[2].item_percent = 50.0;
+    assert!((loaded.overall_percent() - 50.0).abs() < 0.01);
+}
+
+#[test]
+fn a_new_job_on_an_idle_queue_starts_a_new_round() {
+    let mut q = Queue::default();
+    q.add(job(1, false, false));
+    q.jobs[0].status = JobStatus::Done;
+    assert!((q.overall_percent() - 100.0).abs() < 0.01);
+
+    // Idle again: the next job starts from zero instead of 50 %.
+    q.add(job(2, false, false));
+    assert!(q.overall_percent().abs() < 0.01);
+
+    // Added while job 2 still runs: job 2 keeps counting once it is done.
+    q.jobs[1].status = JobStatus::Encoding;
+    q.add(job(3, false, false));
+    q.jobs[1].status = JobStatus::Done;
+    assert!((q.overall_percent() - 50.0).abs() < 0.01);
+}
+
+#[test]
+fn queue_without_finished_jobs_of_this_round_counts_open_ones() {
+    let mut q = Queue::default();
+    q.add(job(1, false, false));
+    q.jobs[0].status = JobStatus::Failed;
+    // A failed job from an earlier round that is retried counts again.
+    q.add(job(2, false, false));
+    q.jobs[1].status = JobStatus::Done;
+    assert!((q.overall_percent() - 100.0).abs() < 0.01);
+    assert!(q.retry(1));
+    assert!((q.overall_percent() - 50.0).abs() < 0.01);
+}

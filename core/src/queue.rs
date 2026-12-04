@@ -122,6 +122,10 @@ pub struct Job {
     /// Copy the title sector by sector before exporting (Task_34).
     #[serde(default)]
     pub rescue_sectors: bool,
+    /// Ended in an earlier round (before a restart, or before the queue ran
+    /// idle and got a new job): "Gesamt" leaves it out unless it is retried.
+    #[serde(default)]
+    pub earlier_round: bool,
 }
 
 impl Job {
@@ -153,6 +157,7 @@ impl Job {
             rescuable: false,
             rescue: false,
             rescue_sectors: false,
+            earlier_round: false,
         }
     }
 
@@ -206,7 +211,29 @@ pub struct Queue {
     pub paused: bool,
 }
 
+fn is_open(j: &Job) -> bool {
+    !matches!(
+        j.status,
+        JobStatus::Done | JobStatus::Failed | JobStatus::Cancelled
+    )
+}
+
 impl Queue {
+    /// Append a job; on an idle queue it starts a new round.
+    pub fn add(&mut self, job: Job) {
+        if !self.jobs.iter().any(is_open) {
+            self.close_round();
+        }
+        self.jobs.push(job);
+    }
+
+    /// Mark every ended job as belonging to an earlier round.
+    fn close_round(&mut self) {
+        for j in self.jobs.iter_mut().filter(|j| !is_open(j)) {
+            j.earlier_round = true;
+        }
+    }
+
     pub fn next_id(&self) -> u64 {
         self.jobs.iter().map(|j| j.id).max().unwrap_or(0) + 1
     }
@@ -281,11 +308,17 @@ impl Queue {
         true
     }
 
+    /// Progress of the current round (see `Job::earlier_round`).
     pub fn overall_percent(&self) -> f64 {
-        if self.jobs.is_empty() {
+        let round: Vec<&Job> = self
+            .jobs
+            .iter()
+            .filter(|j| is_open(j) || !j.earlier_round)
+            .collect();
+        if round.is_empty() {
             return 0.0;
         }
-        self.jobs.iter().map(Job::percent).sum::<f64>() / self.jobs.len() as f64
+        round.iter().map(|j| j.percent()).sum::<f64>() / round.len() as f64
     }
 }
 
@@ -368,6 +401,8 @@ impl QueueStore {
             j.item_percent = 0.0;
             j.eta_secs = None;
         }
+        // Jobs finished before the restart are not part of the new round.
+        q.close_round();
         Ok(q)
     }
 

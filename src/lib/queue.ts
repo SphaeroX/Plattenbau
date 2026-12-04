@@ -36,9 +36,13 @@ export function jobPercent(j: Job): number {
   }
 }
 
+const isOpen = (j: Job) => j.status !== "done" && j.status !== "failed" && j.status !== "cancelled";
+
+/** Mirrors `Queue::overall_percent`: open jobs and jobs of the current round. */
 export function overallPercent(q: Queue): number {
-  if (q.jobs.length === 0) return 0;
-  return q.jobs.reduce((s, j) => s + jobPercent(j), 0) / q.jobs.length;
+  const round = q.jobs.filter((j) => isOpen(j) || !j.earlierRound);
+  if (round.length === 0) return 0;
+  return round.reduce((s, j) => s + jobPercent(j), 0) / round.length;
 }
 
 /** State of one item for the list: done / current / waiting. */

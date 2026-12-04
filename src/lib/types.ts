@@ -513,6 +513,8 @@ export interface Job {
   rescue?: boolean;
   /** Copies the title sector by sector first (only unreadable sectors are lost). */
   rescueSectors?: boolean;
+  /** Ended in an earlier round: left out of "Gesamt" (`Job::earlier_round`). */
+  earlierRound?: boolean;
 }
 
 export interface Queue {
