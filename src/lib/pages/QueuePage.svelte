@@ -15,10 +15,19 @@
     saveReport,
   } from "../api";
   import QueueView from "../components/QueueView.svelte";
+  import ShutdownToggle from "../components/ShutdownToggle.svelte";
+  import {
+    onShutdownChanged,
+    shutdownAbort,
+    shutdownGet,
+    shutdownSet,
+    type ShutdownState,
+  } from "../power";
   import { resetSource, session } from "../session.svelte";
 
   let error: string | null = $state(null);
   let reportPath: string | null = $state(null);
+  let shutdown: ShutdownState = $state({ armed: false, pendingSecs: null });
 
   async function report() {
     if (!session.targetDir) {
@@ -37,8 +46,14 @@
       .then((q) => (session.queue = q))
       .catch((e) => (error = String(e)));
     const un = onQueueChanged((q) => (session.queue = q));
+    // Without Tauri (tests) these calls fail; the box then simply stays off.
+    shutdownGet()
+      .then((s) => (shutdown = s))
+      .catch(() => {});
+    const unShutdown = onShutdownChanged((s) => (shutdown = s)).catch(() => null);
     return () => {
       un.then((f) => f());
+      unShutdown.then((f) => f?.());
     };
   });
 
@@ -62,6 +77,12 @@
     <button type="button" class="ghost" onclick={report} disabled={session.queue.jobs.length === 0}>
       Bericht speichern
     </button>
+    <ShutdownToggle
+      armed={shutdown.armed}
+      pendingSecs={shutdown.pendingSecs}
+      onToggle={(armed) => guard(shutdownSet(armed).then((s) => (shutdown = s)))}
+      onAbort={() => guard(shutdownAbort())}
+    />
     <button type="button" class="btn" onclick={nextDisc}>+ Nächste Disc</button>
   </div>
 </header>
@@ -119,6 +140,9 @@
   }
   .actions {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
     gap: 10px;
   }
   .ghost {

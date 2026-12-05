@@ -7,6 +7,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use plattenbau_core::encode;
+use plattenbau_core::power::{
+    SHUTDOWN_DELAY_SECS, ShutdownSwitch, abort_shutdown, schedule_shutdown,
+};
 use plattenbau_core::process::{CancelToken, SystemRunner};
 use plattenbau_core::queue::{
     Action, Event, FfmpegExecutor, Job, JobStatus, Queue, QueueStore, WORK_DIR_NAME,
@@ -24,6 +27,10 @@ pub struct QueueState {
     tokens: Mutex<HashMap<u64, CancelToken>>,
     dirty: AtomicBool,
     work_root: Mutex<PathBuf>,
+    /// "Nach Abschluss herunterfahren" – memory only, off after every start.
+    shutdown: ShutdownSwitch,
+    /// Windows was told to shut down and can still be stopped.
+    shutdown_pending: AtomicBool,
 }
 
 impl Default for QueueState {
@@ -33,6 +40,8 @@ impl Default for QueueState {
             tokens: Mutex::new(HashMap::new()),
             dirty: AtomicBool::new(false),
             work_root: Mutex::new(PathBuf::new()),
+            shutdown: ShutdownSwitch::default(),
+            shutdown_pending: AtomicBool::new(false),
         }
     }
 }
@@ -379,6 +388,7 @@ fn after_action(app: &AppHandle, id: u64, action: Action) {
         use plattenbau_core::drives::DriveProvider;
         let _ = plattenbau_core::drives::SystemDrives.eject(&letter);
     }
+    maybe_shutdown(app, job.status);
     if !settings.notify {
         return;
     }
@@ -425,6 +435,77 @@ fn after_action(app: &AppHandle, id: u64, action: Action) {
             .body("Die Warteschlange ist abgearbeitet.")
             .show();
     }
+}
+
+/// State of "Nach Abschluss herunterfahren" for the queue page.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShutdownState {
+    pub armed: bool,
+    /// Seconds Windows waits before shutting down; `None` = nothing scheduled.
+    pub pending_secs: Option<u32>,
+}
+
+fn shutdown_state(state: &QueueState) -> ShutdownState {
+    ShutdownState {
+        armed: state.shutdown.is_armed(),
+        pending_secs: state
+            .shutdown_pending
+            .load(Ordering::SeqCst)
+            .then_some(SHUTDOWN_DELAY_SECS),
+    }
+}
+
+fn emit_shutdown(app: &AppHandle) {
+    let _ = app.emit(
+        "shutdown-changed",
+        shutdown_state(&app.state::<QueueState>()),
+    );
+}
+
+/// The last job step left the queue idle: shut down if the user asked for it.
+fn maybe_shutdown(app: &AppHandle, finished: JobStatus) {
+    let state = app.state::<QueueState>();
+    let fire = queue()
+        .lock()
+        .map(|q| state.shutdown.take(&q, finished))
+        .unwrap_or(false);
+    if !fire {
+        return;
+    }
+    match schedule_shutdown(&SystemRunner, SHUTDOWN_DELAY_SECS) {
+        Ok(()) => state.shutdown_pending.store(true, Ordering::SeqCst),
+        Err(e) => {
+            let _ = app
+                .notification()
+                .builder()
+                .title("Plattenbau")
+                .body(e)
+                .show();
+        }
+    }
+    emit_shutdown(app);
+}
+
+#[tauri::command]
+pub fn shutdown_get(state: State<'_, QueueState>) -> ShutdownState {
+    shutdown_state(&state)
+}
+
+#[tauri::command]
+pub fn shutdown_set(app: AppHandle, state: State<'_, QueueState>, armed: bool) -> ShutdownState {
+    state.shutdown.set(armed);
+    emit_shutdown(&app);
+    shutdown_state(&state)
+}
+
+/// Stop a scheduled shutdown (`shutdown /a`).
+#[tauri::command]
+pub fn shutdown_abort(app: AppHandle, state: State<'_, QueueState>) -> Result<(), String> {
+    abort_shutdown(&SystemRunner)?;
+    state.shutdown_pending.store(false, Ordering::SeqCst);
+    emit_shutdown(&app);
+    Ok(())
 }
 
 #[tauri::command]

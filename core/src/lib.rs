@@ -14,6 +14,7 @@ pub mod matching;
 pub mod metadata;
 pub mod naming;
 pub mod nfo;
+pub mod power;
 pub mod process;
 pub mod queue;
 pub mod report;

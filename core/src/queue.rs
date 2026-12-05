@@ -219,6 +219,11 @@ fn is_open(j: &Job) -> bool {
 }
 
 impl Queue {
+    /// Nothing waits, reads or encodes any more.
+    pub fn is_idle(&self) -> bool {
+        !self.jobs.iter().any(is_open)
+    }
+
     /// Append a job; on an idle queue it starts a new round.
     pub fn add(&mut self, job: Job) {
         if !self.jobs.iter().any(is_open) {
