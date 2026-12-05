@@ -8,7 +8,9 @@
     isCollapsed,
     itemLabel,
     itemState,
+    jobEtaSecs,
     jobPercent,
+    overallEtaSecs,
     overallPercent,
     phaseHint,
     statusLabel,
@@ -47,9 +49,7 @@
   }
 
   let overall = $derived(Math.round(overallPercent(queue)));
-  let eta = $derived(
-    queue.jobs.find((j) => j.status === "encoding" || j.status === "reading")?.etaSecs ?? null,
-  );
+  let eta = $derived(overallEtaSecs(queue));
   const running = (s: string) => s === "encoding" || s === "reading";
   let busy = $derived(queue.jobs.some((j) => running(j.status)));
 </script>
@@ -206,7 +206,7 @@
         {/each}
       </ul>
       {#if phaseHint(j)}<p class="muted">{phaseHint(j)}</p>{/if}
-      {#if running(j.status)}<span class="muted">{formatEta(j.etaSecs)}</span>{/if}
+      {#if running(j.status)}<span class="muted">{formatEta(jobEtaSecs(j))}</span>{/if}
       {#if j.error}<p class="alert" role="alert">{j.error}</p>{/if}
     {/if}
     {#if j.log.length > 0}

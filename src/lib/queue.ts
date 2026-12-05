@@ -45,6 +45,78 @@ export function overallPercent(q: Queue): number {
   return round.reduce((s, j) => s + jobPercent(j), 0) / round.length;
 }
 
+type Phase = "read" | "encode";
+
+/** Film seconds of one item (a cut range counts, not the whole title). */
+function itemSecs(j: Job, i: number): number {
+  const it = j.items[i];
+  if (!it) return 0;
+  return it.range ? Math.max(it.range[1] - it.range[0], 0) : it.title.durationSecs;
+}
+
+const sumSecs = (j: Job, from: number) =>
+  j.items.reduce((s, _, i) => (i >= from ? s + itemSecs(j, i) : s), 0);
+
+const phaseOf = (j: Job): Phase | null =>
+  j.status === "reading" ? "read" : j.status === "encoding" ? "encode" : null;
+
+/**
+ * Wall seconds per film second of the running title, from FFmpeg's
+ * estimate for that title; `null` when it cannot be measured yet.
+ */
+function rate(j: Job): number | null {
+  const phase = phaseOf(j);
+  if (!phase || j.etaSecs === null) return null;
+  const next = phase === "read" ? j.readNext : j.encodeNext;
+  const left = itemSecs(j, next) * (1 - j.itemPercent / 100);
+  return left > 0 ? j.etaSecs / left : null;
+}
+
+/** Film seconds still to go through each phase (incl. the running title). */
+function remaining(j: Job): Record<Phase, number> {
+  const cur = phaseOf(j);
+  const partial = (next: number, phase: Phase) =>
+    sumSecs(j, next) - (cur === phase ? itemSecs(j, next) * (j.itemPercent / 100) : 0);
+  if (!isOpen(j)) return { read: 0, encode: 0 };
+  return {
+    read: needsStaging(j) ? partial(j.readNext, "read") : 0,
+    encode: partial(j.encodeNext, "encode"),
+  };
+}
+
+/**
+ * Remaining time of the running phase over all titles of the job left in it:
+ * the title FFmpeg reports plus the following titles at the same pace.
+ */
+export function jobEtaSecs(j: Job): number | null {
+  const phase = phaseOf(j);
+  const r = rate(j);
+  if (!phase || r === null) return phase && j.etaSecs !== null ? j.etaSecs : null;
+  return remaining(j)[phase] * r;
+}
+
+/**
+ * Remaining time of the whole queue. Every phase uses the pace measured on a
+ * running job; a phase nobody runs yet has no pace and is left out. Reading
+ * (one drive) and encoding run side by side, so the longer one counts.
+ */
+export function overallEtaSecs(q: Queue): number | null {
+  const pace: Partial<Record<Phase, number>> = {};
+  for (const j of q.jobs) {
+    const phase = phaseOf(j);
+    const r = rate(j);
+    if (phase && r !== null && pace[phase] === undefined) pace[phase] = r;
+  }
+  if (pace.read === undefined && pace.encode === undefined) return null;
+  const total = { read: 0, encode: 0 };
+  for (const j of q.jobs) {
+    const left = remaining(j);
+    total.read += left.read;
+    total.encode += left.encode;
+  }
+  return Math.max(total.read * (pace.read ?? 0), total.encode * (pace.encode ?? 0));
+}
+
 /** State of one item for the list: done / current / waiting. */
 export function itemState(j: Job, i: number): "done" | "current" | "waiting" {
   if (j.status === "done") return "done";
