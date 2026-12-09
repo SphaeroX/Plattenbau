@@ -50,9 +50,12 @@ pub fn queue() -> &'static Mutex<Queue> {
     QUEUE.get_or_init(|| Box::leak(Box::new(Mutex::new(Queue::default()))))
 }
 
+/// Sends the slim queue (`Queue::ui_view`); the lock is released before the
+/// event goes out so the workers are not held up by the WebView.
 fn emit(app: &AppHandle) {
-    if let Ok(q) = queue().lock() {
-        let _ = app.emit("queue-changed", &*q);
+    let view = queue().lock().map(|q| q.ui_view());
+    if let Ok(view) = view {
+        let _ = app.emit("queue-changed", &view);
     }
 }
 
@@ -252,7 +255,7 @@ fn changed(state: &QueueState, app: &AppHandle) {
 
 #[tauri::command]
 pub fn queue_get() -> Queue {
-    queue().lock().map(|q| q.clone()).unwrap_or_default()
+    queue().lock().map(|q| q.ui_view()).unwrap_or_default()
 }
 
 /// Add a prepared job (built by `crate::build_job`).

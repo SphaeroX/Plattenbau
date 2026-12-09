@@ -219,6 +219,58 @@ fn is_open(j: &Job) -> bool {
 }
 
 impl Queue {
+    /// What the queue page needs, without metadata and title details.
+    ///
+    /// The queue goes to the WebView several times a second while a job runs,
+    /// and Tauri embeds every event payload in a script it evaluates. With the
+    /// full season texts, chapters and tracks of every disc this grew to
+    /// megabytes per event and crashed the renderer during long encodes.
+    pub fn ui_view(&self) -> Queue {
+        let jobs = self
+            .jobs
+            .iter()
+            .map(|j| Job {
+                id: j.id,
+                label: j.label.clone(),
+                from_drive: j.from_drive,
+                items: j
+                    .items
+                    .iter()
+                    .map(|i| {
+                        let mut title =
+                            crate::source::Title::empty(i.title.number, i.title.input.clone());
+                        title.duration_secs = i.title.duration_secs;
+                        JobItem {
+                            title,
+                            range: i.range,
+                            output: i.output.clone(),
+                            episode: i.episode.clone(),
+                        }
+                    })
+                    .collect(),
+                profile: j.profile.clone(),
+                metadata: None,
+                status: j.status,
+                read_next: j.read_next,
+                encode_next: j.encode_next,
+                staged: j.staged.clone(),
+                item_percent: j.item_percent,
+                eta_secs: j.eta_secs,
+                error: j.error.clone(),
+                warnings: j.warnings.clone(),
+                log: j.log.clone(),
+                rescuable: j.rescuable,
+                rescue: j.rescue,
+                rescue_sectors: j.rescue_sectors,
+                earlier_round: j.earlier_round,
+            })
+            .collect();
+        Queue {
+            jobs,
+            paused: self.paused,
+        }
+    }
+
     /// Nothing waits, reads or encodes any more.
     pub fn is_idle(&self) -> bool {
         !self.jobs.iter().any(is_open)
