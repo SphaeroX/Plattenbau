@@ -515,6 +515,10 @@ export interface Job {
   rescueSectors?: boolean;
   /** Ended in an earlier round: left out of "Gesamt" (`Job::earlier_round`). */
   earlierRound?: boolean;
+  /** Items read again once because their work file was of no use (`Job::restaged`). */
+  restaged?: number[];
+  /** Volume label of the disc a drive job was queued from (`Job::disc_label`). */
+  discLabel?: string | null;
 }
 
 export interface Queue {

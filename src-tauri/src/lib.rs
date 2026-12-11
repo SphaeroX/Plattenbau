@@ -750,14 +750,17 @@ fn queue_add(
     };
     let id = queue_cmds::add_job(
         |id| {
-            Job::new(
+            let mut job = Job::new(
                 id,
                 request.label,
                 request.from_drive,
                 items,
                 r.profile,
                 Some(metadata),
-            )
+            );
+            // The disc is in the drive now: later reads check it is still there.
+            job.remember_disc(&SystemDrives);
+            job
         },
         &queue_state,
         &app,

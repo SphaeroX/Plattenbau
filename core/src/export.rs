@@ -24,6 +24,14 @@ pub enum ExportError {
         clock(*total_secs)
     )]
     ReadError { reached_secs: f64, total_secs: f64 },
+    /// FFmpeg ended without an error, but far before the end of a DVD title
+    /// (libdvdnav left the title's program chain). Never a "success".
+    #[error(
+        "{INCOMPLETE_PREFIX}: FFmpeg hat bei {} von {} ohne Fehlermeldung aufgehört. Die unvollständige Datei wurde verworfen. {INCOMPLETE_RESCUE_HINT}",
+        clock(*reached_secs),
+        clock(*total_secs)
+    )]
+    Incomplete { reached_secs: f64, total_secs: f64 },
     /// The volume FFmpeg writes to ran out of space. Names that folder: it is
     /// not always the archive (the work folder for encodes is elsewhere).
     #[error("Kein Speicherplatz mehr in „{}“ ({}).", dir.display(), volume_of(dir))]
@@ -35,6 +43,13 @@ pub enum ExportError {
 /// Every [`ExportError::ReadError`] message starts with this; the queue uses
 /// it to offer the rescue mode.
 pub const READ_ERROR_PREFIX: &str = "Lesefehler";
+
+/// Every [`ExportError::Incomplete`] message starts with this; the queue
+/// offers the rescue mode for it, too (the missing rest becomes a gap).
+pub const INCOMPLETE_PREFIX: &str = "Titel unvollständig gelesen";
+
+/// Last sentence of an [`ExportError::Incomplete`] message: the way out.
+pub const INCOMPLETE_RESCUE_HINT: &str = "Mit „Mit Lücken retten“ in der Warteschlange wird der Titel trotzdem archiviert; was fehlt, steht als Lücke im Bericht.";
 
 /// `h:mm:ss` for messages.
 pub fn clock(secs: f64) -> String {
@@ -484,12 +499,22 @@ pub(crate) fn run_ffmpeg_with_progress(
     on_progress: ProgressSink,
     cancel: CancelToken,
 ) -> Result<(), ExportError> {
-    run_ffmpeg(runner, cmd, output, total_secs, on_progress, cancel, false)
+    run_ffmpeg(
+        runner,
+        cmd,
+        output,
+        total_secs,
+        on_progress,
+        cancel,
+        false,
+        false,
+    )
 }
 
-/// Like [`run_ffmpeg_with_progress`], but after a read error the part read so
-/// far becomes `output` (rescue export, Task_33). The error is still returned.
-pub(crate) fn run_ffmpeg_keep_partial(
+/// Like [`run_ffmpeg_with_progress`] for a read straight from a DVD title:
+/// FFmpeg may end there with exit code 0 long before the title's end, so the
+/// time it reached is checked against `total_secs` ([`is_incomplete`]).
+pub(crate) fn run_ffmpeg_whole_title(
     runner: &dyn ProcessRunner,
     cmd: &CommandSpec,
     output: &Path,
@@ -497,9 +522,78 @@ pub(crate) fn run_ffmpeg_keep_partial(
     on_progress: ProgressSink,
     cancel: CancelToken,
 ) -> Result<(), ExportError> {
-    run_ffmpeg(runner, cmd, output, total_secs, on_progress, cancel, true)
+    run_ffmpeg(
+        runner,
+        cmd,
+        output,
+        total_secs,
+        on_progress,
+        cancel,
+        false,
+        true,
+    )
 }
 
+/// Signature of [`run_ffmpeg_with_progress`] and its checked variant.
+pub(crate) type FfmpegRun = fn(
+    &dyn ProcessRunner,
+    &CommandSpec,
+    &Path,
+    f64,
+    ProgressSink,
+    CancelToken,
+) -> Result<(), ExportError>;
+
+/// How to run FFmpeg on `title`. FFmpeg's `dvdvideo` demuxer ends a title
+/// with exit code 0 and nothing on stderr whenever libdvdnav leaves the
+/// title's program chain (cell or PGC change, `DVDNAV_STOP`;
+/// libavformat/dvdvideodec.c returns `AVERROR_EOF`): DVD titles are checked
+/// for their length.
+pub(crate) fn runner_for(title: &Title) -> FfmpegRun {
+    if may_end_silently(title) {
+        run_ffmpeg_whole_title
+    } else {
+        run_ffmpeg_with_progress
+    }
+}
+
+/// The read stopped well before the expected end: more than 10 % of the
+/// title (at least 2 s) is missing. The IFO length and FFmpeg's last
+/// timestamp differ by fractions of a second (padding cells, last frame).
+pub fn is_incomplete(reached_secs: f64, total_secs: f64) -> bool {
+    total_secs > 0.0 && reached_secs + (total_secs * 0.1).max(2.0) < total_secs
+}
+
+/// Like [`run_ffmpeg_with_progress`], but after a read error the part read so
+/// far becomes `output` (rescue export, Task_33). The error is still returned.
+/// `whole_title`: a silent early end is `Incomplete` the same way (DVD).
+pub(crate) fn run_ffmpeg_keep_partial(
+    runner: &dyn ProcessRunner,
+    cmd: &CommandSpec,
+    output: &Path,
+    total_secs: f64,
+    on_progress: ProgressSink,
+    cancel: CancelToken,
+    whole_title: bool,
+) -> Result<(), ExportError> {
+    run_ffmpeg(
+        runner,
+        cmd,
+        output,
+        total_secs,
+        on_progress,
+        cancel,
+        true,
+        whole_title,
+    )
+}
+
+/// `dvdvideo` may end a DVD title silently long before its end.
+pub(crate) fn may_end_silently(title: &Title) -> bool {
+    matches!(title.input, TitleInput::DvdTitle { .. })
+}
+
+#[allow(clippy::too_many_arguments)]
 fn run_ffmpeg(
     runner: &dyn ProcessRunner,
     cmd: &CommandSpec,
@@ -508,6 +602,7 @@ fn run_ffmpeg(
     mut on_progress: ProgressSink,
     cancel: CancelToken,
     keep_partial: bool,
+    whole_title: bool,
 ) -> Result<(), ExportError> {
     match output.parent() {
         Some(dir) if !dir.as_os_str().is_empty() && !dir.is_dir() => {
@@ -524,6 +619,9 @@ fn run_ffmpeg(
     let mut parser = ProgressParser::new(total_secs);
     let reached = std::sync::Arc::new(std::sync::Mutex::new(0.0_f64));
     let reached_sink = reached.clone();
+    // At least one `-progress` block arrived: `reached` is FFmpeg's word.
+    let reported = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let reported_sink = reported.clone();
     let result = runner.spawn(
         &cmd,
         Box::new(move |line| {
@@ -531,6 +629,7 @@ fn run_ffmpeg(
                 if let Ok(mut r) = reached_sink.lock() {
                     *r = r.max(u.out_secs);
                 }
+                reported_sink.store(true, std::sync::atomic::Ordering::SeqCst);
                 on_progress(u);
             }
         }),
@@ -586,6 +685,25 @@ fn run_ffmpeg(
         return Err(ExportError::Ffmpeg(
             "FFmpeg hat keine Datei erzeugt.".into(),
         ));
+    }
+    let reached_secs = reached.lock().map(|r| *r).unwrap_or(0.0);
+    if whole_title
+        && reported.load(std::sync::atomic::Ordering::SeqCst)
+        && is_incomplete(reached_secs, total_secs)
+    {
+        // Rescue: what was read is a piece, the rest becomes a gap.
+        if keep_partial {
+            let _ = std::fs::remove_file(output);
+            if std::fs::rename(&part, output).is_err() {
+                cleanup();
+            }
+        } else {
+            cleanup();
+        }
+        return Err(ExportError::Incomplete {
+            reached_secs,
+            total_secs,
+        });
     }
     if output.exists() {
         // Collision strategy "overwrite" was chosen before the job started.
@@ -785,8 +903,33 @@ pub fn run_export(
         return export_makemkv(runner, ffmpeg, job, on_progress, cancel, remux_command);
     }
     let cmd = remux_command(ffmpeg, &job.title, &job.output, job.range);
+    let run = runner_for(&job.title);
     with_chapter_file(job, || {
-        run_ffmpeg_with_progress(
+        run(
+            runner,
+            &cmd,
+            &job.output,
+            job.duration_secs(),
+            on_progress,
+            cancel,
+        )
+    })
+}
+
+/// Run `command` for `job` and check the result against the title length,
+/// whatever the input is (the sector copy of a DVD title that `dvdvideo`
+/// ended too early is a plain VOB, but must be just as complete).
+pub fn run_whole_title(
+    runner: &dyn ProcessRunner,
+    ffmpeg: &Path,
+    job: &ExportJob,
+    on_progress: ProgressSink,
+    cancel: CancelToken,
+    command: TitleCommand,
+) -> Result<(), ExportError> {
+    let cmd = command(ffmpeg, &job.title, &job.output, job.range);
+    with_chapter_file(job, || {
+        run_ffmpeg_whole_title(
             runner,
             &cmd,
             &job.output,
@@ -833,8 +976,9 @@ pub fn run_stage(
         return export_makemkv(runner, ffmpeg, job, on_progress, cancel, stage_command);
     }
     let cmd = stage_command(ffmpeg, &job.title, &job.output, job.range);
+    let run = runner_for(&job.title);
     with_chapter_file(job, || {
-        run_ffmpeg_with_progress(
+        run(
             runner,
             &cmd,
             &job.output,

@@ -1,0 +1,2404 @@
+{
+  "analysis": {
+    "bdplus": null,
+    "discId": null,
+    "empty": [
+      {
+        "name": "Titel 2",
+        "number": 2,
+        "reason": "Leerer Titel (0,5 s, Fülldaten der Disc). Kein Inhalt, nichts zu sichern."
+      },
+      {
+        "name": "Titel 19",
+        "number": 19,
+        "reason": "Leerer Titel (0,5 s, Fülldaten der Disc). Kein Inhalt, nichts zu sichern."
+      }
+    ],
+    "kind": "dvd",
+    "metaTitle": null,
+    "mkbVersion": null,
+    "name": "TWO_AND_A_HALF_MEN_S12_DISC_1",
+    "needsKey": false,
+    "obfuscation": null,
+    "path": "DISC/",
+    "structuralProtection": false,
+    "titles": [
+      {
+        "audio": [
+          {
+            "channels": 6,
+            "codec": "ac3",
+            "lang": "eng",
+            "streamIndex": 1,
+            "title": null
+          },
+          {
+            "channels": 2,
+            "codec": "ac3",
+            "lang": "ger",
+            "streamIndex": 2,
+            "title": null
+          }
+        ],
+        "bdplusRisk": false,
+        "bluray": null,
+        "chapters": [
+          {
+            "endSecs": 158.8,
+            "startSecs": 0.0,
+            "title": null
+          },
+          {
+            "endSecs": 637.4,
+            "startSecs": 158.8,
+            "title": null
+          },
+          {
+            "endSecs": 1164.16,
+            "startSecs": 637.4,
+            "title": null
+          },
+          {
+            "endSecs": 1187.16,
+            "startSecs": 1164.16,
+            "title": null
+          },
+          {
+            "endSecs": 1214.2,
+            "startSecs": 1187.16,
+            "title": null
+          },
+          {
+            "endSecs": 1215.0,
+            "startSecs": 1214.2,
+            "title": null
+          }
+        ],
+        "cssMethod": null,
+        "durationSecs": 1215.0,
+        "flags": [],
+        "input": {
+          "kind": "dvdTitle",
+          "path": "DISC/",
+          "title": 1
+        },
+        "makemkv": null,
+        "needsKey": false,
+        "number": 1,
+        "obfuscation": null,
+        "rescue": null,
+        "selected": false,
+        "streamIds": [
+          [0, 480],
+          [1, 128],
+          [2, 129],
+          [3, 32],
+          [4, 33],
+          [5, 34]
+        ],
+        "structuralRisk": false,
+        "structureKnown": true,
+        "subtitles": [
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "eng",
+            "streamIndex": 3,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 4,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 5,
+            "title": null
+          }
+        ],
+        "tracks": {
+          "audio": [2, 1],
+          "defaultAudio": 2,
+          "forcedSubtitles": [],
+          "subtitles": [4, 5, 3]
+        },
+        "transparent": false,
+        "video": {
+          "codec": "mpeg2video",
+          "displayAspect": "16:9",
+          "fps": 25.0,
+          "hdr": null,
+          "height": 576,
+          "interlaced": true,
+          "sampleAspect": "64:45",
+          "width": 720
+        }
+      },
+      {
+        "audio": [
+          {
+            "channels": 6,
+            "codec": "ac3",
+            "lang": "eng",
+            "streamIndex": 1,
+            "title": null
+          },
+          {
+            "channels": 2,
+            "codec": "ac3",
+            "lang": "ger",
+            "streamIndex": 2,
+            "title": null
+          }
+        ],
+        "bdplusRisk": false,
+        "bluray": null,
+        "chapters": [
+          {
+            "endSecs": 0.48,
+            "startSecs": 0.0,
+            "title": null
+          },
+          {
+            "endSecs": 28.08,
+            "startSecs": 0.48,
+            "title": null
+          },
+          {
+            "endSecs": 196.28,
+            "startSecs": 28.08,
+            "title": null
+          },
+          {
+            "endSecs": 719.04,
+            "startSecs": 196.28,
+            "title": null
+          },
+          {
+            "endSecs": 1140.64,
+            "startSecs": 719.04,
+            "title": null
+          },
+          {
+            "endSecs": 1204.48,
+            "startSecs": 1140.64,
+            "title": null
+          },
+          {
+            "endSecs": 1231.68,
+            "startSecs": 1204.48,
+            "title": null
+          },
+          {
+            "endSecs": 1232.48,
+            "startSecs": 1231.68,
+            "title": null
+          }
+        ],
+        "cssMethod": null,
+        "durationSecs": 1232.48,
+        "flags": [],
+        "input": {
+          "kind": "dvdTitle",
+          "path": "DISC/",
+          "title": 3
+        },
+        "makemkv": null,
+        "needsKey": false,
+        "number": 3,
+        "obfuscation": null,
+        "rescue": null,
+        "selected": false,
+        "streamIds": [
+          [0, 480],
+          [1, 128],
+          [2, 129],
+          [3, 32],
+          [4, 33],
+          [5, 34]
+        ],
+        "structuralRisk": false,
+        "structureKnown": true,
+        "subtitles": [
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "eng",
+            "streamIndex": 3,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 4,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 5,
+            "title": null
+          }
+        ],
+        "tracks": {
+          "audio": [2, 1],
+          "defaultAudio": 2,
+          "forcedSubtitles": [],
+          "subtitles": [4, 5, 3]
+        },
+        "transparent": false,
+        "video": {
+          "codec": "mpeg2video",
+          "displayAspect": "16:9",
+          "fps": 25.0,
+          "hdr": null,
+          "height": 576,
+          "interlaced": null,
+          "sampleAspect": "64:45",
+          "width": 720
+        }
+      },
+      {
+        "audio": [
+          {
+            "channels": 6,
+            "codec": "ac3",
+            "lang": "eng",
+            "streamIndex": 1,
+            "title": null
+          },
+          {
+            "channels": 2,
+            "codec": "ac3",
+            "lang": "ger",
+            "streamIndex": 2,
+            "title": null
+          }
+        ],
+        "bdplusRisk": false,
+        "bluray": null,
+        "chapters": [
+          {
+            "endSecs": 0.48,
+            "startSecs": 0.0,
+            "title": null
+          },
+          {
+            "endSecs": 26.08,
+            "startSecs": 0.48,
+            "title": null
+          },
+          {
+            "endSecs": 144.64,
+            "startSecs": 26.08,
+            "title": null
+          },
+          {
+            "endSecs": 650.28,
+            "startSecs": 144.64,
+            "title": null
+          },
+          {
+            "endSecs": 1147.64,
+            "startSecs": 650.28,
+            "title": null
+          },
+          {
+            "endSecs": 1198.28,
+            "startSecs": 1147.64,
+            "title": null
+          },
+          {
+            "endSecs": 1224.68,
+            "startSecs": 1198.28,
+            "title": null
+          },
+          {
+            "endSecs": 1225.48,
+            "startSecs": 1224.68,
+            "title": null
+          }
+        ],
+        "cssMethod": null,
+        "durationSecs": 1225.48,
+        "flags": [],
+        "input": {
+          "kind": "dvdTitle",
+          "path": "DISC/",
+          "title": 4
+        },
+        "makemkv": null,
+        "needsKey": false,
+        "number": 4,
+        "obfuscation": null,
+        "rescue": null,
+        "selected": false,
+        "streamIds": [
+          [0, 480],
+          [1, 128],
+          [2, 129],
+          [3, 32],
+          [4, 33],
+          [5, 34]
+        ],
+        "structuralRisk": false,
+        "structureKnown": true,
+        "subtitles": [
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "eng",
+            "streamIndex": 3,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 4,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 5,
+            "title": null
+          }
+        ],
+        "tracks": {
+          "audio": [2, 1],
+          "defaultAudio": 2,
+          "forcedSubtitles": [],
+          "subtitles": [4, 5, 3]
+        },
+        "transparent": false,
+        "video": {
+          "codec": "mpeg2video",
+          "displayAspect": "16:9",
+          "fps": 25.0,
+          "hdr": null,
+          "height": 576,
+          "interlaced": null,
+          "sampleAspect": "64:45",
+          "width": 720
+        }
+      },
+      {
+        "audio": [
+          {
+            "channels": 6,
+            "codec": "ac3",
+            "lang": "eng",
+            "streamIndex": 1,
+            "title": null
+          },
+          {
+            "channels": 2,
+            "codec": "ac3",
+            "lang": "ger",
+            "streamIndex": 2,
+            "title": null
+          }
+        ],
+        "bdplusRisk": false,
+        "bluray": null,
+        "chapters": [
+          {
+            "endSecs": 0.48,
+            "startSecs": 0.0,
+            "title": null
+          },
+          {
+            "endSecs": 159.88,
+            "startSecs": 0.48,
+            "title": null
+          },
+          {
+            "endSecs": 595.28,
+            "startSecs": 159.88,
+            "title": null
+          },
+          {
+            "endSecs": 1148.28,
+            "startSecs": 595.28,
+            "title": null
+          },
+          {
+            "endSecs": 1204.88,
+            "startSecs": 1148.28,
+            "title": null
+          },
+          {
+            "endSecs": 1231.68,
+            "startSecs": 1204.88,
+            "title": null
+          },
+          {
+            "endSecs": 1232.48,
+            "startSecs": 1231.68,
+            "title": null
+          }
+        ],
+        "cssMethod": null,
+        "durationSecs": 1232.48,
+        "flags": [],
+        "input": {
+          "kind": "dvdTitle",
+          "path": "DISC/",
+          "title": 5
+        },
+        "makemkv": null,
+        "needsKey": false,
+        "number": 5,
+        "obfuscation": null,
+        "rescue": null,
+        "selected": false,
+        "streamIds": [
+          [0, 480],
+          [1, 128],
+          [2, 129],
+          [3, 32],
+          [4, 33],
+          [5, 34]
+        ],
+        "structuralRisk": false,
+        "structureKnown": true,
+        "subtitles": [
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "eng",
+            "streamIndex": 3,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 4,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 5,
+            "title": null
+          }
+        ],
+        "tracks": {
+          "audio": [2, 1],
+          "defaultAudio": 2,
+          "forcedSubtitles": [],
+          "subtitles": [4, 5, 3]
+        },
+        "transparent": false,
+        "video": {
+          "codec": "mpeg2video",
+          "displayAspect": "16:9",
+          "fps": 25.0,
+          "hdr": null,
+          "height": 576,
+          "interlaced": null,
+          "sampleAspect": "64:45",
+          "width": 720
+        }
+      },
+      {
+        "audio": [
+          {
+            "channels": 6,
+            "codec": "ac3",
+            "lang": "eng",
+            "streamIndex": 1,
+            "title": null
+          },
+          {
+            "channels": 2,
+            "codec": "ac3",
+            "lang": "ger",
+            "streamIndex": 2,
+            "title": null
+          }
+        ],
+        "bdplusRisk": false,
+        "bluray": null,
+        "chapters": [
+          {
+            "endSecs": 0.48,
+            "startSecs": 0.0,
+            "title": null
+          },
+          {
+            "endSecs": 166.64,
+            "startSecs": 0.48,
+            "title": null
+          },
+          {
+            "endSecs": 556.28,
+            "startSecs": 166.64,
+            "title": null
+          },
+          {
+            "endSecs": 1165.48,
+            "startSecs": 556.28,
+            "title": null
+          },
+          {
+            "endSecs": 1204.8,
+            "startSecs": 1165.48,
+            "title": null
+          },
+          {
+            "endSecs": 1231.68,
+            "startSecs": 1204.8,
+            "title": null
+          },
+          {
+            "endSecs": 1232.48,
+            "startSecs": 1231.68,
+            "title": null
+          }
+        ],
+        "cssMethod": null,
+        "durationSecs": 1232.48,
+        "flags": [],
+        "input": {
+          "kind": "dvdTitle",
+          "path": "DISC/",
+          "title": 6
+        },
+        "makemkv": null,
+        "needsKey": false,
+        "number": 6,
+        "obfuscation": null,
+        "rescue": null,
+        "selected": false,
+        "streamIds": [
+          [0, 480],
+          [1, 128],
+          [2, 129],
+          [3, 32],
+          [4, 33],
+          [5, 34]
+        ],
+        "structuralRisk": false,
+        "structureKnown": true,
+        "subtitles": [
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "eng",
+            "streamIndex": 3,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 4,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 5,
+            "title": null
+          }
+        ],
+        "tracks": {
+          "audio": [2, 1],
+          "defaultAudio": 2,
+          "forcedSubtitles": [],
+          "subtitles": [4, 5, 3]
+        },
+        "transparent": false,
+        "video": {
+          "codec": "mpeg2video",
+          "displayAspect": "16:9",
+          "fps": 25.0,
+          "hdr": null,
+          "height": 576,
+          "interlaced": null,
+          "sampleAspect": "64:45",
+          "width": 720
+        }
+      },
+      {
+        "audio": [
+          {
+            "channels": 6,
+            "codec": "ac3",
+            "lang": "eng",
+            "streamIndex": 1,
+            "title": null
+          },
+          {
+            "channels": 2,
+            "codec": "ac3",
+            "lang": "ger",
+            "streamIndex": 2,
+            "title": null
+          }
+        ],
+        "bdplusRisk": false,
+        "bluray": null,
+        "chapters": [
+          {
+            "endSecs": 0.48,
+            "startSecs": 0.0,
+            "title": null
+          },
+          {
+            "endSecs": 198.72,
+            "startSecs": 0.48,
+            "title": null
+          },
+          {
+            "endSecs": 678.48,
+            "startSecs": 198.72,
+            "title": null
+          },
+          {
+            "endSecs": 1143.04,
+            "startSecs": 678.48,
+            "title": null
+          },
+          {
+            "endSecs": 1179.32,
+            "startSecs": 1143.04,
+            "title": null
+          },
+          {
+            "endSecs": 1206.48,
+            "startSecs": 1179.32,
+            "title": null
+          },
+          {
+            "endSecs": 1207.08,
+            "startSecs": 1206.48,
+            "title": null
+          }
+        ],
+        "cssMethod": null,
+        "durationSecs": 1207.08,
+        "flags": [],
+        "input": {
+          "kind": "dvdTitle",
+          "path": "DISC/",
+          "title": 7
+        },
+        "makemkv": null,
+        "needsKey": false,
+        "number": 7,
+        "obfuscation": null,
+        "rescue": null,
+        "selected": true,
+        "streamIds": [
+          [0, 480],
+          [1, 128],
+          [2, 129],
+          [3, 32],
+          [4, 33],
+          [5, 34]
+        ],
+        "structuralRisk": false,
+        "structureKnown": true,
+        "subtitles": [
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "eng",
+            "streamIndex": 3,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 4,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 5,
+            "title": null
+          }
+        ],
+        "tracks": {
+          "audio": [2, 1],
+          "defaultAudio": 2,
+          "forcedSubtitles": [],
+          "subtitles": [4, 5, 3]
+        },
+        "transparent": false,
+        "video": {
+          "codec": "mpeg2video",
+          "displayAspect": "16:9",
+          "fps": 25.0,
+          "hdr": null,
+          "height": 576,
+          "interlaced": null,
+          "sampleAspect": "64:45",
+          "width": 720
+        }
+      },
+      {
+        "audio": [
+          {
+            "channels": 6,
+            "codec": "ac3",
+            "lang": "eng",
+            "streamIndex": 1,
+            "title": null
+          },
+          {
+            "channels": 2,
+            "codec": "ac3",
+            "lang": "ger",
+            "streamIndex": 2,
+            "title": null
+          }
+        ],
+        "bdplusRisk": false,
+        "bluray": null,
+        "chapters": [
+          {
+            "endSecs": 0.48,
+            "startSecs": 0.0,
+            "title": null
+          },
+          {
+            "endSecs": 87.28,
+            "startSecs": 0.48,
+            "title": null
+          },
+          {
+            "endSecs": 674.48,
+            "startSecs": 87.28,
+            "title": null
+          },
+          {
+            "endSecs": 1166.0,
+            "startSecs": 674.48,
+            "title": null
+          },
+          {
+            "endSecs": 1205.52,
+            "startSecs": 1166.0,
+            "title": null
+          },
+          {
+            "endSecs": 1232.68,
+            "startSecs": 1205.52,
+            "title": null
+          },
+          {
+            "endSecs": 1233.28,
+            "startSecs": 1232.68,
+            "title": null
+          }
+        ],
+        "cssMethod": null,
+        "durationSecs": 1233.28,
+        "flags": [],
+        "input": {
+          "kind": "dvdTitle",
+          "path": "DISC/",
+          "title": 8
+        },
+        "makemkv": null,
+        "needsKey": false,
+        "number": 8,
+        "obfuscation": null,
+        "rescue": null,
+        "selected": true,
+        "streamIds": [
+          [0, 480],
+          [1, 128],
+          [2, 129],
+          [3, 32],
+          [4, 33],
+          [5, 34]
+        ],
+        "structuralRisk": false,
+        "structureKnown": true,
+        "subtitles": [
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "eng",
+            "streamIndex": 3,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 4,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 5,
+            "title": null
+          }
+        ],
+        "tracks": {
+          "audio": [2, 1],
+          "defaultAudio": 2,
+          "forcedSubtitles": [],
+          "subtitles": [4, 5, 3]
+        },
+        "transparent": false,
+        "video": {
+          "codec": "mpeg2video",
+          "displayAspect": "16:9",
+          "fps": 25.0,
+          "hdr": null,
+          "height": 576,
+          "interlaced": null,
+          "sampleAspect": "64:45",
+          "width": 720
+        }
+      },
+      {
+        "audio": [
+          {
+            "channels": 6,
+            "codec": "ac3",
+            "lang": "eng",
+            "streamIndex": 1,
+            "title": null
+          },
+          {
+            "channels": 2,
+            "codec": "ac3",
+            "lang": "ger",
+            "streamIndex": 2,
+            "title": null
+          }
+        ],
+        "bdplusRisk": false,
+        "bluray": null,
+        "chapters": [
+          {
+            "endSecs": 0.48,
+            "startSecs": 0.0,
+            "title": null
+          },
+          {
+            "endSecs": 85.08,
+            "startSecs": 0.48,
+            "title": null
+          },
+          {
+            "endSecs": 743.56,
+            "startSecs": 85.08,
+            "title": null
+          },
+          {
+            "endSecs": 1146.04,
+            "startSecs": 743.56,
+            "title": null
+          },
+          {
+            "endSecs": 1199.88,
+            "startSecs": 1146.04,
+            "title": null
+          },
+          {
+            "endSecs": 1226.88,
+            "startSecs": 1199.88,
+            "title": null
+          },
+          {
+            "endSecs": 1227.48,
+            "startSecs": 1226.88,
+            "title": null
+          }
+        ],
+        "cssMethod": null,
+        "durationSecs": 1227.48,
+        "flags": [],
+        "input": {
+          "kind": "dvdTitle",
+          "path": "DISC/",
+          "title": 9
+        },
+        "makemkv": null,
+        "needsKey": false,
+        "number": 9,
+        "obfuscation": null,
+        "rescue": null,
+        "selected": true,
+        "streamIds": [
+          [0, 480],
+          [1, 128],
+          [2, 129],
+          [3, 32],
+          [4, 33],
+          [5, 34]
+        ],
+        "structuralRisk": false,
+        "structureKnown": true,
+        "subtitles": [
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "eng",
+            "streamIndex": 3,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 4,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 5,
+            "title": null
+          }
+        ],
+        "tracks": {
+          "audio": [2, 1],
+          "defaultAudio": 2,
+          "forcedSubtitles": [],
+          "subtitles": [4, 5, 3]
+        },
+        "transparent": false,
+        "video": {
+          "codec": "mpeg2video",
+          "displayAspect": "16:9",
+          "fps": 25.0,
+          "hdr": null,
+          "height": 576,
+          "interlaced": null,
+          "sampleAspect": "64:45",
+          "width": 720
+        }
+      },
+      {
+        "audio": [
+          {
+            "channels": 6,
+            "codec": "ac3",
+            "lang": "eng",
+            "streamIndex": 1,
+            "title": null
+          },
+          {
+            "channels": 2,
+            "codec": "ac3",
+            "lang": "ger",
+            "streamIndex": 2,
+            "title": null
+          }
+        ],
+        "bdplusRisk": false,
+        "bluray": null,
+        "chapters": [
+          {
+            "endSecs": 158.8,
+            "startSecs": 0.0,
+            "title": null
+          },
+          {
+            "endSecs": 637.4,
+            "startSecs": 158.8,
+            "title": null
+          },
+          {
+            "endSecs": 1164.16,
+            "startSecs": 637.4,
+            "title": null
+          },
+          {
+            "endSecs": 1187.16,
+            "startSecs": 1164.16,
+            "title": null
+          },
+          {
+            "endSecs": 1214.2,
+            "startSecs": 1187.16,
+            "title": null
+          },
+          {
+            "endSecs": 1215.0,
+            "startSecs": 1214.2,
+            "title": null
+          }
+        ],
+        "cssMethod": null,
+        "durationSecs": 1215.0,
+        "flags": [
+          {
+            "kind": "duplicate",
+            "of": 1
+          }
+        ],
+        "input": {
+          "kind": "dvdTitle",
+          "path": "DISC/",
+          "title": 10
+        },
+        "makemkv": null,
+        "needsKey": false,
+        "number": 10,
+        "obfuscation": null,
+        "rescue": null,
+        "selected": false,
+        "streamIds": [
+          [0, 480],
+          [1, 128],
+          [2, 129],
+          [3, 32],
+          [4, 33],
+          [5, 34]
+        ],
+        "structuralRisk": false,
+        "structureKnown": true,
+        "subtitles": [
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "eng",
+            "streamIndex": 3,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 4,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 5,
+            "title": null
+          }
+        ],
+        "tracks": {
+          "audio": [2, 1],
+          "defaultAudio": 2,
+          "forcedSubtitles": [],
+          "subtitles": [4, 5, 3]
+        },
+        "transparent": false,
+        "video": {
+          "codec": "mpeg2video",
+          "displayAspect": "16:9",
+          "fps": 25.0,
+          "hdr": null,
+          "height": 576,
+          "interlaced": true,
+          "sampleAspect": "64:45",
+          "width": 720
+        }
+      },
+      {
+        "audio": [
+          {
+            "channels": 6,
+            "codec": "ac3",
+            "lang": "eng",
+            "streamIndex": 1,
+            "title": null
+          },
+          {
+            "channels": 2,
+            "codec": "ac3",
+            "lang": "ger",
+            "streamIndex": 2,
+            "title": null
+          }
+        ],
+        "bdplusRisk": false,
+        "bluray": null,
+        "chapters": [
+          {
+            "endSecs": 27.6,
+            "startSecs": 0.0,
+            "title": null
+          },
+          {
+            "endSecs": 195.8,
+            "startSecs": 27.6,
+            "title": null
+          },
+          {
+            "endSecs": 718.56,
+            "startSecs": 195.8,
+            "title": null
+          },
+          {
+            "endSecs": 1140.16,
+            "startSecs": 718.56,
+            "title": null
+          },
+          {
+            "endSecs": 1204.0,
+            "startSecs": 1140.16,
+            "title": null
+          },
+          {
+            "endSecs": 1231.2,
+            "startSecs": 1204.0,
+            "title": null
+          },
+          {
+            "endSecs": 1232.0,
+            "startSecs": 1231.2,
+            "title": null
+          }
+        ],
+        "cssMethod": null,
+        "durationSecs": 1232.0,
+        "flags": [
+          {
+            "kind": "variant",
+            "of": 3
+          }
+        ],
+        "input": {
+          "kind": "dvdTitle",
+          "path": "DISC/",
+          "title": 11
+        },
+        "makemkv": null,
+        "needsKey": false,
+        "number": 11,
+        "obfuscation": null,
+        "rescue": null,
+        "selected": false,
+        "streamIds": [
+          [0, 480],
+          [1, 128],
+          [2, 129],
+          [3, 32],
+          [4, 33],
+          [5, 34]
+        ],
+        "structuralRisk": false,
+        "structureKnown": true,
+        "subtitles": [
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "eng",
+            "streamIndex": 3,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 4,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 5,
+            "title": null
+          }
+        ],
+        "tracks": {
+          "audio": [2, 1],
+          "defaultAudio": 2,
+          "forcedSubtitles": [],
+          "subtitles": [4, 5, 3]
+        },
+        "transparent": false,
+        "video": {
+          "codec": "mpeg2video",
+          "displayAspect": "16:9",
+          "fps": 25.0,
+          "hdr": null,
+          "height": 576,
+          "interlaced": true,
+          "sampleAspect": "64:45",
+          "width": 720
+        }
+      },
+      {
+        "audio": [
+          {
+            "channels": 6,
+            "codec": "ac3",
+            "lang": "eng",
+            "streamIndex": 1,
+            "title": null
+          },
+          {
+            "channels": 2,
+            "codec": "ac3",
+            "lang": "ger",
+            "streamIndex": 2,
+            "title": null
+          }
+        ],
+        "bdplusRisk": false,
+        "bluray": null,
+        "chapters": [
+          {
+            "endSecs": 25.6,
+            "startSecs": 0.0,
+            "title": null
+          },
+          {
+            "endSecs": 144.16,
+            "startSecs": 25.6,
+            "title": null
+          },
+          {
+            "endSecs": 649.8,
+            "startSecs": 144.16,
+            "title": null
+          },
+          {
+            "endSecs": 1147.16,
+            "startSecs": 649.8,
+            "title": null
+          },
+          {
+            "endSecs": 1197.8,
+            "startSecs": 1147.16,
+            "title": null
+          },
+          {
+            "endSecs": 1224.2,
+            "startSecs": 1197.8,
+            "title": null
+          },
+          {
+            "endSecs": 1225.0,
+            "startSecs": 1224.2,
+            "title": null
+          }
+        ],
+        "cssMethod": null,
+        "durationSecs": 1225.0,
+        "flags": [
+          {
+            "kind": "variant",
+            "of": 4
+          }
+        ],
+        "input": {
+          "kind": "dvdTitle",
+          "path": "DISC/",
+          "title": 12
+        },
+        "makemkv": null,
+        "needsKey": false,
+        "number": 12,
+        "obfuscation": null,
+        "rescue": null,
+        "selected": false,
+        "streamIds": [
+          [0, 480],
+          [1, 128],
+          [2, 129],
+          [3, 32],
+          [4, 33],
+          [5, 34]
+        ],
+        "structuralRisk": false,
+        "structureKnown": true,
+        "subtitles": [
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "eng",
+            "streamIndex": 3,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 4,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 5,
+            "title": null
+          }
+        ],
+        "tracks": {
+          "audio": [2, 1],
+          "defaultAudio": 2,
+          "forcedSubtitles": [],
+          "subtitles": [4, 5, 3]
+        },
+        "transparent": false,
+        "video": {
+          "codec": "mpeg2video",
+          "displayAspect": "16:9",
+          "fps": 25.0,
+          "hdr": null,
+          "height": 576,
+          "interlaced": true,
+          "sampleAspect": "64:45",
+          "width": 720
+        }
+      },
+      {
+        "audio": [
+          {
+            "channels": 6,
+            "codec": "ac3",
+            "lang": "eng",
+            "streamIndex": 1,
+            "title": null
+          },
+          {
+            "channels": 2,
+            "codec": "ac3",
+            "lang": "ger",
+            "streamIndex": 2,
+            "title": null
+          }
+        ],
+        "bdplusRisk": false,
+        "bluray": null,
+        "chapters": [
+          {
+            "endSecs": 159.4,
+            "startSecs": 0.0,
+            "title": null
+          },
+          {
+            "endSecs": 594.8,
+            "startSecs": 159.4,
+            "title": null
+          },
+          {
+            "endSecs": 1147.8,
+            "startSecs": 594.8,
+            "title": null
+          },
+          {
+            "endSecs": 1204.4,
+            "startSecs": 1147.8,
+            "title": null
+          },
+          {
+            "endSecs": 1231.2,
+            "startSecs": 1204.4,
+            "title": null
+          },
+          {
+            "endSecs": 1232.0,
+            "startSecs": 1231.2,
+            "title": null
+          }
+        ],
+        "cssMethod": null,
+        "durationSecs": 1232.0,
+        "flags": [
+          {
+            "kind": "variant",
+            "of": 5
+          }
+        ],
+        "input": {
+          "kind": "dvdTitle",
+          "path": "DISC/",
+          "title": 13
+        },
+        "makemkv": null,
+        "needsKey": false,
+        "number": 13,
+        "obfuscation": null,
+        "rescue": null,
+        "selected": false,
+        "streamIds": [
+          [0, 480],
+          [1, 128],
+          [2, 129],
+          [3, 32],
+          [4, 33],
+          [5, 34]
+        ],
+        "structuralRisk": false,
+        "structureKnown": true,
+        "subtitles": [
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "eng",
+            "streamIndex": 3,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 4,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 5,
+            "title": null
+          }
+        ],
+        "tracks": {
+          "audio": [2, 1],
+          "defaultAudio": 2,
+          "forcedSubtitles": [],
+          "subtitles": [4, 5, 3]
+        },
+        "transparent": false,
+        "video": {
+          "codec": "mpeg2video",
+          "displayAspect": "16:9",
+          "fps": 25.0,
+          "hdr": null,
+          "height": 576,
+          "interlaced": true,
+          "sampleAspect": "64:45",
+          "width": 720
+        }
+      },
+      {
+        "audio": [
+          {
+            "channels": 6,
+            "codec": "ac3",
+            "lang": "eng",
+            "streamIndex": 1,
+            "title": null
+          },
+          {
+            "channels": 2,
+            "codec": "ac3",
+            "lang": "ger",
+            "streamIndex": 2,
+            "title": null
+          }
+        ],
+        "bdplusRisk": false,
+        "bluray": null,
+        "chapters": [
+          {
+            "endSecs": 166.16,
+            "startSecs": 0.0,
+            "title": null
+          },
+          {
+            "endSecs": 555.8,
+            "startSecs": 166.16,
+            "title": null
+          },
+          {
+            "endSecs": 1165.0,
+            "startSecs": 555.8,
+            "title": null
+          },
+          {
+            "endSecs": 1204.32,
+            "startSecs": 1165.0,
+            "title": null
+          },
+          {
+            "endSecs": 1231.2,
+            "startSecs": 1204.32,
+            "title": null
+          },
+          {
+            "endSecs": 1232.0,
+            "startSecs": 1231.2,
+            "title": null
+          }
+        ],
+        "cssMethod": null,
+        "durationSecs": 1232.0,
+        "flags": [
+          {
+            "kind": "variant",
+            "of": 6
+          }
+        ],
+        "input": {
+          "kind": "dvdTitle",
+          "path": "DISC/",
+          "title": 14
+        },
+        "makemkv": null,
+        "needsKey": false,
+        "number": 14,
+        "obfuscation": null,
+        "rescue": null,
+        "selected": false,
+        "streamIds": [
+          [0, 480],
+          [1, 128],
+          [2, 129],
+          [3, 32],
+          [4, 33],
+          [5, 34]
+        ],
+        "structuralRisk": false,
+        "structureKnown": true,
+        "subtitles": [
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "eng",
+            "streamIndex": 3,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 4,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 5,
+            "title": null
+          }
+        ],
+        "tracks": {
+          "audio": [2, 1],
+          "defaultAudio": 2,
+          "forcedSubtitles": [],
+          "subtitles": [4, 5, 3]
+        },
+        "transparent": false,
+        "video": {
+          "codec": "mpeg2video",
+          "displayAspect": "16:9",
+          "fps": 25.0,
+          "hdr": null,
+          "height": 576,
+          "interlaced": true,
+          "sampleAspect": "64:45",
+          "width": 720
+        }
+      },
+      {
+        "audio": [
+          {
+            "channels": 6,
+            "codec": "ac3",
+            "lang": "eng",
+            "streamIndex": 1,
+            "title": null
+          },
+          {
+            "channels": 2,
+            "codec": "ac3",
+            "lang": "ger",
+            "streamIndex": 2,
+            "title": null
+          }
+        ],
+        "bdplusRisk": false,
+        "bluray": null,
+        "chapters": [
+          {
+            "endSecs": 198.24,
+            "startSecs": 0.0,
+            "title": null
+          },
+          {
+            "endSecs": 678.0,
+            "startSecs": 198.24,
+            "title": null
+          },
+          {
+            "endSecs": 1142.56,
+            "startSecs": 678.0,
+            "title": null
+          },
+          {
+            "endSecs": 1178.84,
+            "startSecs": 1142.56,
+            "title": null
+          },
+          {
+            "endSecs": 1206.0,
+            "startSecs": 1178.84,
+            "title": null
+          },
+          {
+            "endSecs": 1206.6,
+            "startSecs": 1206.0,
+            "title": null
+          }
+        ],
+        "cssMethod": null,
+        "durationSecs": 1206.6,
+        "flags": [
+          {
+            "kind": "variant",
+            "of": 7
+          }
+        ],
+        "input": {
+          "kind": "dvdTitle",
+          "path": "DISC/",
+          "title": 15
+        },
+        "makemkv": null,
+        "needsKey": false,
+        "number": 15,
+        "obfuscation": null,
+        "rescue": null,
+        "selected": false,
+        "streamIds": [
+          [0, 480],
+          [1, 128],
+          [2, 129],
+          [3, 32],
+          [4, 33],
+          [5, 34]
+        ],
+        "structuralRisk": false,
+        "structureKnown": true,
+        "subtitles": [
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "eng",
+            "streamIndex": 3,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 4,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 5,
+            "title": null
+          }
+        ],
+        "tracks": {
+          "audio": [2, 1],
+          "defaultAudio": 2,
+          "forcedSubtitles": [],
+          "subtitles": [4, 5, 3]
+        },
+        "transparent": false,
+        "video": {
+          "codec": "mpeg2video",
+          "displayAspect": "16:9",
+          "fps": 25.0,
+          "hdr": null,
+          "height": 576,
+          "interlaced": true,
+          "sampleAspect": "64:45",
+          "width": 720
+        }
+      },
+      {
+        "audio": [
+          {
+            "channels": 6,
+            "codec": "ac3",
+            "lang": "eng",
+            "streamIndex": 1,
+            "title": null
+          },
+          {
+            "channels": 2,
+            "codec": "ac3",
+            "lang": "ger",
+            "streamIndex": 2,
+            "title": null
+          }
+        ],
+        "bdplusRisk": false,
+        "bluray": null,
+        "chapters": [
+          {
+            "endSecs": 86.8,
+            "startSecs": 0.0,
+            "title": null
+          },
+          {
+            "endSecs": 674.0,
+            "startSecs": 86.8,
+            "title": null
+          },
+          {
+            "endSecs": 1165.52,
+            "startSecs": 674.0,
+            "title": null
+          },
+          {
+            "endSecs": 1205.04,
+            "startSecs": 1165.52,
+            "title": null
+          },
+          {
+            "endSecs": 1232.2,
+            "startSecs": 1205.04,
+            "title": null
+          },
+          {
+            "endSecs": 1232.8,
+            "startSecs": 1232.2,
+            "title": null
+          }
+        ],
+        "cssMethod": null,
+        "durationSecs": 1232.8,
+        "flags": [
+          {
+            "kind": "variant",
+            "of": 8
+          }
+        ],
+        "input": {
+          "kind": "dvdTitle",
+          "path": "DISC/",
+          "title": 16
+        },
+        "makemkv": null,
+        "needsKey": false,
+        "number": 16,
+        "obfuscation": null,
+        "rescue": null,
+        "selected": false,
+        "streamIds": [
+          [0, 480],
+          [1, 128],
+          [2, 129],
+          [3, 32],
+          [4, 33],
+          [5, 34]
+        ],
+        "structuralRisk": false,
+        "structureKnown": true,
+        "subtitles": [
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "eng",
+            "streamIndex": 3,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 4,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 5,
+            "title": null
+          }
+        ],
+        "tracks": {
+          "audio": [2, 1],
+          "defaultAudio": 2,
+          "forcedSubtitles": [],
+          "subtitles": [4, 5, 3]
+        },
+        "transparent": false,
+        "video": {
+          "codec": "mpeg2video",
+          "displayAspect": "16:9",
+          "fps": 25.0,
+          "hdr": null,
+          "height": 576,
+          "interlaced": true,
+          "sampleAspect": "64:45",
+          "width": 720
+        }
+      },
+      {
+        "audio": [
+          {
+            "channels": 6,
+            "codec": "ac3",
+            "lang": "eng",
+            "streamIndex": 1,
+            "title": null
+          },
+          {
+            "channels": 2,
+            "codec": "ac3",
+            "lang": "ger",
+            "streamIndex": 2,
+            "title": null
+          }
+        ],
+        "bdplusRisk": false,
+        "bluray": null,
+        "chapters": [
+          {
+            "endSecs": 84.6,
+            "startSecs": 0.0,
+            "title": null
+          },
+          {
+            "endSecs": 743.08,
+            "startSecs": 84.6,
+            "title": null
+          },
+          {
+            "endSecs": 1145.56,
+            "startSecs": 743.08,
+            "title": null
+          },
+          {
+            "endSecs": 1199.4,
+            "startSecs": 1145.56,
+            "title": null
+          },
+          {
+            "endSecs": 1226.4,
+            "startSecs": 1199.4,
+            "title": null
+          },
+          {
+            "endSecs": 1227.0,
+            "startSecs": 1226.4,
+            "title": null
+          }
+        ],
+        "cssMethod": null,
+        "durationSecs": 1227.0,
+        "flags": [
+          {
+            "kind": "variant",
+            "of": 9
+          }
+        ],
+        "input": {
+          "kind": "dvdTitle",
+          "path": "DISC/",
+          "title": 17
+        },
+        "makemkv": null,
+        "needsKey": false,
+        "number": 17,
+        "obfuscation": null,
+        "rescue": null,
+        "selected": false,
+        "streamIds": [
+          [0, 480],
+          [1, 128],
+          [2, 129],
+          [3, 32],
+          [4, 33],
+          [5, 34]
+        ],
+        "structuralRisk": false,
+        "structureKnown": true,
+        "subtitles": [
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "eng",
+            "streamIndex": 3,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 4,
+            "title": null
+          },
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "ger",
+            "streamIndex": 5,
+            "title": null
+          }
+        ],
+        "tracks": {
+          "audio": [2, 1],
+          "defaultAudio": 2,
+          "forcedSubtitles": [],
+          "subtitles": [4, 5, 3]
+        },
+        "transparent": false,
+        "video": {
+          "codec": "mpeg2video",
+          "displayAspect": "16:9",
+          "fps": 25.0,
+          "hdr": null,
+          "height": 576,
+          "interlaced": true,
+          "sampleAspect": "64:45",
+          "width": 720
+        }
+      },
+      {
+        "audio": [
+          {
+            "channels": 6,
+            "codec": "ac3",
+            "lang": "und",
+            "streamIndex": 1,
+            "title": null
+          }
+        ],
+        "bdplusRisk": false,
+        "bluray": null,
+        "chapters": [
+          {
+            "endSecs": 10.08,
+            "startSecs": 0.0,
+            "title": null
+          },
+          {
+            "endSecs": 10.8,
+            "startSecs": 10.08,
+            "title": null
+          }
+        ],
+        "cssMethod": null,
+        "durationSecs": 10.8,
+        "flags": [
+          {
+            "kind": "short"
+          }
+        ],
+        "input": {
+          "kind": "dvdTitle",
+          "path": "DISC/",
+          "title": 18
+        },
+        "makemkv": null,
+        "needsKey": false,
+        "number": 18,
+        "obfuscation": null,
+        "rescue": null,
+        "selected": false,
+        "streamIds": [
+          [0, 480],
+          [1, 128],
+          [2, 32]
+        ],
+        "structuralRisk": false,
+        "structureKnown": true,
+        "subtitles": [
+          {
+            "codec": "dvd_subtitle",
+            "forced": false,
+            "lang": "und",
+            "streamIndex": 2,
+            "title": null
+          }
+        ],
+        "tracks": {
+          "audio": [1],
+          "defaultAudio": 1,
+          "forcedSubtitles": [],
+          "subtitles": []
+        },
+        "transparent": false,
+        "video": {
+          "codec": "mpeg2video",
+          "displayAspect": "16:9",
+          "fps": 25.0,
+          "hdr": null,
+          "height": 576,
+          "interlaced": true,
+          "sampleAspect": "64:45",
+          "width": 720
+        }
+      }
+    ],
+    "uhd": null,
+    "unreadable": [],
+    "warnings": []
+  },
+  "episodes": [
+    {
+      "airDate": null,
+      "number": 1,
+      "overview": "",
+      "runtimeMins": 30,
+      "season": 12,
+      "source": "tvmaze+wikidata",
+      "still": null,
+      "title": ""
+    },
+    {
+      "airDate": null,
+      "number": 2,
+      "overview": "",
+      "runtimeMins": 30,
+      "season": 12,
+      "source": "tvmaze+wikidata",
+      "still": null,
+      "title": ""
+    },
+    {
+      "airDate": null,
+      "number": 3,
+      "overview": "",
+      "runtimeMins": 30,
+      "season": 12,
+      "source": "tvmaze+wikidata",
+      "still": null,
+      "title": ""
+    },
+    {
+      "airDate": null,
+      "number": 4,
+      "overview": "",
+      "runtimeMins": 30,
+      "season": 12,
+      "source": "tvmaze+wikidata",
+      "still": null,
+      "title": ""
+    },
+    {
+      "airDate": null,
+      "number": 5,
+      "overview": "",
+      "runtimeMins": 30,
+      "season": 12,
+      "source": "tvmaze+wikidata",
+      "still": null,
+      "title": ""
+    },
+    {
+      "airDate": null,
+      "number": 6,
+      "overview": "",
+      "runtimeMins": 30,
+      "season": 12,
+      "source": "tvmaze+wikidata",
+      "still": null,
+      "title": ""
+    },
+    {
+      "airDate": null,
+      "number": 7,
+      "overview": "",
+      "runtimeMins": 30,
+      "season": 12,
+      "source": "tvmaze+wikidata",
+      "still": null,
+      "title": ""
+    },
+    {
+      "airDate": null,
+      "number": 8,
+      "overview": "",
+      "runtimeMins": 30,
+      "season": 12,
+      "source": "tvmaze+wikidata",
+      "still": null,
+      "title": ""
+    },
+    {
+      "airDate": null,
+      "number": 9,
+      "overview": "",
+      "runtimeMins": 30,
+      "season": 12,
+      "source": "tvmaze+wikidata",
+      "still": null,
+      "title": ""
+    },
+    {
+      "airDate": null,
+      "number": 10,
+      "overview": "",
+      "runtimeMins": 30,
+      "season": 12,
+      "source": "tvmaze+wikidata",
+      "still": null,
+      "title": ""
+    },
+    {
+      "airDate": null,
+      "number": 11,
+      "overview": "",
+      "runtimeMins": 30,
+      "season": 12,
+      "source": "tvmaze+wikidata",
+      "still": null,
+      "title": ""
+    },
+    {
+      "airDate": null,
+      "number": 12,
+      "overview": "",
+      "runtimeMins": 30,
+      "season": 12,
+      "source": "tvmaze+wikidata",
+      "still": null,
+      "title": ""
+    },
+    {
+      "airDate": null,
+      "number": 13,
+      "overview": "",
+      "runtimeMins": 30,
+      "season": 12,
+      "source": "tvmaze+wikidata",
+      "still": null,
+      "title": ""
+    },
+    {
+      "airDate": null,
+      "number": 14,
+      "overview": "",
+      "runtimeMins": 30,
+      "season": 12,
+      "source": "tvmaze+wikidata",
+      "still": null,
+      "title": ""
+    },
+    {
+      "airDate": null,
+      "number": 15,
+      "overview": "",
+      "runtimeMins": 30,
+      "season": 12,
+      "source": "tvmaze",
+      "still": null,
+      "title": ""
+    },
+    {
+      "airDate": null,
+      "number": 16,
+      "overview": "",
+      "runtimeMins": 30,
+      "season": 12,
+      "source": "tvmaze",
+      "still": null,
+      "title": ""
+    }
+  ],
+  "expect": {
+    "kind": "series",
+    "season": 12,
+    "disc": 1,
+    "startEpisode": 1,
+    "flags": {
+      "1": null,
+      "3": "duplicate",
+      "4": "duplicate",
+      "5": "duplicate",
+      "6": "duplicate",
+      "7": "duplicate",
+      "8": "duplicate",
+      "9": "duplicate",
+      "10": "duplicate",
+      "11": null,
+      "12": null,
+      "13": null,
+      "14": null,
+      "15": null,
+      "16": null,
+      "17": null,
+      "18": "short"
+    },
+    "plan": {
+      "1": "S12E01",
+      "11": "S12E02",
+      "12": "S12E03",
+      "13": "S12E04",
+      "14": "S12E05",
+      "15": "S12E06",
+      "16": "S12E07",
+      "17": "S12E08"
+    }
+  },
+  "expectChecked": true,
+  "label": "TWO_AND_A_HALF_MEN_S12_DISC_1",
+  "note": "Titel 3–9 = Titel 11–17 mit einer führenden Füllzelle (0,48 s); FFmpegs dvdvideo las sie nur Sekunden (0.6.7). Gewählt: 1 und 11–17.",
+  "origin": "real",
+  "structure": {
+    "1": [
+      [4150, 59447],
+      [59448, 212737],
+      [212738, 379893],
+      [379894, 386523],
+      [386524, 389771],
+      [389772, 389817]
+    ],
+    "10": [
+      [4150, 59447],
+      [59448, 212737],
+      [212738, 379893],
+      [379894, 386523],
+      [386524, 389771],
+      [389772, 389817]
+    ],
+    "11": [
+      [389818, 397785],
+      [397786, 448548],
+      [448549, 626742],
+      [626743, 758537],
+      [758538, 777657],
+      [777658, 780946],
+      [780947, 780992]
+    ],
+    "12": [
+      [780993, 788046],
+      [788047, 825908],
+      [825909, 982534],
+      [982535, 1150358],
+      [1150359, 1166554],
+      [1166555, 1169857],
+      [1169858, 1169903]
+    ],
+    "13": [
+      [1169904, 1219329],
+      [1219330, 1359624],
+      [1359625, 1540005],
+      [1540006, 1557809],
+      [1557810, 1561018],
+      [1561019, 1561064]
+    ],
+    "14": [
+      [1561065, 1611139],
+      [1611140, 1739390],
+      [1739391, 1937022],
+      [1937023, 1948710],
+      [1948711, 1952106],
+      [1952107, 1952152]
+    ],
+    "15": [
+      [1952153, 2013137],
+      [2013138, 2166872],
+      [2166873, 2320989],
+      [2320990, 2331891],
+      [2331892, 2335121],
+      [2335122, 2335158]
+    ],
+    "16": [
+      [2335159, 2360685],
+      [2360686, 2550441],
+      [2550442, 2709935],
+      [2709936, 2723218],
+      [2723219, 2726556],
+      [2726557, 2726593]
+    ],
+    "17": [
+      [2726594, 2753560],
+      [2753561, 2965099],
+      [2965100, 3096569],
+      [3096570, 3112705],
+      [3112706, 3116092],
+      [3116093, 3116127]
+    ],
+    "18": [
+      [3116226, 3119848],
+      [3119849, 3119882]
+    ],
+    "3": [
+      [4080, 4149],
+      [389818, 397785],
+      [397786, 448548],
+      [448549, 626742],
+      [626743, 758537],
+      [758538, 777657],
+      [777658, 780946],
+      [780947, 780992]
+    ],
+    "4": [
+      [4080, 4149],
+      [780993, 788046],
+      [788047, 825908],
+      [825909, 982534],
+      [982535, 1150358],
+      [1150359, 1166554],
+      [1166555, 1169857],
+      [1169858, 1169903]
+    ],
+    "5": [
+      [4080, 4149],
+      [1169904, 1219329],
+      [1219330, 1359624],
+      [1359625, 1540005],
+      [1540006, 1557809],
+      [1557810, 1561018],
+      [1561019, 1561064]
+    ],
+    "6": [
+      [4080, 4149],
+      [1561065, 1611139],
+      [1611140, 1739390],
+      [1739391, 1937022],
+      [1937023, 1948710],
+      [1948711, 1952106],
+      [1952107, 1952152]
+    ],
+    "7": [
+      [4080, 4149],
+      [1952153, 2013137],
+      [2013138, 2166872],
+      [2166873, 2320989],
+      [2320990, 2331891],
+      [2331892, 2335121],
+      [2335122, 2335158]
+    ],
+    "8": [
+      [4080, 4149],
+      [2335159, 2360685],
+      [2360686, 2550441],
+      [2550442, 2709935],
+      [2709936, 2723218],
+      [2723219, 2726556],
+      [2726557, 2726593]
+    ],
+    "9": [
+      [4080, 4149],
+      [2726594, 2753560],
+      [2753561, 2965099],
+      [2965100, 3096569],
+      [3096570, 3112705],
+      [3112706, 3116092],
+      [3116093, 3116127]
+    ]
+  }
+}

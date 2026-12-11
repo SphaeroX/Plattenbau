@@ -240,11 +240,8 @@ fn spawn_action(app: AppHandle, action: Action) {
 }
 
 fn fail(id: u64, msg: &str) {
-    if let Ok(mut q) = queue().lock()
-        && let Some(j) = q.job_mut(id)
-    {
-        j.status = JobStatus::Failed;
-        j.error = Some(msg.to_string());
+    if let Ok(mut q) = queue().lock() {
+        q.fail(id, msg);
     }
 }
 

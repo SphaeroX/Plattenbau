@@ -82,6 +82,44 @@ fn seg_len(s: &(u64, u64)) -> u64 {
     s.1.saturating_sub(s.0) + 1
 }
 
+/// Is `outer` exactly `inner` plus cells before and/or after it?
+fn wraps(outer: &[(u64, u64)], inner: &[(u64, u64)]) -> bool {
+    !inner.is_empty() && outer.len() > inner.len() && outer.windows(inner.len()).any(|w| w == inner)
+}
+
+/// A title that is another one plus leading or trailing cells adding less
+/// than a second (filler of the authoring, e.g. a 0.48 s cell before every
+/// episode) is the same content, not another cut: `Duplicate` of the title
+/// without the filler, which stays selected. FFmpeg's `dvdvideo` stopped
+/// reading such titles after seconds (Two and a Half Men S12 D1).
+fn flag_padded_duplicates(titles: &mut [Title], structure: &Structure) {
+    let padding_secs = crate::dvd::ifo::PADDING_MS as f64 / 1000.0;
+    let free: Vec<(u32, f64)> = titles
+        .iter()
+        .filter(|t| t.flags.is_empty())
+        .map(|t| (t.number, t.duration_secs))
+        .collect();
+    let mut found: Vec<(u32, u32)> = Vec::new();
+    for &(n, dur) in &free {
+        let Some(own) = structure.get(&n) else {
+            continue;
+        };
+        let inner = free.iter().find(|&&(m, d)| {
+            m != n
+                && (dur - d).abs() < padding_secs
+                && structure.get(&m).is_some_and(|other| wraps(own, other))
+        });
+        if let Some(&(m, _)) = inner {
+            found.push((n, m));
+        }
+    }
+    for (n, of) in found {
+        if let Some(t) = titles.iter_mut().find(|t| t.number == n) {
+            t.flags.push(TitleFlag::Duplicate { of });
+        }
+    }
+}
+
 /// `Part` and `Variant` from the structure, among titles without a flag.
 fn flag_variants_and_parts(titles: &mut [Title], structure: &Structure) {
     let free: Vec<u32> = titles
@@ -176,6 +214,8 @@ fn flag_with_structure(
             titles[i].flags.push(TitleFlag::Duplicate { of });
         }
     }
+
+    flag_padded_duplicates(titles, structure);
 
     let candidates: Vec<(usize, f64)> = titles
         .iter()

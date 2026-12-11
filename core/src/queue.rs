@@ -126,6 +126,15 @@ pub struct Job {
     /// idle and got a new job): "Gesamt" leaves it out unless it is retried.
     #[serde(default)]
     pub earlier_round: bool,
+    /// Items whose work file was thrown away and read again once already
+    /// (unusable work file): a second time the job fails instead.
+    #[serde(default)]
+    pub restaged: Vec<usize>,
+    /// Volume label of the disc a drive job was queued from: before a step
+    /// reads from the drive, the disc in it must carry the same label. `None`
+    /// (jobs from before 0.6.8, discs without label): not checked.
+    #[serde(default)]
+    pub disc_label: Option<String>,
 }
 
 impl Job {
@@ -158,10 +167,25 @@ impl Job {
             rescue: false,
             rescue_sectors: false,
             earlier_round: false,
+            restaged: Vec::new(),
+            disc_label: None,
         }
     }
 
     /// Disc + compression → read to the work folder first.
+    /// When queued from the drive: keep the volume label of the disc in it
+    /// (`disc_label`), checked before every later read from the drive.
+    pub fn remember_disc(&mut self, drives: &dyn crate::drives::DriveProvider) {
+        if !self.from_drive {
+            return;
+        }
+        self.disc_label = self
+            .items
+            .iter()
+            .find_map(|i| drive_source(&i.title))
+            .and_then(|source| crate::drives::disc_label(drives, source));
+    }
+
     pub fn needs_staging(&self) -> bool {
         self.from_drive && self.profile.is_some()
     }
@@ -263,6 +287,8 @@ impl Queue {
                 rescue: j.rescue,
                 rescue_sectors: j.rescue_sectors,
                 earlier_round: j.earlier_round,
+                restaged: j.restaged.clone(),
+                disc_label: j.disc_label.clone(),
             })
             .collect();
         Queue {
@@ -325,6 +351,18 @@ impl Queue {
             .partition(|j| j.status == JobStatus::Done);
         self.jobs = keep;
         gone
+    }
+
+    /// End job `id` with `msg` before or outside its steps (FFmpeg missing,
+    /// no free space): the error also becomes the last line of its log.
+    pub fn fail(&mut self, id: u64, msg: &str) -> bool {
+        let Some(j) = self.job_mut(id) else {
+            return false;
+        };
+        j.status = JobStatus::Failed;
+        j.error = Some(msg.to_string());
+        j.log.push(format!("Fehler: {msg}"));
+        true
     }
 
     pub fn retry(&mut self, id: u64) -> bool {
@@ -497,6 +535,34 @@ pub trait JobExecutor: Send + Sync {
     ) -> Result<Vec<String>, String>;
     /// After the last item: metadata, cleanup. Returns warnings.
     fn finish(&self, job: &Job) -> Vec<String>;
+    /// The optical drives, for the disc check before a step reads from one.
+    fn drives(&self) -> &dyn crate::drives::DriveProvider {
+        &crate::drives::SystemDrives
+    }
+}
+
+/// The step for item `idx` reads from the drive: reading into the work
+/// folder, or writing without a work file (lossless, sector copy).
+fn reads_from_drive(job: &Job, idx: usize, is_read: bool) -> bool {
+    job.from_drive && (is_read || job.staged.get(idx).cloned().flatten().is_none())
+}
+
+/// Drive path a title is read from.
+fn drive_source(title: &Title) -> Option<&Path> {
+    match &title.input {
+        TitleInput::DvdTitle { path, .. } | TitleInput::BlurayTitle { path, .. } => Some(path),
+        _ => None,
+    }
+}
+
+/// Is the job's disc in the drive? (`Job::disc_label`, see `drives::check_disc`.)
+fn check_disc(exec: &dyn JobExecutor, job: &Job, idx: usize, is_read: bool) -> Result<(), String> {
+    match (&job.disc_label, drive_source(&job.items[idx].title)) {
+        (Some(expected), Some(source)) if reads_from_drive(job, idx, is_read) => {
+            crate::drives::check_disc(exec.drives(), source, expected)
+        }
+        _ => Ok(()),
+    }
 }
 
 fn apply(q: &Mutex<Queue>, id: u64, f: impl FnOnce(&mut Job)) -> Option<Job> {
@@ -522,6 +588,40 @@ fn progress_sink(
 
 /// Run one scheduled action to completion. `q` must live for the whole program
 /// (the Tauri app keeps it in a `static`/leaked box; tests leak it too).
+/// One read or write step of item `idx`: log line, then the executor.
+#[allow(clippy::too_many_arguments)]
+fn run_step(
+    q: &'static Mutex<Queue>,
+    id: u64,
+    current: &Job,
+    idx: usize,
+    is_read: bool,
+    target: &str,
+    exec: &dyn JobExecutor,
+    cancel: &CancelToken,
+    notify: std::sync::Arc<dyn Fn() + Send + Sync>,
+) -> Result<(Option<PathBuf>, Vec<String>), String> {
+    let sink = progress_sink(q, id, notify);
+    apply(q, id, |j| {
+        let number = j.items[idx].title.number;
+        // Reading before an encode only fills the work folder: the archive
+        // (and its series folder) gets the file when it is encoded.
+        j.log.push(if is_read {
+            format!("Einlesen Titel {number} in den Arbeitsordner (Ziel beim Kodieren: {target})")
+        } else {
+            format!("Schreiben Titel {number} → {target}")
+        })
+    });
+    if is_read {
+        exec.read_item(current, idx, sink, cancel)
+            .map(|(path, notes)| (Some(path), notes))
+    } else {
+        let staged = current.staged.get(idx).cloned().flatten();
+        exec.encode_item(current, idx, staged.as_deref(), sink, cancel)
+            .map(|notes| (None, notes))
+    }
+}
+
 pub fn execute_action(
     q: &'static Mutex<Queue>,
     action: Action,
@@ -557,28 +657,34 @@ pub fn execute_action(
         if current.status == JobStatus::Cancelled || cancel.is_cancelled() {
             return;
         }
-        let sink = progress_sink(q, id, notify.clone());
+        // Read again because an earlier work file was of no use: the items
+        // after it are read already.
+        if is_read
+            && current
+                .staged
+                .get(idx)
+                .cloned()
+                .flatten()
+                .is_some_and(|p| p.is_file())
+        {
+            apply(q, id, |j| j.read_next = idx + 1);
+            continue;
+        }
         let started = std::time::Instant::now();
         let target = current.items[idx].output.display().to_string();
-        apply(q, id, |j| {
-            let number = j.items[idx].title.number;
-            // Reading before an encode only fills the work folder: the archive
-            // (and its series folder) gets the file when it is encoded.
-            j.log.push(if is_read {
-                format!(
-                    "Einlesen Titel {number} in den Arbeitsordner (Ziel beim Kodieren: {target})"
-                )
-            } else {
-                format!("Schreiben Titel {number} → {target}")
-            })
-        });
-        let result = if is_read {
-            exec.read_item(&current, idx, sink, cancel)
-                .map(|(path, notes)| (Some(path), notes))
-        } else {
-            let staged = current.staged.get(idx).cloned().flatten();
-            exec.encode_item(&current, idx, staged.as_deref(), sink, cancel)
-                .map(|notes| (None, notes))
+        let result = match check_disc(exec, &current, idx, is_read) {
+            Err(e) => Err(e),
+            Ok(()) => run_step(
+                q,
+                id,
+                &current,
+                idx,
+                is_read,
+                &target,
+                exec,
+                cancel,
+                notify.clone(),
+            ),
         };
         match result {
             Ok((staged, notes)) => {
@@ -604,14 +710,54 @@ pub fn execute_action(
                     ));
                 });
             }
-            Err(e) => {
+            Err(e)
+                if !is_read
+                    && e.starts_with(STAGED_UNUSABLE)
+                    && current.needs_staging()
+                    && !current.restaged.contains(&idx) =>
+            {
+                let staged = current.staged.get(idx).cloned().flatten();
+                if let Some(p) = &staged {
+                    crate::export::remove_part(p);
+                }
                 apply(q, id, |j| {
+                    let number = j.items[idx].title.number;
+                    j.log.push(format!("  {e}"));
+                    j.log.push(format!(
+                        "  Die Zwischendatei von Titel {number} war unbrauchbar und wurde verworfen; der Titel wird neu eingelesen."
+                    ));
+                    j.staged[idx] = None;
+                    j.restaged.push(idx);
+                    j.read_next = j.read_next.min(idx);
+                    j.item_percent = 0.0;
+                    // Encoding → Failed → Waiting: the scheduler reads it again.
+                    if let Ok(s) =
+                        transition(j.status, Event::Fail).and_then(|s| transition(s, Event::Retry))
+                    {
+                        j.status = s;
+                    }
+                });
+                notify();
+                return;
+            }
+            Err(e) => {
+                // A work file that stays unusable does not survive the
+                // failure: „Erneut“ and the rescue read the title again.
+                let unusable = !is_read && e.starts_with(STAGED_UNUSABLE);
+                if unusable && let Some(p) = current.staged.get(idx).cloned().flatten() {
+                    crate::export::remove_part(&p);
+                }
+                apply(q, id, |j| {
+                    if unusable {
+                        j.staged[idx] = None;
+                        j.read_next = j.read_next.min(idx);
+                    }
                     j.log.push(format!("  Fehler: {e}"));
                     if cancel.is_cancelled() {
                         j.status = JobStatus::Cancelled;
                     } else if let Ok(s) = transition(j.status, Event::Fail) {
                         j.status = s;
-                        j.rescuable = e.starts_with(crate::export::READ_ERROR_PREFIX);
+                        j.rescuable = offers_rescue(&e, &current.items[idx].title);
                         j.error = Some(e);
                     }
                 });
@@ -694,6 +840,18 @@ pub fn copies_while_encoding(job: &Job, title: &Title, staged: bool) -> bool {
     !staged && needs_sector_copy(job, title) && (job.profile.is_none() || title.rescue.is_some())
 }
 
+/// A failed step offers „Mit Lücken retten“: after a read error, and when a
+/// DVD title stayed too short (`Incomplete`, also after the sector copy) –
+/// the rescue keeps what was read and reports the rest as a gap.
+fn offers_rescue(error: &str, title: &Title) -> bool {
+    let error = error
+        .strip_prefix(STAGED_UNUSABLE)
+        .map_or(error, |rest| rest.trim_start_matches(':').trim_start());
+    error.starts_with(crate::export::READ_ERROR_PREFIX)
+        || (error.starts_with(crate::export::INCOMPLETE_PREFIX)
+            && matches!(title.input, TitleInput::DvdTitle { .. }))
+}
+
 fn rescues(job: &Job, title: &Title) -> bool {
     job.rescue && !matches!(title.input, TitleInput::MakeMkvTitle { .. })
 }
@@ -705,6 +863,65 @@ fn rescue_notes(title: &Title, report: &crate::rescue::RescueReport) -> Vec<Stri
         title.number,
         report.summary()
     )]
+}
+
+/// FFmpeg's `dvdvideo` ended a DVD title far too early without an error
+/// (`ExportError::Incomplete`): when `allowed`, read the title once more with
+/// `fallback` (the sector copy: cells through libdvdcss, no libdvdnav
+/// navigation) and note that in the job log. If that fails too, the
+/// `Incomplete` error stays, with the reason of the fallback. Every other
+/// result of `first` is passed on (`map_err` for its error).
+pub fn with_sector_fallback<T>(
+    title: &Title,
+    allowed: bool,
+    cancel: &CancelToken,
+    first: Result<T, ExportError>,
+    map_err: fn(ExportError) -> String,
+    fallback: impl FnOnce() -> Result<(T, Vec<String>), String>,
+) -> Result<(T, Vec<String>), String> {
+    let e = match first {
+        Ok(v) => return Ok((v, Vec::new())),
+        Err(e) => e,
+    };
+    let ExportError::Incomplete {
+        reached_secs,
+        total_secs,
+    } = e
+    else {
+        return Err(map_err(e));
+    };
+    if !allowed || cancel.is_cancelled() {
+        return Err(map_err(e));
+    }
+    let note = format!(
+        "Titel {}: FFmpeg hat bei {} von {} ohne Fehler aufgehört – der Titel wurde stattdessen sektorgenau (Zelle für Zelle, ohne DVD-Navigation) gelesen.",
+        title.number,
+        crate::export::clock(reached_secs),
+        crate::export::clock(total_secs)
+    );
+    match fallback() {
+        Ok((v, notes)) => Ok((v, std::iter::once(note).chain(notes).collect())),
+        Err(reason) if cancel.is_cancelled() => Err(reason),
+        Err(reason) => {
+            // The way out stays the last sentence.
+            let hint = crate::export::INCOMPLETE_RESCUE_HINT;
+            let first = map_err(e);
+            let first = first.trim_end_matches(hint).trim_end();
+            Err(format!(
+                "{first} Auch das sektorgenaue Lesen der Zellen ergab keinen vollständigen Titel: {reason} {hint}"
+            ))
+        }
+    }
+}
+
+/// A DVD title read from the drive whose cells are known can fall back to
+/// the sector copy. Folders and images cannot: libdvdcss opens a drive or an
+/// image, the IFO is read from a folder, and only a drive is both.
+fn may_fall_back(job: &Job, title: &Title) -> bool {
+    job.from_drive
+        && title.structure_known
+        && matches!(title.input, TitleInput::DvdTitle { .. })
+        && !needs_sector_copy(job, title)
 }
 
 /// Longest time the sector rescue reads one title before it fills the rest.
@@ -989,6 +1206,77 @@ impl FfmpegExecutor {
         }
         Ok(Some(copy))
     }
+
+    /// Sector copy of `item` after `dvdvideo` ended too early, then `command`
+    /// on the copy into `out`, checked against the title length again.
+    #[allow(clippy::too_many_arguments)]
+    fn fallback_copy(
+        &self,
+        dir: &Path,
+        idx: usize,
+        item: &JobItem,
+        out: &Path,
+        lossless: bool,
+        sink: &mut ProgressSink,
+        cancel: &CancelToken,
+        command: crate::export::TitleCommand,
+    ) -> Result<Vec<String>, FallbackError> {
+        let copy = self
+            .sector_copy(dir, idx, &item.title, lossless, sink, cancel)
+            .map_err(FallbackError::Other)?
+            .ok_or_else(|| {
+                FallbackError::Other("Dieser Titel lässt sich nicht sektorgenau kopieren.".into())
+            })?;
+        let export = ExportJob {
+            title: copy.title.clone(),
+            output: out.to_path_buf(),
+            range: item.range,
+        };
+        let progress = std::mem::replace(sink, Box::new(|_| {}));
+        crate::export::run_whole_title(
+            self.runner.as_ref(),
+            &self.ffmpeg,
+            &export,
+            progress,
+            cancel.clone(),
+            command,
+        )
+        .map_err(FallbackError::Export)?;
+        copy.remove();
+        Ok(copy.notes)
+    }
+}
+
+/// Why the sector-copy fallback failed.
+enum FallbackError {
+    Export(ExportError),
+    Other(String),
+}
+
+/// Start of the error an encode step returns when its work file is of no
+/// use; the queue then throws it away and reads the title again.
+pub const STAGED_UNUSABLE: &str = "Zwischendatei unbrauchbar";
+
+/// The work file itself is the problem: FFmpeg cannot open it (a nearly
+/// empty file of 0.6.7: "Error opening input files: End of file"), or it is
+/// far shorter than the title.
+fn staged_unusable(e: &ExportError) -> bool {
+    match e {
+        ExportError::Incomplete { .. } => true,
+        ExportError::Ffmpeg(msg) => msg.to_ascii_lowercase().contains("error opening input"),
+        _ => false,
+    }
+}
+
+/// End of an encode step: nothing archived → remove the folders it created.
+fn finish_encode(
+    result: Result<Vec<String>, String>,
+    created: &[PathBuf],
+) -> Result<Vec<String>, String> {
+    if result.is_err() {
+        crate::archive::remove_empty_dirs(created);
+    }
+    result
 }
 
 impl JobExecutor for FfmpegExecutor {
@@ -1047,15 +1335,41 @@ impl JobExecutor for FfmpegExecutor {
             .map_err(stage_error)?;
             return Ok((out, rescue_notes(&item.title, &report)));
         }
-        crate::export::run_stage(
+        // The sink is needed again by the fallback: share it.
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(sink));
+        let first = crate::export::run_stage(
             self.runner.as_ref(),
             &self.ffmpeg,
             &export,
-            sink,
+            crate::export::shared_sink(shared.clone()),
             cancel.clone(),
-        )
-        .map_err(stage_error)?;
-        Ok((out, Vec::new()))
+        );
+        let ((), notes) = with_sector_fallback(
+            &item.title,
+            may_fall_back(job, &item.title),
+            cancel,
+            first,
+            stage_error,
+            || {
+                let mut sink = crate::export::shared_sink(shared.clone());
+                self.fallback_copy(
+                    &dir,
+                    idx,
+                    item,
+                    &out,
+                    job.profile.is_none(),
+                    &mut sink,
+                    cancel,
+                    crate::export::stage_command,
+                )
+                .map_err(|e| match e {
+                    FallbackError::Export(e) => stage_error(e),
+                    FallbackError::Other(s) => s,
+                })
+                .map(|notes| ((), notes))
+            },
+        )?;
+        Ok((out, notes))
     }
 
     fn encode_item(
@@ -1106,6 +1420,41 @@ impl JobExecutor for FfmpegExecutor {
             range,
         };
         let result = match &job.profile {
+            Some(p) if input.is_some() => {
+                let staged = input.unwrap_or(Path::new(""));
+                if !staged.is_file() {
+                    return finish_encode(
+                        Err(format!("{STAGED_UNUSABLE}: {} fehlt.", staged.display())),
+                        &created,
+                    );
+                }
+                // Only a straight DVD read can be silently short; a rescue
+                // read is shorter by its gaps on purpose.
+                let encode =
+                    if matches!(item.title.input, TitleInput::DvdTitle { .. }) && !job.rescue {
+                        crate::encode::run_encode_whole_title
+                    } else {
+                        crate::encode::run_encode
+                    };
+                let result = encode(
+                    self.runner.as_ref(),
+                    &self.ffmpeg,
+                    &export,
+                    p,
+                    &self.encoder,
+                    sink,
+                    cancel.clone(),
+                );
+                return finish_encode(
+                    result
+                        .map(|()| Vec::new())
+                        .map_err(|e| match staged_unusable(&e) {
+                            true => format!("{STAGED_UNUSABLE}: {e}"),
+                            false => e.to_string(),
+                        }),
+                    &created,
+                );
+            }
             Some(p) => crate::encode::run_encode(
                 self.runner.as_ref(),
                 &self.ffmpeg,
@@ -1133,22 +1482,52 @@ impl JobExecutor for FfmpegExecutor {
                 crate::export::remux_command,
             )
             .map(|report| rescue_notes(&item.title, &report)),
-            None => crate::export::run_export(
-                self.runner.as_ref(),
-                &self.ffmpeg,
-                &export,
-                sink,
-                cancel.clone(),
-            )
-            .map(|()| Vec::new()),
+            None => {
+                let shared = std::sync::Arc::new(std::sync::Mutex::new(sink));
+                let first = crate::export::run_export(
+                    self.runner.as_ref(),
+                    &self.ffmpeg,
+                    &export,
+                    crate::export::shared_sink(shared.clone()),
+                    cancel.clone(),
+                );
+                return finish_encode(
+                    with_sector_fallback(
+                        &item.title,
+                        input.is_none() && may_fall_back(job, &item.title),
+                        cancel,
+                        first,
+                        |e| e.to_string(),
+                        || {
+                            let mut sink = crate::export::shared_sink(shared.clone());
+                            self.fallback_copy(
+                                &self.work_dir(job),
+                                idx,
+                                item,
+                                &item.output,
+                                true,
+                                &mut sink,
+                                cancel,
+                                crate::export::remux_command,
+                            )
+                            .map_err(|e| match e {
+                                FallbackError::Export(e) => e.to_string(),
+                                FallbackError::Other(s) => s,
+                            })
+                            .map(|notes| ((), notes))
+                        },
+                    )
+                    .map(|((), notes)| notes),
+                    &created,
+                );
+            }
         };
-        if result.is_err() {
-            // Nothing was archived: do not leave the empty folders behind.
-            crate::archive::remove_empty_dirs(&created);
-        } else if let Some(c) = &copy {
+        if result.is_ok()
+            && let Some(c) = &copy
+        {
             c.remove();
         }
-        result.map_err(|e| e.to_string())
+        finish_encode(result.map_err(|e| e.to_string()), &created)
     }
 
     fn finish(&self, job: &Job) -> Vec<String> {

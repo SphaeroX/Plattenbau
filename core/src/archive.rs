@@ -24,8 +24,11 @@ pub trait DiskSpace: Send + Sync {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemDiskSpace;
 
+/// Nearest existing folder at or above `path`. A folder, not a file:
+/// `GetDiskFreeSpaceExW` fails for a file path, and the target of a retried
+/// job already exists as a file once its first episode was written.
 fn existing_ancestor(path: &Path) -> Option<PathBuf> {
-    path.ancestors().find(|p| p.exists()).map(Path::to_path_buf)
+    path.ancestors().find(|p| p.is_dir()).map(Path::to_path_buf)
 }
 
 impl DiskSpace for SystemDiskSpace {

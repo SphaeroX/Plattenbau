@@ -148,6 +148,8 @@ pub fn run_rescue(
     let mut gap_start: Option<f64> = None;
     let mut failures = 0;
     let mut pos = start;
+    // A silent early end (DVD) is a gap like a read error.
+    let silent_end = crate::export::may_end_silently(&job.title);
     let discard = |pieces: &[PathBuf]| pieces.iter().for_each(|p| remove_part(p));
 
     while pos < end - MIN_PIECE_SECS {
@@ -160,7 +162,15 @@ pub fn run_rescue(
         let cmd = command(ffmpeg, &job.title, &piece, piece_job.range);
         let progress = piece_sink(&sink, pos - start, total);
         let result = with_chapter_file(&piece_job, || {
-            run_ffmpeg_keep_partial(runner, &cmd, &piece, end - pos, progress, cancel.clone())
+            run_ffmpeg_keep_partial(
+                runner,
+                &cmd,
+                &piece,
+                end - pos,
+                progress,
+                cancel.clone(),
+                silent_end,
+            )
         });
         match result {
             Ok(()) => {
@@ -170,7 +180,10 @@ pub fn run_rescue(
                 }
                 pos = end;
             }
-            Err(ExportError::ReadError { reached_secs, .. }) if reached_secs > MIN_PIECE_SECS => {
+            Err(
+                ExportError::ReadError { reached_secs, .. }
+                | ExportError::Incomplete { reached_secs, .. },
+            ) if reached_secs > MIN_PIECE_SECS => {
                 pieces.push(piece);
                 if let Some(g) = gap_start.take() {
                     gaps.push((g, pos));
@@ -182,7 +195,7 @@ pub fn run_rescue(
             }
             // Nothing readable here (a read error right away, or FFmpeg giving
             // up while seeking into the damaged area): jump further.
-            Err(ExportError::ReadError { .. }) => {
+            Err(ExportError::ReadError { .. } | ExportError::Incomplete { .. }) => {
                 remove_part(&piece);
                 gap_start.get_or_insert(pos);
                 failures += 1;

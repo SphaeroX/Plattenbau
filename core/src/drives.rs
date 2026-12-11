@@ -3,7 +3,7 @@
 //! Platform calls live behind [`DriveProvider`] so the logic is testable without hardware.
 //! Nothing here decrypts or bypasses copy protection – protected discs are only recognized.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use thiserror::Error;
@@ -40,6 +40,44 @@ pub enum DriveError {
 pub trait DriveProvider: Send + Sync {
     fn list(&self) -> Vec<DriveInfo>;
     fn eject(&self, letter: &str) -> Result<(), DriveError>;
+}
+
+/// Drive holding `source` (`E:\`, `e:`, `E:\VIDEO_TS`), by its letter.
+fn drive_of<'a>(drives: &'a [DriveInfo], source: &Path) -> Option<&'a DriveInfo> {
+    let s = source.to_string_lossy();
+    let letter = s.get(..2)?;
+    drives
+        .iter()
+        .find(|d| d.letter.eq_ignore_ascii_case(letter))
+}
+
+/// Volume label of the disc in the drive holding `source`, if known. Kept
+/// with a job from the drive (`Job::disc_label`).
+pub fn disc_label(drives: &dyn DriveProvider, source: &Path) -> Option<String> {
+    drive_of(&drives.list(), source).and_then(|d| d.label.clone())
+}
+
+/// Before reading from the drive: is the disc of the job (`expected`) in it?
+/// A drive that cannot be found, or a disc without a known label, is not
+/// checked (as before the check existed).
+pub fn check_disc(drives: &dyn DriveProvider, source: &Path, expected: &str) -> Result<(), String> {
+    let list = drives.list();
+    let Some(d) = drive_of(&list, source) else {
+        return Ok(());
+    };
+    if !d.has_media {
+        return Err(format!(
+            "Im Laufwerk {} liegt keine Disc. Der Auftrag gehört zur Disc „{expected}“: bitte diese Disc einlegen und „Erneut“ wählen.",
+            d.letter
+        ));
+    }
+    match &d.label {
+        Some(label) if label != expected => Err(format!(
+            "Im Laufwerk {} liegt die Disc „{label}“, der Auftrag gehört aber zur Disc „{expected}“. Bitte die richtige Disc einlegen und „Erneut“ wählen; gelesen wurde nichts.",
+            d.letter
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// Events between two snapshots. A changed label counts as remove + insert.

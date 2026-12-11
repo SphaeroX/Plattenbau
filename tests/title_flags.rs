@@ -256,6 +256,61 @@ mod variants {
         assert!(flags_of(&ts, 3).is_empty());
     }
 
+    /// Two and a Half Men S12 D1: title 3 = title 11 plus a leading 0.48 s
+    /// cell. Not two cuts: the title without the filler stays selected.
+    #[test]
+    fn fuellzelle_am_anfang_ist_keine_andere_fassung() {
+        let mut ts = vec![title(3, 1232.48, 8), title(11, 1232.0, 7)];
+        let cells: HashMap<u32, Vec<(u64, u64)>> = HashMap::from([
+            (3, vec![(4080, 4149), (389818, 397785), (397786, 448548)]),
+            (11, vec![(389818, 397785), (397786, 448548)]),
+        ]);
+        flag_titles_with_structure(&mut ts, &FlagRules::default(), &cells);
+        assert_eq!(flags_of(&ts, 3), vec![TitleFlag::Duplicate { of: 11 }]);
+        assert!(flags_of(&ts, 11).is_empty());
+        assert!(!ts[0].selected, "Titel mit Füllzelle wird abgewählt");
+        assert!(ts[1].selected);
+    }
+
+    #[test]
+    fn fuellzelle_am_ende_ebenso() {
+        let mut ts = vec![title(1, 1300.0, 6), title(2, 1300.6, 6)];
+        let cells: HashMap<u32, Vec<(u64, u64)>> = HashMap::from([
+            (1, vec![(0, 999), (1000, 1999)]),
+            (2, vec![(0, 999), (1000, 1999), (5000, 5040)]),
+        ]);
+        flag_titles_with_structure(&mut ts, &FlagRules::default(), &cells);
+        assert!(flags_of(&ts, 1).is_empty());
+        assert_eq!(flags_of(&ts, 2), vec![TitleFlag::Duplicate { of: 1 }]);
+    }
+
+    #[test]
+    fn zusatzzelle_ab_einer_sekunde_bleibt_eine_fassung() {
+        // A real extra scene at the start: both stay selected as before.
+        let mut ts = vec![title(3, 1233.5, 8), title(11, 1232.0, 7)];
+        let cells: HashMap<u32, Vec<(u64, u64)>> = HashMap::from([
+            (3, vec![(4080, 4149), (389818, 397785), (397786, 448548)]),
+            (11, vec![(389818, 397785), (397786, 448548)]),
+        ]);
+        flag_titles_with_structure(&mut ts, &FlagRules::default(), &cells);
+        assert!(flags_of(&ts, 3).is_empty());
+        assert_eq!(flags_of(&ts, 11), vec![TitleFlag::Variant { of: 3 }]);
+        assert!(ts.iter().all(|t| t.selected));
+    }
+
+    #[test]
+    fn kurze_zelle_in_der_mitte_bleibt_eine_fassung() {
+        // Only leading/trailing cells are filler; a cell in the middle is content.
+        let mut ts = vec![title(1, 1300.5, 6), title(2, 1300.0, 6)];
+        let cells: HashMap<u32, Vec<(u64, u64)>> = HashMap::from([
+            (1, vec![(0, 999), (5000, 5040), (1000, 1999)]),
+            (2, vec![(0, 999), (1000, 1999)]),
+        ]);
+        flag_titles_with_structure(&mut ts, &FlagRules::default(), &cells);
+        assert!(flags_of(&ts, 1).is_empty());
+        assert_eq!(flags_of(&ts, 2), vec![TitleFlag::Variant { of: 1 }]);
+    }
+
     #[test]
     fn ohne_struktur_keine_fassungen() {
         let mut ts = vec![title(1, 7200.0, 0), title(2, 7900.0, 0)];

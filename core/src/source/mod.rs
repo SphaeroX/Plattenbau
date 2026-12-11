@@ -307,7 +307,9 @@ pub struct SubtitleTrack {
 pub enum TitleFlag {
     /// Shorter than the minimum duration (menus, logos, trailers).
     Short,
-    /// Same length and chapter structure as an earlier title.
+    /// Same length and chapter structure as an earlier title (same cells
+    /// when the structure is known), or title `of` plus filler cells under a
+    /// second at its start or end (`of` may then be a later title).
     Duplicate { of: u32 },
     /// Concatenation of several other titles ("Play All").
     PlayAll,

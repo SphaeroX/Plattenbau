@@ -264,3 +264,28 @@ fn new_folders_are_reported_and_removed_again_while_empty() {
     assert!(!season.exists());
     assert!(root.join("Serien/Serie (2005)/tvshow.nfo").is_file());
 }
+
+/// "Erneut" after the first episode was written: the space check asks for the
+/// first target of the job, which now exists as a file. Windows'
+/// `GetDiskFreeSpaceExW` only takes a folder, so the check failed with
+/// „Freier Speicherplatz … konnte nicht ermittelt werden.“
+#[test]
+fn system_disk_space_works_for_an_existing_target_file() {
+    let d = common::scratch_dir("space-existing-file");
+    let file = d.join("S12E01 - Der Heiratsantrag.mkv");
+    std::fs::write(&file, b"schon archiviert").unwrap();
+    let free = SystemDiskSpace.free_bytes(&file);
+    assert!(free.is_some_and(|f| f > 0), "{free:?}");
+    assert!(
+        !matches!(
+            check_space(&SystemDiskSpace, &file, 0.0),
+            Err(SpaceError::Unknown(_))
+        ),
+        "Platz muss für eine schon geschriebene Zieldatei ermittelbar sein"
+    );
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        b"schon archiviert",
+        "die Prüfung fasst die Datei nicht an"
+    );
+}

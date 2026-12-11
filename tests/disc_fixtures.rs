@@ -198,3 +198,46 @@ fn echte_discs_auch_mit_genauen_laufzeiten() {
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
+
+/// Two and a Half Men S12 D1: titles 3–9 are titles 11–17 plus a 0.48 s
+/// filler cell. Exactly the eight episodes are proposed, none twice.
+#[test]
+fn fuellzellen_titel_ergeben_keine_zusaetzlichen_episoden() {
+    let (_, f) = fixtures()
+        .into_iter()
+        .find(|(n, _)| n == "two_and_a_half_men_s12d1.json")
+        .expect("Fixture fehlt");
+    let mut titles = f.analysis.titles.clone();
+    let structure: Structure = f
+        .structure
+        .iter()
+        .map(|(k, v)| (k.parse().unwrap(), v.clone()))
+        .collect();
+    flag_titles_with_structure(&mut titles, &FlagRules::default(), &structure);
+    let selected: Vec<u32> = titles
+        .iter()
+        .filter(|t| t.selected)
+        .map(|t| t.number)
+        .collect();
+    assert_eq!(selected, vec![1, 11, 12, 13, 14, 15, 16, 17]);
+    let plan = propose_series_with_unreadable(
+        &titles,
+        &f.analysis.unreadable,
+        &f.episodes,
+        12,
+        1,
+        &MatchRules::default(),
+    );
+    let got: Vec<(u32, String)> = plan
+        .items
+        .iter()
+        .filter(|i| i.assignment.episodes().is_some())
+        .map(|i| (i.title_number, plan_name(&i.assignment)))
+        .collect();
+    let want: Vec<(u32, String)> = [1, 11, 12, 13, 14, 15, 16, 17]
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (*n, format!("S12E{:02}", i + 1)))
+        .collect();
+    assert_eq!(got, want);
+}

@@ -6,8 +6,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::export::{
-    ExportError, ExportJob, ProgressSink, base_args, input_with_range, run_ffmpeg_with_progress,
-    stream_args,
+    ExportError, ExportJob, ProgressSink, base_args, input_with_range, stream_args,
 };
 use crate::process::{CancelToken, CommandSpec, ProcessRunner};
 use crate::source::Title;
@@ -411,9 +410,55 @@ pub fn run_encode(
     on_progress: ProgressSink,
     cancel: CancelToken,
 ) -> Result<(), ExportError> {
+    encode_with(
+        runner,
+        ffmpeg,
+        job,
+        profile,
+        encoder,
+        on_progress,
+        cancel,
+        crate::export::runner_for(&job.title),
+    )
+}
+
+/// [`run_encode`] from a work file the disc was read into: its length is
+/// checked against the title (a work file of 0.6.7 may hold only seconds).
+pub fn run_encode_whole_title(
+    runner: &dyn ProcessRunner,
+    ffmpeg: &Path,
+    job: &ExportJob,
+    profile: &OutputProfile,
+    encoder: &str,
+    on_progress: ProgressSink,
+    cancel: CancelToken,
+) -> Result<(), ExportError> {
+    encode_with(
+        runner,
+        ffmpeg,
+        job,
+        profile,
+        encoder,
+        on_progress,
+        cancel,
+        crate::export::run_ffmpeg_whole_title,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn encode_with(
+    runner: &dyn ProcessRunner,
+    ffmpeg: &Path,
+    job: &ExportJob,
+    profile: &OutputProfile,
+    encoder: &str,
+    on_progress: ProgressSink,
+    cancel: CancelToken,
+    run: crate::export::FfmpegRun,
+) -> Result<(), ExportError> {
     let cmd = encode_command(ffmpeg, &job.title, &job.output, job.range, profile, encoder);
     crate::export::with_chapter_file(job, || {
-        run_ffmpeg_with_progress(
+        run(
             runner,
             &cmd,
             &job.output,

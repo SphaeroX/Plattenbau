@@ -213,8 +213,11 @@ pub fn title_chapters(root: &Path, title: u32) -> Option<Vec<(u64, u64)>> {
     title_chapters_ms(&ifo, ttn).ok().filter(|c| !c.is_empty())
 }
 
-/// Below this a title is filler, if it is also this small (2 MB).
-const PADDING_MS: u64 = 1000;
+/// Below this a title is filler, if it is also this small (2 MB). The same
+/// second FFmpeg's `dvdvideo -trim` uses for "padding cells"; cells at the
+/// start or end of a title that add less than this are filler, too
+/// (`source::flags`).
+pub(crate) const PADDING_MS: u64 = 1000;
 const PADDING_SECTORS: u64 = 1024;
 
 /// The title is a filler of the authoring (well under a second, a few
