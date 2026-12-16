@@ -1,7 +1,11 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { save } from "@tauri-apps/plugin-dialog";
 
   import {
+    cancelIso,
+    exportIso,
+    onIsoProgress,
     onQueueChanged,
     queueCancel,
     queueGet,
@@ -23,11 +27,78 @@
     shutdownSet,
     type ShutdownState,
   } from "../power";
+  import { isoDefaultTarget, isoSource, type IsoExportState } from "../queue";
   import { resetSource, session } from "../session.svelte";
+  import type { IsoProgressData, Job } from "../types";
 
   let error: string | null = $state(null);
   let reportPath: string | null = $state(null);
   let shutdown: ShutdownState = $state({ armed: false, pendingSecs: null });
+  let isoJobId: number | null = $state(null);
+  let isoRunning = $state(false);
+  let isoProgress: IsoProgressData | null = $state(null);
+  let isoResult: string | null = $state(null);
+  let isoError: string | null = $state(null);
+  let unIso: (() => void) | null = null;
+
+  async function listenIso() {
+    if (unIso) return;
+    try {
+      unIso = await onIsoProgress((p) => (isoProgress = p));
+    } catch {
+      unIso = null;
+    }
+  }
+  let iso: IsoExportState | null = $derived(
+    isoJobId === null
+      ? null
+      : {
+          jobId: isoJobId,
+          running: isoRunning,
+          progress: isoProgress,
+          result: isoResult,
+          error: isoError,
+        },
+  );
+
+  function errorText(e: unknown): string {
+    if (typeof e === "string") return e;
+    if (e instanceof Error) return e.message;
+    return String(e);
+  }
+
+  async function startIso(job: Job) {
+    const source = isoSource(job);
+    if (!source || isoRunning) return;
+    isoJobId = job.id;
+    isoProgress = null;
+    isoResult = null;
+    isoError = null;
+    let target: string | null;
+    try {
+      target = await save({
+        defaultPath: isoDefaultTarget(source),
+        filters: [{ name: "ISO-Abbild", extensions: ["iso"] }],
+      });
+    } catch (e) {
+      isoError = errorText(e);
+      return;
+    }
+    if (!target) {
+      isoJobId = null;
+      return;
+    }
+    isoRunning = true;
+    await listenIso();
+    try {
+      isoResult = await exportIso(source, target);
+    } catch (e) {
+      isoError = errorText(e);
+    } finally {
+      isoRunning = false;
+      isoProgress = null;
+    }
+  }
 
   async function report() {
     if (!session.targetDir) {
@@ -53,6 +124,8 @@
     const unShutdown = onShutdownChanged((s) => (shutdown = s)).catch(() => null);
     return () => {
       un.then((f) => f());
+      unIso?.();
+      unIso = null;
       unShutdown.then((f) => f?.());
     };
   });
@@ -100,6 +173,9 @@
   onRescue={(id) => guard(queueRetryRescue(id))}
   onRescueSectors={(id) => guard(queueRetryRescueSectors(id))}
   onRemoveFinished={() => guard(queueRemoveFinished())}
+  {iso}
+  onIso={(job) => guard(startIso(job))}
+  onIsoCancel={() => guard(Promise.resolve(cancelIso()))}
 />
 
 <style>

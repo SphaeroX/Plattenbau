@@ -6,21 +6,26 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::bdplus::{BdPlusMaterial, TableState, VmState};
 use super::makemkv::LicenseState;
+use super::uhd::LibreDriveState;
 use super::{inspect, keydb};
+use crate::drive_profile::{DriveProfile, system_profile};
 
 /// One DLL found on disk, with a hash for bug reports.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
 pub struct DllInfo {
     pub path: PathBuf,
     pub size: u64,
     pub sha256: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
 pub struct KeydbInfo {
     pub path: Option<PathBuf>,
     pub exists: bool,
@@ -30,15 +35,30 @@ pub struct KeydbInfo {
     pub age_days: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct BdPlusInfo {
     pub dir: Option<PathBuf>,
     pub dll: Option<PathBuf>,
     pub material: BdPlusMaterial,
 }
 
+impl Default for BdPlusInfo {
+    fn default() -> Self {
+        Self {
+            dir: None,
+            dll: None,
+            material: BdPlusMaterial {
+                vm: VmState::Missing,
+                tables: TableState::Missing,
+            },
+        }
+    }
+}
+
 /// Facts of the last analysed disc (never a key).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
 pub struct DiscInfo {
     pub path: PathBuf,
     pub mkb_version: Option<u16>,
@@ -46,9 +66,13 @@ pub struct DiscInfo {
     pub bdplus: bool,
     pub has_disc_inf: bool,
     pub disc_id: Option<String>,
+    pub bdplus_generation: Option<u8>,
+    pub bdplus_date: Option<String>,
+    pub three_d: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Diagnostics {
     pub app: String,
     pub os: String,
@@ -58,6 +82,8 @@ pub struct Diagnostics {
     pub keydb: KeydbInfo,
     pub bdplus: BdPlusInfo,
     pub drive: Option<String>,
+    pub drive_profile: Option<DriveProfile>,
+    pub libredrive: Option<LibreDriveState>,
     pub disc: Option<DiscInfo>,
     pub structural: bool,
     pub makemkv: Option<PathBuf>,
@@ -131,6 +157,22 @@ fn keydb_info(path: Option<&Path>) -> KeydbInfo {
     }
 }
 
+/// Drive letter from a diagnostics label like `E: LABEL` or `E:`. Other
+/// strings (e.g. a model name) are not treated as a drive.
+fn drive_letter(drive: &str) -> Option<String> {
+    let s = drive.trim();
+    let mut chars = s.chars();
+    let first = chars.next()?;
+    if !first.is_ascii_alphabetic() {
+        return None;
+    }
+    match chars.next() {
+        Some(':') => Some(format!("{}:", first.to_ascii_uppercase())),
+        None => Some(first.to_ascii_uppercase().to_string()),
+        _ => None,
+    }
+}
+
 pub fn collect(input: &DiagnosticInput) -> Diagnostics {
     let material = match input.bdplus_dir.as_deref() {
         Some(dir) => BdPlusMaterial::read(dir),
@@ -148,8 +190,18 @@ pub fn collect(input: &DiagnosticInput) -> Diagnostics {
             bdplus: info.bdplus,
             has_disc_inf: info.has_disc_inf,
             disc_id: info.disc_id,
+            bdplus_generation: info.bdplus_code.map(|c| c.generation),
+            bdplus_date: info
+                .bdplus_code
+                .map(|c| format!("{:04}-{:02}-{:02}", c.year, c.month, c.day)),
+            three_d: info.is_3d,
         }
     });
+    let drive_profile = input
+        .drive
+        .as_deref()
+        .and_then(drive_letter)
+        .and_then(|letter| system_profile(&letter));
     Diagnostics {
         app: input.app_version.clone(),
         os: input.os.clone(),
@@ -163,6 +215,8 @@ pub fn collect(input: &DiagnosticInput) -> Diagnostics {
             material,
         },
         drive: input.drive.clone(),
+        drive_profile,
+        libredrive: None,
         disc,
         structural: input.structural,
         makemkv: input.makemkv.clone(),
@@ -201,6 +255,51 @@ fn replace_path_component(text: &str, name: &str, with: &str) -> String {
 
 fn yes(b: bool) -> &'static str {
     if b { "ja" } else { "nein" }
+}
+
+fn optional_bool(value: Option<bool>) -> &'static str {
+    match value {
+        Some(true) => "ja",
+        Some(false) => "nein",
+        None => "unbekannt",
+    }
+}
+
+fn profile_name(code: u16) -> &'static str {
+    match code {
+        0x0008 => "CD-ROM",
+        0x0009 => "CD-R",
+        0x000A => "CD-RW",
+        0x0010 | 0x0080 => "DVD-ROM",
+        0x0011 => "DVD-R",
+        0x0012 => "DVD-RAM",
+        0x0013 => "DVD-RW",
+        0x0014 => "DVD-RW (Restricted Overwrite)",
+        0x0015 => "DVD-R DL",
+        0x001A => "DVD+RW",
+        0x001B => "DVD+R",
+        0x002A => "DVD+RW DL",
+        0x002B => "DVD+R DL",
+        0x0040 => "BD-ROM",
+        0x0041 => "BD-R",
+        0x0042 => "BD-R",
+        0x0043 => "BD-RE",
+        0x0050 => "HD DVD-ROM",
+        0x0051 => "HD DVD-R",
+        0x0052 => "HD DVD-RW",
+        0x0053 => "HD DVD-RAM",
+        _ => "unbekannt",
+    }
+}
+
+fn libre_drive_text(state: LibreDriveState) -> &'static str {
+    match state {
+        LibreDriveState::Enabled => "Enabled",
+        LibreDriveState::PossibleNotEnabled => "Possible, not yet enabled",
+        LibreDriveState::PossiblePatchedFirmware => "Possible (mit gepatchter Firmware)",
+        LibreDriveState::Unavailable => "Nicht verfügbar",
+        LibreDriveState::Unknown => "Unbekannt",
+    }
 }
 
 impl Diagnostics {
@@ -295,18 +394,77 @@ impl Diagnostics {
                 let _ = writeln!(t, "Laufwerk: kein optisches Laufwerk gefunden");
             }
         }
+        if let Some(p) = &self.drive_profile {
+            let _ = writeln!(t, "[Laufwerk]");
+            let _ = writeln!(t, "Hersteller: {}", p.vendor);
+            let _ = writeln!(t, "Modell: {}", p.product);
+            let _ = writeln!(t, "Revision: {}", p.revision);
+            let _ = writeln!(
+                t,
+                "Firmware-Datum: {}",
+                p.firmware_date.as_deref().unwrap_or("unbekannt")
+            );
+            if let Some(serial) = p.serial.as_deref() {
+                if anonymize {
+                    let _ = writeln!(t, "Seriennummer: (ausgeblendet)");
+                } else {
+                    let _ = writeln!(t, "Seriennummer: {serial}");
+                }
+            }
+            let _ = writeln!(
+                t,
+                "AACS-Version: {}",
+                p.aacs_version
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|| "unbekannt".into())
+            );
+            let _ = writeln!(t, "AACS active: {}", optional_bool(p.aacs_active));
+            let _ = writeln!(
+                t,
+                "Bus-Encryption-Unterstützung: {}",
+                optional_bool(p.bus_encryption_support)
+            );
+            let _ = writeln!(t, "Read-Drive-Cert: {}", optional_bool(p.read_drive_cert));
+            let _ = writeln!(
+                t,
+                "AGID-Anzahl: {}",
+                p.agid_count
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|| "unbekannt".into())
+            );
+            let _ = writeln!(
+                t,
+                "Current Profile: {}",
+                match p.current_profile {
+                    Some(code) => format!("0x{code:04X} ({})", profile_name(code)),
+                    None => "unbekannt".into(),
+                }
+            );
+        }
+        if let Some(state) = self.libredrive {
+            let _ = writeln!(t, "LibreDrive: {}", libre_drive_text(state));
+        }
         match &self.disc {
             Some(d) => {
                 let _ = writeln!(
                     t,
-                    "Disc {} | MKB: {} | AACS: {} | BD+: {} | disc.inf: {} | Disc-ID: {}",
+                    "Disc {} | MKB: {} | AACS: {} | BD+: {} | 3D: {} | disc.inf: {} | Disc-ID: {}",
                     d.path.display(),
                     d.mkb_version.map(|v| v.to_string()).unwrap_or_default(),
                     yes(d.aacs),
                     yes(d.bdplus),
+                    yes(d.three_d),
                     yes(d.has_disc_inf),
                     d.disc_id.as_deref().unwrap_or("unbekannt")
                 );
+                if let Some(generation) = d.bdplus_generation {
+                    let _ = writeln!(
+                        t,
+                        "BD+ Gen {} ({})",
+                        generation,
+                        d.bdplus_date.as_deref().unwrap_or("Datum unbekannt")
+                    );
+                }
             }
             None => {
                 let _ = writeln!(t, "Disc: keine Disc analysiert");

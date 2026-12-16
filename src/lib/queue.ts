@@ -1,4 +1,4 @@
-import type { Job, JobStatus, Queue } from "./types";
+import type { IsoProgressData, Job, JobStatus, Queue } from "./types";
 
 const LABELS: Record<JobStatus, string> = {
   waiting: "Wartet",
@@ -148,6 +148,77 @@ export function phaseHint(j: Job): string | null {
 }
 
 export const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+
+const ISO_EXT = /\.iso$/i;
+const EXTRA_DIRS = ["extras", "featurettes", "behind the scenes", "trailers"];
+
+function trimmedPath(p: string): string {
+  return p.replace(/[\\/]+$/, "");
+}
+
+function parentDir(p: string): string {
+  const clean = trimmedPath(p);
+  const i = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
+  if (i < 0) return "";
+  return i === 0 ? clean.slice(0, 1) : clean.slice(0, i);
+}
+
+function baseName(p: string): string {
+  const clean = trimmedPath(p);
+  const i = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
+  return i < 0 ? clean : clean.slice(i + 1);
+}
+
+function joinPath(dir: string, name: string): string {
+  if (!dir) return name;
+  const sep = dir.includes("\\") && !dir.includes("/") ? "\\" : "/";
+  return /[\\/]$/.test(dir) ? `${dir}${name}` : `${dir}${sep}${name}`;
+}
+
+/** Mirrors `archive::media_dir_for`: season/extras folders belong to the media folder. */
+function mediaDirFor(output: string): string {
+  const parent = parentDir(output);
+  const name = baseName(parent).toLowerCase();
+  if (name.startsWith("season ") || EXTRA_DIRS.includes(name)) return parentDir(parent);
+  return parent;
+}
+
+function isBlurayBackup(j: Job): boolean {
+  const input = j.items[0]?.title.input;
+  if (input?.kind === "blurayTitle") return !ISO_EXT.test(input.path);
+  return input?.kind === "makeMkvTitle";
+}
+
+/**
+ * Folder to write as ISO for a finished job, or `null` when there is none:
+ * the `.plattenbau-backup` folder of a Blu-ray backup, or the folder of a
+ * finished Blu-ray folder job. ISOs, files and running jobs have none.
+ */
+export function isoSource(j: Job): string | null {
+  if (j.status !== "done") return null;
+  const output = j.items[0]?.output;
+  if (j.backup) {
+    if (!output || !isBlurayBackup(j)) return null;
+    return joinPath(mediaDirFor(output), ".plattenbau-backup");
+  }
+  if (j.fromDrive) return null;
+  const input = j.items[0]?.title.input;
+  if (input?.kind !== "blurayTitle" || !input.path || ISO_EXT.test(input.path)) return null;
+  return input.path;
+}
+
+/** Default ISO path: `<source folder>.iso` next to the source folder. */
+export function isoDefaultTarget(source: string): string {
+  return joinPath(parentDir(source), `${baseName(source)}.iso`);
+}
+
+export interface IsoExportState {
+  jobId: number;
+  running: boolean;
+  progress: IsoProgressData | null;
+  result: string | null;
+  error: string | null;
+}
 
 /** Newest jobs first (Task_39). Display only: the queue still runs first in, first out. */
 export function displayOrder(jobs: Job[]): Job[] {

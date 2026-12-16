@@ -221,3 +221,151 @@ fn anonymizing_replaces_the_user_name_only_as_a_path_component() {
     assert!(text.contains("X:\\Sicherung\\%USER%\\aacs"), "{text}");
     assert!(text.contains("Ordner X:\\Sicherung\\%USER%\n"), "{text}");
 }
+
+fn sample_profile() -> plattenbau_core::drive_profile::DriveProfile {
+    plattenbau_core::drive_profile::DriveProfile {
+        vendor: "ASUS".into(),
+        product: "BW-16D1HT".into(),
+        revision: "3.10".into(),
+        firmware_date: Some("2019-01-01".into()),
+        serial: Some("ABCD1234".into()),
+        aacs_version: Some(2),
+        aacs_active: Some(true),
+        bus_encryption_support: Some(true),
+        read_drive_cert: Some(true),
+        agid_count: Some(4),
+        current_profile: Some(0x0040),
+    }
+}
+
+#[test]
+fn text_lists_drive_profile_values_and_libredrive_state() {
+    use plattenbau_core::bluray::uhd::LibreDriveState;
+
+    let root = setup("diag-drive-profile", 1);
+    let dlls = keys(&root);
+    let mut d = collect(&input(&root, &dlls, &[]));
+    d.drive_profile = Some(sample_profile());
+    d.libredrive = Some(LibreDriveState::PossibleNotEnabled);
+    let text = d.to_text(false);
+
+    assert!(text.contains("[Laufwerk]"), "{text}");
+    assert!(text.contains("Hersteller: ASUS"), "{text}");
+    assert!(text.contains("Modell: BW-16D1HT"), "{text}");
+    assert!(text.contains("Revision: 3.10"), "{text}");
+    assert!(text.contains("Firmware-Datum: 2019-01-01"), "{text}");
+    assert!(text.contains("Seriennummer: ABCD1234"), "{text}");
+    assert!(text.contains("AACS-Version: 2"), "{text}");
+    assert!(text.contains("AACS active: ja"), "{text}");
+    assert!(text.contains("Bus-Encryption-Unterstützung: ja"), "{text}");
+    assert!(text.contains("Read-Drive-Cert: ja"), "{text}");
+    assert!(text.contains("AGID-Anzahl: 4"), "{text}");
+    assert!(text.contains("Current Profile: 0x0040 (BD-ROM)"), "{text}");
+    assert!(
+        text.contains("LibreDrive: Possible, not yet enabled"),
+        "{text}"
+    );
+    assert!(!text.contains("UHD-fähig"), "{text}");
+}
+
+#[test]
+fn drive_profile_omits_missing_serial_and_marks_unknown_values() {
+    let root = setup("diag-drive-profile-min", 1);
+    let dlls = keys(&root);
+    let mut d = collect(&input(&root, &dlls, &[]));
+    d.drive_profile = Some(plattenbau_core::drive_profile::DriveProfile {
+        vendor: "HL-DT-ST".into(),
+        product: "BD-RE WH16NS40".into(),
+        revision: "1.05".into(),
+        firmware_date: None,
+        serial: None,
+        aacs_version: None,
+        aacs_active: None,
+        bus_encryption_support: None,
+        read_drive_cert: None,
+        agid_count: None,
+        current_profile: Some(0x0080),
+    });
+    let text = d.to_text(false);
+
+    assert!(text.contains("[Laufwerk]"), "{text}");
+    assert!(!text.contains("Seriennummer"), "{text}");
+    assert!(text.contains("AACS-Version: unbekannt"), "{text}");
+    assert!(text.contains("AACS active: unbekannt"), "{text}");
+    assert!(
+        text.contains("Bus-Encryption-Unterstützung: unbekannt"),
+        "{text}"
+    );
+    assert!(text.contains("Read-Drive-Cert: unbekannt"), "{text}");
+    assert!(text.contains("AGID-Anzahl: unbekannt"), "{text}");
+    assert!(text.contains("Current Profile: 0x0080 (DVD-ROM)"), "{text}");
+    assert!(!text.contains("LibreDrive:"), "{text}");
+}
+
+#[test]
+fn text_without_transport_has_no_invented_drive_profile_section() {
+    let root = setup("diag-drive-profile-none", 1);
+    let dlls = keys(&root);
+    let mut i = input(&root, &dlls, &[]);
+    i.drive = None;
+    let d = collect(&i);
+    assert!(d.drive_profile.is_none());
+    let text = d.to_text(false);
+
+    assert!(!text.contains("[Laufwerk]"), "{text}");
+    assert!(!text.contains("AACS-Version"), "{text}");
+    assert!(!text.contains("Bus-Encryption-Unterstützung"), "{text}");
+    assert!(!text.contains("Current Profile"), "{text}");
+    assert!(!text.contains("UHD-fähig"), "{text}");
+}
+
+#[test]
+fn drive_present_without_profile_still_has_no_profile_section() {
+    let root = setup("diag-drive-no-profile", 1);
+    let dlls = keys(&root);
+    let d = collect(&input(&root, &dlls, &[]));
+    #[cfg(not(windows))]
+    assert!(d.drive_profile.is_none());
+    let text = d.to_text(false);
+    if d.drive_profile.is_none() {
+        assert!(!text.contains("[Laufwerk]"), "{text}");
+    }
+}
+
+#[test]
+fn diagnostics_serde_roundtrip_and_old_json_without_drive_profile() {
+    use plattenbau_core::bluray::diagnostics::Diagnostics;
+
+    let root = setup("diag-serde", 1);
+    let dlls = keys(&root);
+    let mut d = collect(&input(&root, &dlls, &[]));
+    d.drive_profile = Some(sample_profile());
+
+    let value = serde_json::to_value(&d).unwrap();
+    assert!(value.get("driveProfile").is_some(), "{value}");
+    assert_eq!(
+        value["driveProfile"]["busEncryptionSupport"].as_bool(),
+        Some(true)
+    );
+    assert_eq!(value["driveProfile"]["currentProfile"].as_u64(), Some(0x40));
+
+    let mut old = value.clone();
+    old.as_object_mut().unwrap().remove("driveProfile");
+    let parsed: Diagnostics = serde_json::from_value(old).unwrap();
+    assert!(parsed.drive_profile.is_none());
+    assert_eq!(parsed.app, d.app);
+    assert_eq!(parsed.notes, d.notes);
+}
+
+/// Der anonymisierte Bericht geht in Bug-Reports: keine Seriennummer.
+#[test]
+fn anonymized_text_hides_the_drive_serial() {
+    let root = setup("diag-drive-serial-anon", 1);
+    let dlls = keys(&root);
+    let mut d = collect(&input(&root, &dlls, &[]));
+    d.drive_profile = Some(sample_profile());
+    let text = d.to_text(true);
+    assert!(text.contains("[Laufwerk]"), "{text}");
+    assert!(!text.contains("ABCD1234"), "{text}");
+    assert!(text.contains("Seriennummer: (ausgeblendet)"), "{text}");
+}

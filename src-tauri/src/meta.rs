@@ -1,6 +1,6 @@
 //! Commands for settings and metadata (search, series/movie details).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use plattenbau_core::disclabel::{self, DiscGuess};
@@ -41,6 +41,14 @@ impl MetaState {
             .lock()
             .map(|p| p.clone())
             .map_err(|e| e.to_string())
+    }
+
+    /// Folder of the settings file (app data directory); sync state lives here.
+    pub fn data_dir(&self) -> Result<PathBuf, String> {
+        let path = self.settings_path()?;
+        path.parent()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| "Einstellungsordner fehlt".to_string())
     }
 
     pub fn load_settings(&self) -> Result<Settings, String> {

@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use plattenbau_core::archive::{
-    DiskSpace, ManifestEntry, SpaceError, SystemDiskSpace, VerifyIssue, add_to_manifest,
-    archived_episodes, check_space, cleanup_parts, media_dir_for, next_unarchived_episode,
-    part_path, verify_archive,
+    DiskSpace, ManifestEntry, ManifestKind, SpaceError, SystemDiskSpace, VerifyIssue,
+    add_to_manifest, archived_episodes, check_space, cleanup_parts, media_dir_for,
+    next_unarchived_episode, part_path, verify_archive,
 };
 use plattenbau_core::export::{ExportJob, run_export};
 use plattenbau_core::process::{CancelToken, SystemRunner};
@@ -287,5 +287,161 @@ fn system_disk_space_works_for_an_existing_target_file() {
         std::fs::read(&file).unwrap(),
         b"schon archiviert",
         "die Prüfung fasst die Datei nicht an"
+    );
+}
+
+#[test]
+fn backup_manifest_entry_is_a_different_kind_and_blocks_no_exports() {
+    let root = common::scratch_dir("manifest-backup");
+    let show = root.join("Serien/S (2005)");
+    let season = show.join("Season 01");
+    std::fs::create_dir_all(&season).unwrap();
+    let backup = show.join(".plattenbau-backup");
+    std::fs::create_dir_all(backup.join("BDMV")).unwrap();
+    std::fs::create_dir_all(backup.join("CERTIFICATE")).unwrap();
+    std::fs::write(backup.join("BDMV/index.bdmv"), b"index").unwrap();
+    std::fs::write(backup.join("CERTIFICATE/id.bdmv"), b"id").unwrap();
+
+    let entry = ManifestEntry::describe_backup(&backup, "Disc 1").unwrap();
+    assert_eq!(entry.kind, ManifestKind::Backup);
+    assert_eq!(entry.file, ".plattenbau-backup");
+    assert_eq!(entry.season, None);
+    assert!(entry.episodes.is_empty());
+    add_to_manifest(&backup, entry).unwrap();
+
+    let f = season.join("e1.mkv");
+    std::fs::write(&f, b"episode").unwrap();
+    add_to_manifest(
+        &f,
+        ManifestEntry::describe(&f, Some(1), vec![1], "Disc 1", "H.265").unwrap(),
+    )
+    .unwrap();
+
+    let manifest = std::fs::read_to_string(show.join(".plattenbau/manifest.json")).unwrap();
+    assert!(manifest.contains("\"kind\": \"backup\""), "{manifest}");
+    assert!(manifest.contains("\"kind\": \"title\""), "{manifest}");
+    assert_eq!(
+        archived_episodes(&show),
+        BTreeSet::from([(1, 1)]),
+        "Backup blockiert die nächste Folge nicht"
+    );
+    assert_eq!(next_unarchived_episode(&archived_episodes(&show), 1), 2);
+    assert!(verify_archive(&root).is_empty());
+
+    // Old manifests without the kind field still describe title jobs.
+    let old = r#"{"file":"x.mkv","size":1,"blake3":"x","season":null,"episodes":[],"source":"Disc","profile":"Remux","created":1}"#;
+    let old: ManifestEntry = serde_json::from_str(old).unwrap();
+    assert_eq!(old.kind, ManifestKind::Title);
+}
+
+#[test]
+fn iso_manifest_entry_is_a_different_kind_and_blocks_no_exports() {
+    let root = common::scratch_dir("manifest-iso");
+    let show = root.join("Filme/F (2010)");
+    let season = show.join("Season 01");
+    std::fs::create_dir_all(&season).unwrap();
+    let iso = show.join("F (2010).iso");
+    std::fs::write(&iso, b"iso image bytes").unwrap();
+
+    let entry = ManifestEntry::describe_iso(&iso, "Disc 1").unwrap();
+    assert_eq!(entry.kind, ManifestKind::Iso);
+    assert_eq!(entry.file, "F (2010).iso");
+    assert_eq!(entry.size, b"iso image bytes".len() as u64);
+    assert_eq!(
+        entry.blake3,
+        blake3::hash(b"iso image bytes").to_hex().to_string()
+    );
+    assert_eq!(entry.season, None);
+    assert!(entry.episodes.is_empty());
+    add_to_manifest(&iso, entry).unwrap();
+
+    let f = season.join("e1.mkv");
+    std::fs::write(&f, b"episode").unwrap();
+    add_to_manifest(
+        &f,
+        ManifestEntry::describe(&f, Some(1), vec![1], "Disc 1", "H.265").unwrap(),
+    )
+    .unwrap();
+    let manifest = std::fs::read_to_string(show.join(".plattenbau/manifest.json")).unwrap();
+    assert!(manifest.contains("\"kind\": \"iso\""), "{manifest}");
+    assert!(manifest.contains("\"kind\": \"title\""), "{manifest}");
+    assert_eq!(archived_episodes(&show), BTreeSet::from([(1, 1)]));
+    assert_eq!(next_unarchived_episode(&archived_episodes(&show), 1), 2);
+    assert!(verify_archive(&root).is_empty());
+
+    std::fs::write(&iso, b"manipulated").unwrap();
+    let issues = verify_archive(&root);
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert!(matches!(&issues[0], VerifyIssue::Changed(p) if p.ends_with("F (2010).iso")));
+
+    std::fs::remove_file(&iso).unwrap();
+    let issues = verify_archive(&root);
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert!(matches!(&issues[0], VerifyIssue::Missing(p) if p.ends_with("F (2010).iso")));
+}
+
+/// Craft an ISO entry carrying episode numbers: `archived_episodes` ignores it
+/// because only title entries count.
+#[test]
+fn crafted_iso_entry_does_not_count_as_archived_episode() {
+    let root = common::scratch_dir("manifest-iso-stray");
+    let show = root.join("Serien/S (2005)");
+    std::fs::create_dir_all(&show).unwrap();
+    let iso = show.join("disc.iso");
+    std::fs::write(&iso, b"iso").unwrap();
+    let mut entry = ManifestEntry::describe_iso(&iso, "Disc 1").unwrap();
+    entry.season = Some(1);
+    entry.episodes = vec![7];
+    add_to_manifest(&iso, entry).unwrap();
+    assert!(archived_episodes(&show).is_empty());
+}
+
+#[test]
+fn write_iso_entry_verifies_until_the_image_changes() {
+    use plattenbau_core::bluray::udf_write::write_iso;
+
+    let root = common::scratch_dir("iso-archive-integration");
+    let src = common::scratch_dir("iso-archive-source");
+    std::fs::create_dir_all(src.join("BDMV")).unwrap();
+    std::fs::write(src.join("BDMV/index.bdmv"), b"index").unwrap();
+    let iso = root.join("Filme/F (2010)/F (2010).iso");
+    std::fs::create_dir_all(iso.parent().unwrap()).unwrap();
+    write_iso(&src, &iso, &mut |_, _| {}, &CancelToken::new()).unwrap();
+
+    let entry = ManifestEntry::describe_iso(&iso, "Disc 1").unwrap();
+    assert_eq!(entry.kind, ManifestKind::Iso);
+    add_to_manifest(&iso, entry).unwrap();
+    assert!(verify_archive(&root).is_empty());
+
+    let mut bytes = std::fs::read(&iso).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 0xff;
+    std::fs::write(&iso, bytes).unwrap();
+    let issues = verify_archive(&root);
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert!(matches!(&issues[0], VerifyIssue::Changed(p) if p.ends_with("F (2010).iso")));
+}
+
+/// Ein ISO in einem Staffelordner wird relativ zum Serienordner vermerkt,
+/// sonst meldet die Prüfung es als fehlend.
+#[test]
+fn iso_in_a_season_folder_verifies() {
+    use plattenbau_core::bluray::udf_write::write_iso;
+
+    let root = common::scratch_dir("iso-archive-season");
+    let src = common::scratch_dir("iso-archive-season-source");
+    std::fs::create_dir_all(src.join("BDMV")).unwrap();
+    std::fs::write(src.join("BDMV/index.bdmv"), b"index").unwrap();
+    let iso = root.join("Serien/S (2005)/Season 01/S (2005) - Disc 1.iso");
+    std::fs::create_dir_all(iso.parent().unwrap()).unwrap();
+    write_iso(&src, &iso, &mut |_, _| {}, &CancelToken::new()).unwrap();
+
+    let entry = ManifestEntry::describe_iso(&iso, "Disc 1").unwrap();
+    assert_eq!(entry.file, "Season 01/S (2005) - Disc 1.iso");
+    add_to_manifest(&iso, entry).unwrap();
+    assert!(
+        verify_archive(&root).is_empty(),
+        "{:?}",
+        verify_archive(&root)
     );
 }

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::process::{CommandSpec, ProcessError, ProcessRunner};
+use crate::process::{CancelToken, CommandSpec, ProcessError, ProcessRunner};
 use crate::source::{Chapter, Title, TitleInput};
 
 /// Which decryption path analysis and export use.
@@ -67,6 +67,10 @@ pub enum MakemkvError {
     Missing,
     #[error("MakeMKV meldet einen Fehler: {0}")]
     Failed(String),
+    #[error("Das MakeMKV-Backup wurde abgebrochen.")]
+    Cancelled,
+    #[error("Das MakeMKV-Backup ist unvollständig: Die Disc-Struktur wurde nicht geschrieben.")]
+    Incomplete,
     #[error(transparent)]
     Process(#[from] ProcessError),
 }
@@ -227,6 +231,26 @@ pub fn drive_index(events: &[RobotEvent], letter: &str) -> Option<u32> {
     })
 }
 
+/// MakeMKV drive index for a backup of `source`. The source must sit on a
+/// drive MakeMKV reports; there is no fallback to another drive, which would
+/// back up whatever disc happens to be inserted there.
+pub fn backup_drive_for(events: &[RobotEvent], source: &Path) -> Result<u32, String> {
+    let letter = source
+        .to_string_lossy()
+        .get(..2)
+        .filter(|l| l.ends_with(':'))
+        .map(str::to_owned);
+    letter
+        .as_deref()
+        .and_then(|l| drive_index(events, l))
+        .ok_or_else(|| {
+            format!(
+                "Das Disc-Backup liest direkt vom Laufwerk, aber MakeMKV meldet für „{}“ kein Laufwerk. Bitte die Disc ins Laufwerk legen und das Laufwerk als Quelle wählen.",
+                source.display()
+            )
+        })
+}
+
 fn value(events: &[RobotEvent], title: u32, code: u32) -> Option<String> {
     events.iter().find_map(|e| match e {
         RobotEvent::TitleInfo {
@@ -310,6 +334,24 @@ pub fn info_command(exe: &Path, disc: u32) -> CommandSpec {
         .arg(format!("disc:{disc}"))
 }
 
+/// `makemkvcon f -d <drive> --info`: SDF/LibreDrive status text of one drive.
+pub fn drive_info_command(exe: &Path, drive: &str) -> CommandSpec {
+    CommandSpec::new(exe)
+        .arg("f")
+        .arg("-d")
+        .arg(drive)
+        .arg("--info")
+}
+
+/// Plain output lines wrapped as robot messages (`f --info` prints text).
+pub fn plain_events(text: &str) -> Vec<RobotEvent> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(|l| RobotEvent::Message(l.to_string()))
+        .collect()
+}
+
 /// Share of the rip that is done, from a `PRGV:current,total,max` line: the
 /// overall bar, or the current one while the overall bar is still at zero.
 /// Both bars count up to `max`. `None` for every other line.
@@ -355,4 +397,175 @@ pub fn info(
         ));
     }
     Ok(parse_robot(&out.stdout))
+}
+
+/// `makemkvcon backup --decrypt <source> <destination folder>`: a decrypted
+/// copy of the complete disc structure into the folder.
+pub fn backup_command(exe: &Path, disc: u32, dest_dir: &Path) -> CommandSpec {
+    CommandSpec::new(exe)
+        .arg("--robot")
+        .arg(MESSAGES)
+        .arg("backup")
+        .arg("--decrypt")
+        .arg(format!("disc:{disc}"))
+        .arg(dest_dir.as_os_str())
+}
+
+/// Share of the backup that is done; the same `PRGV` format as the rip.
+pub fn backup_progress(line: &str) -> Option<f64> {
+    rip_progress(line)
+}
+
+/// Estimated size of the complete disc backup: sum of the `TINFO` size fields
+/// (code 10). `None` when no size is known.
+pub fn backup_summary(events: &[RobotEvent]) -> Option<u64> {
+    let total: u64 = events
+        .iter()
+        .filter_map(|e| match e {
+            RobotEvent::TitleInfo {
+                code: 10, value, ..
+            } => parse_size(value),
+            _ => None,
+        })
+        .sum();
+    (total > 0).then_some(total)
+}
+
+/// True when `dir` contains a written Blu-ray or DVD structure.
+pub fn looks_like_backup(dir: &Path) -> bool {
+    dir.join("BDMV/index.bdmv").is_file() || dir.join("VIDEO_TS/VIDEO_TS.IFO").is_file()
+}
+
+fn remove_contents(dir: &Path) {
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                let _ = std::fs::remove_dir_all(&path);
+            } else {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+}
+
+/// Full disc backup through `makemkvcon backup --decrypt`.
+///
+/// A destination folder that already has content is refused, never
+/// overwritten. On failure or cancellation only the folder created here (or
+/// the incomplete output inside a pre-existing empty folder) is removed.
+pub fn backup<F>(
+    runner: &dyn ProcessRunner,
+    m: &Makemkv,
+    disc: u32,
+    dest_dir: &Path,
+    mut on_progress: F,
+    cancel: CancelToken,
+) -> Result<Vec<RobotEvent>, MakemkvError>
+where
+    F: FnMut(f64),
+{
+    let created_root = !dest_dir.exists();
+    if dest_dir.exists() {
+        if !dest_dir.is_dir() {
+            return Err(MakemkvError::Failed(format!(
+                "Der Zielordner „{}“ ist kein Ordner.",
+                dest_dir.display()
+            )));
+        }
+        let non_empty = std::fs::read_dir(dest_dir)
+            .map_err(|e| {
+                MakemkvError::Failed(format!(
+                    "Der Zielordner „{}“ ist nicht lesbar: {e}",
+                    dest_dir.display()
+                ))
+            })?
+            .next()
+            .is_some();
+        if non_empty {
+            return Err(MakemkvError::Failed(format!(
+                "Der Zielordner „{}“ ist nicht leer und wird nicht überschrieben.",
+                dest_dir.display()
+            )));
+        }
+    } else {
+        std::fs::create_dir_all(dest_dir).map_err(|e| {
+            MakemkvError::Failed(format!(
+                "Der Zielordner „{}“ konnte nicht angelegt werden: {e}",
+                dest_dir.display()
+            ))
+        })?;
+    }
+
+    let cleanup = || {
+        if created_root {
+            let _ = std::fs::remove_dir_all(dest_dir);
+        } else {
+            remove_contents(dest_dir);
+        }
+    };
+
+    let cmd = backup_command(&m.exe, disc, dest_dir);
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let mut events = Vec::new();
+    let mut last_message: Option<String> = None;
+    let result = std::thread::scope(|scope| {
+        let handle = scope.spawn(move || {
+            runner.spawn(
+                &cmd,
+                Box::new(move |line| {
+                    let _ = tx.send(line.to_string());
+                }),
+                cancel,
+            )
+        });
+        while let Ok(line) = rx.recv() {
+            if let Some(share) = backup_progress(&line) {
+                on_progress(share);
+            }
+            for event in parse_robot(&line) {
+                if let RobotEvent::Message(ref text) = event {
+                    last_message = Some(text.clone());
+                }
+                events.push(event);
+            }
+        }
+        handle.join()
+    });
+
+    let out = match result {
+        Ok(Ok(out)) => out,
+        Ok(Err(e)) => {
+            cleanup();
+            return Err(e.into());
+        }
+        Err(_) => {
+            cleanup();
+            return Err(MakemkvError::Failed(
+                "Der MakeMKV-Prozess wurde unerwartet beendet.".into(),
+            ));
+        }
+    };
+    if out.cancelled {
+        cleanup();
+        return Err(MakemkvError::Cancelled);
+    }
+    if !out.success() {
+        cleanup();
+        let message = last_message
+            .or_else(|| {
+                out.stderr
+                    .lines()
+                    .rev()
+                    .find(|l| !l.trim().is_empty())
+                    .map(|l| l.trim().to_string())
+            })
+            .unwrap_or_else(|| "unbekannter Fehler".into());
+        return Err(MakemkvError::Failed(message));
+    }
+    if !looks_like_backup(dest_dir) {
+        cleanup();
+        return Err(MakemkvError::Incomplete);
+    }
+    Ok(events)
 }

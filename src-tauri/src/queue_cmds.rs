@@ -346,34 +346,37 @@ pub fn queue_move(app: AppHandle, state: State<'_, QueueState>, id: u64, delta: 
     changed(&state, &app);
 }
 
-#[tauri::command]
-pub fn queue_retry(app: AppHandle, state: State<'_, QueueState>, id: u64) -> bool {
-    let ok = queue().lock().map(|mut q| q.retry(id)).unwrap_or(false);
-    changed(&state, &app);
+/// Run a retry variant off the UI thread: "Erneut" may clean up an unfinished
+/// backup folder (up to ~100 GB on a USB disk).
+async fn retry_with(
+    app: AppHandle,
+    retry: impl FnOnce(&mut Queue) -> bool + Send + 'static,
+) -> bool {
+    let ok = tauri::async_runtime::spawn_blocking(move || {
+        queue().lock().map(|mut q| retry(&mut q)).unwrap_or(false)
+    })
+    .await
+    .unwrap_or(false);
+    changed(&app.state::<QueueState>(), &app);
     ok
+}
+
+#[tauri::command]
+pub async fn queue_retry(app: AppHandle, id: u64) -> bool {
+    retry_with(app, move |q| q.retry(id)).await
 }
 
 /// Retry a job in rescue mode: unreadable spots become gaps (Task_32/33).
 #[tauri::command]
-pub fn queue_retry_rescue(app: AppHandle, state: State<'_, QueueState>, id: u64) -> bool {
-    let ok = queue()
-        .lock()
-        .map(|mut q| q.retry_rescue(id))
-        .unwrap_or(false);
-    changed(&state, &app);
-    ok
+pub async fn queue_retry_rescue(app: AppHandle, id: u64) -> bool {
+    retry_with(app, move |q| q.retry_rescue(id)).await
 }
 
 /// Retry a job with the sector-exact rescue: the title is copied sector by
 /// sector into the work folder first (Task_34).
 #[tauri::command]
-pub fn queue_retry_rescue_sectors(app: AppHandle, state: State<'_, QueueState>, id: u64) -> bool {
-    let ok = queue()
-        .lock()
-        .map(|mut q| q.retry_rescue_sectors(id))
-        .unwrap_or(false);
-    changed(&state, &app);
-    ok
+pub async fn queue_retry_rescue_sectors(app: AppHandle, id: u64) -> bool {
+    retry_with(app, move |q| q.retry_rescue_sectors(id)).await
 }
 
 /// Comfort features after a step: auto-eject after reading, notifications (Task_15).

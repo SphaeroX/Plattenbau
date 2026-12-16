@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
 
 import BlurayStatus from "../../src/lib/components/BlurayStatus.svelte";
-import type { BlurayStatus as Status } from "../../src/lib/types";
+import type { BlurayStatus as Status, UhdInfo } from "../../src/lib/types";
 
 function status(patch: Partial<Status> = {}): Status {
   return {
@@ -28,6 +28,20 @@ function status(patch: Partial<Status> = {}): Status {
     makemkvVersion: null,
     makemkvLicense: "unknown",
     decrypters: [],
+    ...patch,
+  };
+}
+
+function uhd(patch: Partial<UhdInfo> = {}): UhdInfo {
+  return {
+    mkbVersion: 82,
+    busEncryptionRisk: false,
+    unitKeysKnown: false,
+    busEncryptionEnabled: true,
+    readDataKeyCached: false,
+    busEncryptionCapable: true,
+    libredrive: "unknown",
+    hdr: null,
     ...patch,
   };
 }
@@ -155,6 +169,60 @@ describe("BlurayStatus", () => {
     });
     expect(screen.getByText("Xreveal")).toBeTruthy();
     expect(screen.getByText(/Hintergrund-Entschlüsseler aktiv/)).toBeTruthy();
+  });
+
+  it("zeigt Laufwerk, LibreDrive und Bus Encryption getrennt", () => {
+    render(BlurayStatus, {
+      status: status(),
+      uhd: uhd({
+        mkbVersion: 82,
+        busEncryptionEnabled: true,
+        readDataKeyCached: false,
+        busEncryptionCapable: null,
+        libredrive: "possibleNotEnabled",
+      }),
+    });
+    expect(screen.getByText("Laufwerk")).toBeTruthy();
+    expect(screen.getByText("MKB 82")).toBeTruthy();
+    expect(screen.getAllByText("BEE ja").length).toBeGreaterThan(0);
+    expect(screen.getByText("AACS2/BEE-fähig ja")).toBeTruthy();
+    expect(screen.getByText("LibreDrive")).toBeTruthy();
+    expect(screen.getByText("Possible, not yet enabled")).toBeTruthy();
+    expect(screen.getByText("Bus Encryption")).toBeTruthy();
+    expect(screen.getByText("RDK-Cache nein")).toBeTruthy();
+    expect(screen.getByText("Laufwerk BEE-fähig unbekannt")).toBeTruthy();
+    expect(screen.queryByText(/UHD-fähig/)).toBeNull();
+  });
+
+  it.each([
+    ["enabled", "Enabled"],
+    ["possibleNotEnabled", "Possible, not yet enabled"],
+    ["possiblePatchedFirmware", "Possible (mit gepatchter Firmware)"],
+    ["unavailable", "Nicht verfügbar"],
+    ["unknown", "Unbekannt"],
+  ] as const)("mappt den LibreDrive-Zustand %s auf %s", (libredrive, label) => {
+    render(BlurayStatus, { status: status(), uhd: uhd({ libredrive }) });
+    expect(screen.getByText(label)).toBeTruthy();
+  });
+
+  it("lässt unbekannte Achsenwerte als unbekannt stehen", () => {
+    render(BlurayStatus, {
+      status: status(),
+      uhd: uhd({
+        mkbVersion: null,
+        busEncryptionEnabled: null,
+        readDataKeyCached: undefined,
+        busEncryptionCapable: null,
+        libredrive: "unknown",
+      }),
+    });
+    expect(screen.getByText("AACS-Version unbekannt")).toBeTruthy();
+    expect(screen.getByText("MKB unbekannt")).toBeTruthy();
+    expect(screen.getByText("AACS2/BEE-fähig unbekannt")).toBeTruthy();
+    expect(screen.getAllByText("BEE unbekannt").length).toBeGreaterThan(0);
+    expect(screen.getByText("RDK-Cache unbekannt")).toBeTruthy();
+    expect(screen.getByText("Laufwerk BEE-fähig unbekannt")).toBeTruthy();
+    expect(screen.getByText("Unbekannt")).toBeTruthy();
   });
 
   it("kennzeichnet eine disc.inf der letzten Disc", () => {

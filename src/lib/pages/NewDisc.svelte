@@ -4,6 +4,7 @@
 
   import {
     analyzeSource,
+    blurayBdplusFetch,
     blurayKeydbUpdate,
     blurayStatus,
     cancelAnalyze,
@@ -20,8 +21,15 @@
   import DriveList from "../components/DriveList.svelte";
   import ExportProgress from "../components/ExportProgress.svelte";
   import TitleTable from "../components/TitleTable.svelte";
+  import UhdStatus from "../components/UhdStatus.svelte";
   import { session } from "../session.svelte";
-  import type { BlurayLevel, BlurayStatus, DriveInfo, ExportProgressData } from "../types";
+  import type {
+    BdPlusCode,
+    BlurayLevel,
+    BlurayStatus,
+    DriveInfo,
+    ExportProgressData,
+  } from "../types";
 
   let mode: "drive" | "folder" = $state("drive");
   let drives: DriveInfo[] = $state([]);
@@ -35,6 +43,30 @@
   let lastPath: string | null = $state(null);
   let blurayNote: string | null = $state(null);
   let legalHint = $state(false);
+  let bdplusBusy = $state(false);
+  let bdplusNote: string | null = $state(null);
+  let bdplusError: string | null = $state(null);
+
+  function bdplusDate(code: BdPlusCode): string {
+    return `${code.year.toString().padStart(4, "0")}-${code.month.toString().padStart(2, "0")}-${code.day.toString().padStart(2, "0")}`;
+  }
+
+  async function fetchBdplusTable() {
+    const id = session.analysis?.discId;
+    if (!id) return;
+    bdplusBusy = true;
+    bdplusNote = null;
+    bdplusError = null;
+    try {
+      const saved = await blurayBdplusFetch(id);
+      // Der Zustand oben stammt aus der Analyse; erst eine neue zeigt die Tabelle.
+      bdplusNote = `${saved} Bitte die Disc neu analysieren.`;
+    } catch (e) {
+      bdplusError = String(e);
+    } finally {
+      bdplusBusy = false;
+    }
+  }
   let unlisten: (() => void)[] = [];
 
   onMount(async () => {
@@ -86,6 +118,13 @@
 
   let selected = $derived(session.analysis?.titles.filter((t) => t.selected) ?? []);
   let isBluray = $derived(session.analysis?.kind === "bluray");
+  let discArt = $derived.by(() => {
+    const kind = session.analysis?.kind;
+    if (kind === "bdav") return "BDAV-Aufnahme";
+    if (kind === "avchd") return "AVCHD";
+    if (kind === "dvd") return "DVD";
+    return null;
+  });
   let levelTooLow = $derived(isBluray && (bluray?.level ?? "none") === "none");
   let allNeedKey = $derived(
     isBluray &&
@@ -139,6 +178,8 @@
   async function analyze(path: string, name?: string) {
     busy = true;
     error = null;
+    bdplusNote = null;
+    bdplusError = null;
     lastPath = path;
     progress = { done: 0, total: 0 };
     try {
@@ -229,6 +270,9 @@
         <dt>Disc-Art</dt>
         <dd>
           <span>Blu-ray</span>
+          {#if session.analysis.threeD}
+            <span class="chip" title="MVC: archiviert wird nur die Basis-View (2D)">3D</span>
+          {/if}
           {#if session.analysis.uhd}
             <span class="chip">UHD</span>
             {#if session.analysis.uhd.hdr === "dolbyVision"}
@@ -255,10 +299,24 @@
         <dd>
           {#if session.analysis.bdplus === "neededButUnavailable"}
             BD+ ohne Material – Bildfehler möglich
+            {#if session.analysis.discId}
+              <button class="secondary" disabled={bdplusBusy} onclick={fetchBdplusTable}>
+                {bdplusBusy ? "holt Tabelle …" : "BD+-Tabelle holen"}
+              </button>
+            {/if}
+            {#if bdplusNote}<span class="muted" role="status">{bdplusNote}</span>{/if}
+            {#if bdplusError}<span class="alert" role="alert">{bdplusError}</span>{/if}
           {:else if session.analysis.bdplus === "vmReady" || session.analysis.bdplus === "tablesReady"}
             BD+ entschlüsselbar
           {:else}
             kein BD+
+          {/if}
+          {#if session.analysis.bdplusCode}
+            <span class="mono" title="Aus dem SVM-Header, wie libbdplus">
+              Gen {session.analysis.bdplusCode.generation} · {bdplusDate(
+                session.analysis.bdplusCode,
+              )}
+            </span>
           {/if}
         </dd>
         <dt>Stufe</dt>
@@ -266,16 +324,23 @@
         <dt>Disc-ID</dt>
         <dd class="mono">{session.analysis.discId ?? "unbekannt"}</dd>
       </dl>
-    {:else if session.analysis.structuralProtection}
+    {:else if discArt}
       <dl class="disc">
         <dt>Disc-Art</dt>
-        <dd>DVD</dd>
-        <dt>Kopierschutz</dt>
         <dd>
-          <span class="chip err">Strukturschutz</span>
-          Beschädigte Stellen werden übersprungen, der Titel kann Lücken haben.
+          <span>{discArt}</span>
+          {#if session.analysis.structuralProtection}
+            <span class="chip err">Strukturschutz</span>
+          {/if}
         </dd>
+        {#if session.analysis.structuralProtection}
+          <dt>Kopierschutz</dt>
+          <dd>Beschädigte Stellen werden übersprungen, der Titel kann Lücken haben.</dd>
+        {/if}
       </dl>
+    {/if}
+    {#if session.analysis.uhd}
+      <UhdStatus uhd={session.analysis.uhd} />
     {/if}
   {/if}
   {#if busy}

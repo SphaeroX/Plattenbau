@@ -20,12 +20,19 @@ vi.mock("../../src/lib/api", () => ({
   onExportProgress: vi.fn().mockResolvedValue(() => {}),
   blurayStatus: vi.fn(),
   blurayKeydbUpdate: vi.fn().mockResolvedValue("ok"),
+  blurayBdplusFetch: vi.fn().mockResolvedValue("BD+-Tabelle gespeichert: x.bin."),
   bluraySetPlaylist: vi.fn().mockResolvedValue(undefined),
   getSettings: vi.fn().mockResolvedValue({ blurayLegalAck: false }),
   saveSettings: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { analyzeSource, blurayStatus, getSettings, saveSettings } from "../../src/lib/api";
+import {
+  analyzeSource,
+  blurayBdplusFetch,
+  blurayStatus,
+  getSettings,
+  saveSettings,
+} from "../../src/lib/api";
 
 function title(n: number, patch: Partial<Title> = {}): Title {
   return {
@@ -130,6 +137,60 @@ describe("NewDisc – Blu-ray", () => {
     expect(screen.getByText("AACS")).toBeTruthy();
   });
 
+  it("zeigt die BD+-Generation aus dem SVM-Header", async () => {
+    session.analysis = analysis({
+      bdplus: "neededButUnavailable",
+      bdplusCode: {
+        date: 20080822,
+        year: 2008,
+        month: 8,
+        day: 22,
+        generation: 4,
+        newerThanTable: false,
+      },
+    });
+    session.targetDir = "F:\\Archiv";
+    render(NewDisc);
+    expect(await screen.findByText("Gen 4 · 2008-08-22")).toBeTruthy();
+  });
+
+  it("kennzeichnet eine 3D-Blu-ray und nennt die Basis-View", async () => {
+    session.analysis = analysis({ threeD: true });
+    session.targetDir = "F:\\Archiv";
+    render(NewDisc);
+    const chip = await screen.findByText("3D");
+    expect(chip.getAttribute("title")).toContain("Basis-View");
+  });
+
+  it("holt die BD+-Tabelle auf Knopfdruck", async () => {
+    session.analysis = analysis({ bdplus: "neededButUnavailable" });
+    session.targetDir = "F:\\Archiv";
+    render(NewDisc);
+    const btn = await screen.findByRole("button", { name: "BD+-Tabelle holen" });
+    await fireEvent.click(btn);
+    await vi.waitFor(() =>
+      expect(vi.mocked(blurayBdplusFetch)).toHaveBeenCalledWith(
+        "0123456789abcdef0123456789abcdef01234567",
+      ),
+    );
+    expect(await screen.findByText(/BD\+-Tabelle gespeichert/)).toBeTruthy();
+  });
+
+  it("meldet einen Fehler beim BD+-Abruf als Fehler und rät nach Erfolg zur neuen Analyse", async () => {
+    session.analysis = analysis({ bdplus: "neededButUnavailable" });
+    session.targetDir = "F:\\Archiv";
+    vi.mocked(blurayBdplusFetch).mockRejectedValueOnce("Server nicht erreichbar");
+    render(NewDisc);
+    await fireEvent.click(await screen.findByRole("button", { name: "BD+-Tabelle holen" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Server nicht erreichbar");
+
+    await fireEvent.click(screen.getByRole("button", { name: "BD+-Tabelle holen" }));
+    const ok = await screen.findByRole("status");
+    expect(ok.textContent).toContain("BD+-Tabelle gespeichert");
+    expect(ok.textContent).toContain("neu analysieren");
+    expect(screen.queryByText("Server nicht erreichbar")).toBeNull();
+  });
+
   it("kennzeichnet eine fremde disc.inf am Disc-Kopf", async () => {
     vi.mocked(blurayStatus).mockResolvedValue(
       status({
@@ -150,10 +211,10 @@ describe("NewDisc – Blu-ray", () => {
   it("kennzeichnet UHD samt HDR-Format", async () => {
     session.analysis = analysis({
       uhd: {
-        aacsVersion: 82,
+        mkbVersion: 82,
         busEncryptionRisk: false,
         unitKeysKnown: false,
-        libredrive: "available",
+        libredrive: "enabled",
         hdr: "dolbyVision",
       },
     });
@@ -161,6 +222,28 @@ describe("NewDisc – Blu-ray", () => {
     render(NewDisc);
     expect(await screen.findByText("UHD")).toBeTruthy();
     expect(screen.getByText("Dolby Vision")).toBeTruthy();
+  });
+
+  it("zeigt die UHD-Achsen Laufwerk, LibreDrive und Bus Encryption getrennt", async () => {
+    session.analysis = analysis({
+      uhd: {
+        mkbVersion: 82,
+        busEncryptionRisk: false,
+        unitKeysKnown: false,
+        busEncryptionEnabled: true,
+        readDataKeyCached: false,
+        busEncryptionCapable: true,
+        libredrive: "possibleNotEnabled",
+        hdr: null,
+      },
+    });
+    session.targetDir = "F:\\Archiv";
+    render(NewDisc);
+    expect((await screen.findAllByText("Laufwerk")).length).toBeGreaterThan(0);
+    expect(screen.getByText("Possible, not yet enabled")).toBeTruthy();
+    expect(screen.getByText("Bus Encryption")).toBeTruthy();
+    expect(screen.getByText("RDK-Cache nein")).toBeTruthy();
+    expect(screen.queryByText(/UHD-fähig/)).toBeNull();
   });
 
   it("schlägt transparent lesen nach einem fehlenden Schlüssel vor", async () => {

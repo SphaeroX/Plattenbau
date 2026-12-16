@@ -83,3 +83,25 @@ fn spawn_can_be_cancelled() {
         "cancel took too long"
     );
 }
+
+#[test]
+fn job_slot_allows_only_one_running_job_and_frees_on_drop() {
+    use plattenbau_core::process::JobSlot;
+    let slot = JobSlot::default();
+    let first = slot.claim().expect("erster Auftrag startet");
+    assert!(
+        slot.claim().is_none(),
+        "zweiter Auftrag darf nicht parallel starten"
+    );
+    slot.cancel();
+    assert!(
+        first.token().is_cancelled(),
+        "Abbruch erreicht den laufenden Auftrag"
+    );
+    drop(first);
+    let second = slot.claim().expect("nach Ende ist der Slot wieder frei");
+    assert!(
+        !second.token().is_cancelled(),
+        "neuer Auftrag beginnt unabgebrochen"
+    );
+}

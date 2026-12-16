@@ -16,6 +16,7 @@ import type {
   TargetInfo,
   VerifyIssue,
   ExportProgressData,
+  IsoProgressData,
   Episode,
   ExportResult,
   MatchPlan,
@@ -67,6 +68,19 @@ export function onExportProgress(cb: (p: ExportProgressData) => void): Promise<U
   return listen<ExportProgressData>("export-progress", (e) => cb(e.payload));
 }
 
+/** Writes a decrypted Blu-ray folder as an ISO image; returns the German result text. */
+export function exportIso(source: string, target: string): Promise<string> {
+  return invoke<string>("export_iso", { source, target });
+}
+
+export function cancelIso(): Promise<void> {
+  return invoke("cancel_iso");
+}
+
+export function onIsoProgress(cb: (p: IsoProgressData) => void): Promise<UnlistenFn> {
+  return listen<IsoProgressData>("iso-progress", (e) => cb(e.payload));
+}
+
 export function listDrives(): Promise<DriveInfo[]> {
   return invoke<DriveInfo[]>("list_drives");
 }
@@ -81,6 +95,11 @@ export function blurayKeydbUpdate(): Promise<string> {
 
 export function blurayBdplusState(): Promise<BdPlusMaterial> {
   return invoke<BdPlusMaterial>("bluray_bdplus_state");
+}
+
+/** Fetch the BD+ conversion table for one disc from the community database. */
+export function blurayBdplusFetch(discId: string): Promise<string> {
+  return invoke<string>("bluray_bdplus_fetch", { discId });
 }
 
 /** Support report; `anonymize` shortens user paths. */
@@ -230,6 +249,8 @@ export function queueAdd(request: {
   season: Season | null;
   movie: Movie | null;
   profile: OutputProfile | null;
+  /** Full-disc MakeMKV backup instead of title exports (Task_48). */
+  backup?: boolean;
 }): Promise<number> {
   return invoke<number>("queue_add", { request });
 }

@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 
 pub mod http;
+pub mod udf;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -436,12 +437,31 @@ fn mpls_playitem(i: &MplsItem) -> Vec<u8> {
 /// A playlist file as real discs carry it (layout as parsed by libbluray's
 /// `mpls_parse.c`): 40-byte header, AppInfoPlayList, PlayList, PlayListMark.
 pub fn mpls_bytes(items: &[MplsItem], marks: &[MplsMark]) -> Vec<u8> {
+    mpls_bytes_with_subpaths(items, marks, &[])
+}
+
+/// `mpls_bytes` with sub-path headers of the given kinds (record length 10,
+/// no sub-playitems).
+pub fn mpls_bytes_with_subpaths(
+    items: &[MplsItem],
+    marks: &[MplsMark],
+    subpath_kinds: &[u8],
+) -> Vec<u8> {
     let mut playlist = Vec::new();
     playlist.extend_from_slice(&0u16.to_be_bytes()); // reserved
     playlist.extend_from_slice(&(items.len() as u16).to_be_bytes());
-    playlist.extend_from_slice(&0u16.to_be_bytes()); // sub paths
+    playlist.extend_from_slice(&(subpath_kinds.len() as u16).to_be_bytes()); // sub-path count
     for i in items {
         playlist.extend_from_slice(&mpls_playitem(i));
+    }
+    for kind in subpath_kinds {
+        // Length counts the bytes after the length field (libbluray `_parse_subpath`).
+        playlist.extend_from_slice(&6u32.to_be_bytes());
+        playlist.push(0); // reserved
+        playlist.push(*kind);
+        playlist.extend_from_slice(&0u16.to_be_bytes()); // flags: not repeat
+        playlist.push(0); // reserved
+        playlist.push(0); // sub playitem count
     }
 
     let mut mark_block = (marks.len() as u16).to_be_bytes().to_vec();

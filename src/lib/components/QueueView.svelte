@@ -6,6 +6,7 @@
     displayOrder,
     fileName,
     isCollapsed,
+    isoSource,
     itemLabel,
     itemState,
     jobEtaSecs,
@@ -14,8 +15,9 @@
     overallPercent,
     phaseHint,
     statusLabel,
+    type IsoExportState,
   } from "../queue";
-  import type { Queue } from "../types";
+  import type { Job, Queue } from "../types";
 
   let {
     queue,
@@ -27,6 +29,9 @@
     onRescue = () => {},
     onRescueSectors = () => {},
     onRemoveFinished = () => {},
+    iso = null,
+    onIso = () => {},
+    onIsoCancel = () => {},
   }: {
     queue: Queue;
     onPause: (paused: boolean) => void;
@@ -37,7 +42,15 @@
     onRescue?: (id: number) => void;
     onRescueSectors?: (id: number) => void;
     onRemoveFinished?: () => void;
+    iso?: IsoExportState | null;
+    onIso?: (job: Job) => void;
+    onIsoCancel?: () => void;
   } = $props();
+
+  function isoPercent(p: IsoExportState["progress"]): number {
+    if (!p || p.total <= 0) return 0;
+    return Math.min(100, Math.round((p.written / p.total) * 100));
+  }
 
   /** Newest on top; the arrows move a job visually (later = up). */
   let shown = $derived(displayOrder(queue.jobs));
@@ -184,6 +197,41 @@
         {/if}
       </div>
     </header>
+    {#if isoSource(j)}
+      <div class="iso">
+        <button
+          type="button"
+          class="ghost"
+          disabled={iso?.running ?? false}
+          onclick={() => onIso(j)}
+        >
+          Als ISO sichern
+        </button>
+        <span class="muted">ISO ist nichts für Jellyfin – nur zum Aufheben/Mounten.</span>
+        {#if iso && iso.jobId === j.id}
+          {#if iso.running}
+            <div class="iso-progress">
+              <div
+                class="bar thin"
+                role="progressbar"
+                aria-valuenow={isoPercent(iso.progress)}
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-label="ISO-Fortschritt"
+              >
+                <div class="fill" style:width="{isoPercent(iso.progress)}%"></div>
+              </div>
+              <span class="mono">{isoPercent(iso.progress)} %</span>
+              <button type="button" class="ghost" onclick={() => onIsoCancel()}>Abbrechen</button>
+            </div>
+          {:else if iso.result}
+            <p class="ok" role="status">{iso.result}</p>
+          {:else if iso.error}
+            <p class="alert" role="alert">{iso.error}</p>
+          {/if}
+        {/if}
+      </div>
+    {/if}
     {#if !folded}
       <div
         class="bar thin"
@@ -348,6 +396,26 @@
   .muted {
     margin: 0;
     color: var(--mu);
+    font-size: 13px;
+  }
+  .iso {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .iso-progress {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1 1 240px;
+  }
+  .iso-progress .bar {
+    flex: 1;
+  }
+  .ok {
+    margin: 0;
+    color: var(--ok);
     font-size: 13px;
   }
   .ghost,

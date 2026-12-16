@@ -41,6 +41,8 @@ fn locate_config() -> LocateConfig {
 pub(crate) struct AppState {
     analyze_cancel: Mutex<Option<CancelToken>>,
     export_cancel: Mutex<Option<CancelToken>>,
+    /// The ISO export runs at most once at a time.
+    iso_job: plattenbau_core::process::JobSlot,
     /// Working hardware encoders, probed once per session.
     hw_encoders: Mutex<Option<Vec<HwEncoder>>>,
     /// Last Blu-ray disc state, for the settings/status card.
@@ -159,11 +161,13 @@ async fn bluray_diagnostics(
         let cap = bluray::capability(&paths.ffmpeg, exe_dir.as_deref(), override_path.as_deref());
         let status = ffmpeg::status(&SystemRunner, &locate_config());
         let drives = SystemDrives.list();
-        let drive = drives
+        let selected_drive = drives
             .iter()
             .find(|d| d.has_media)
-            .or_else(|| drives.first())
-            .map(|d| format!("{} {}", d.letter, d.label.clone().unwrap_or_default()));
+            .or_else(|| drives.first());
+        let drive_letter = selected_drive.map(|d| d.letter.clone());
+        let drive =
+            selected_drive.map(|d| format!("{} {}", d.letter, d.label.clone().unwrap_or_default()));
         let dlls: Vec<PathBuf> = [cap.aacs_dll.clone(), cap.bdplus_dll.clone()]
             .into_iter()
             .flatten()
@@ -223,7 +227,25 @@ async fn bluray_diagnostics(
             user_profile: profile,
             notes,
         };
-        let text = bluray::diagnostics::collect(&input).to_text(anonymize);
+        let mut diagnostics = bluray::diagnostics::collect(&input);
+        if let (Some(exe), Some(letter)) = (input.makemkv.as_deref(), drive_letter.as_deref()) {
+            use bluray::makemkv::{self, RobotEvent};
+            use plattenbau_core::process::ProcessRunner;
+            let mut events: Vec<RobotEvent> = Vec::new();
+            if let Ok(out) = SystemRunner.run(&makemkv::drive_info_command(exe, letter))
+                && out.success()
+            {
+                events.extend(makemkv::plain_events(&out.stdout));
+            }
+            if let Ok(out) = SystemRunner.run(&makemkv::info_command(exe, 9999)) {
+                events.extend(makemkv::parse_robot(&out.stdout));
+            }
+            let state = bluray::uhd::libredrive_state(&events);
+            if state != bluray::uhd::LibreDriveState::Unknown {
+                diagnostics.libredrive = Some(state);
+            }
+        }
+        let text = diagnostics.to_text(anonymize);
         if let Some(dir) = &appdata {
             let _ = std::fs::write(dir.join("diagnostics.txt"), &text);
         }
@@ -240,11 +262,33 @@ fn bluray_set_playlist(disc_id: String, playlist: u32) -> Result<(), String> {
     bluray::obfuscation::set_override(&disc_id, playlist, &path).map_err(|e| e.to_string())
 }
 
+/// Fetch the BD+ conversion table for one disc from the community database.
+#[tauri::command]
+async fn bluray_bdplus_fetch(disc_id: String) -> Result<String, String> {
+    blocking(move || {
+        let paths = bluray::setup::SetupPaths::from_env(None)
+            .ok_or("Ohne APPDATA kann das BD+-Material nicht abgelegt werden.")?;
+        paths.ensure_dirs().map_err(|e| e.to_string())?;
+        let fv = bluray::fvonline::FvOnline::new(bluray::fvonline::DEFAULT_BASE);
+        let table = fv.fetch_bdplus_table(&disc_id).map_err(|e| e.to_string())?;
+        let target =
+            bluray::bdplus::install_table(&paths.convtab_dir(), &table.file_name, &table.bytes)
+                .map_err(|e| e.to_string())?;
+        let name = target
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("Tabelle");
+        Ok(format!("BD+-Tabelle gespeichert: {name}."))
+    })
+    .await?
+}
+
 /// Fetch/refresh the community KEYDB on request. Never removes a working file.
 #[tauri::command]
 async fn bluray_keydb_update(meta: State<'_, meta::MetaState>) -> Result<String, String> {
     let settings = meta.load_settings()?;
     let http = meta.http();
+    let data_dir = meta.data_dir()?;
     blocking(move || {
         let override_path =
             Some(PathBuf::from(&settings.bluray_keydb_path)).filter(|p| !p.as_os_str().is_empty());
@@ -252,6 +296,34 @@ async fn bluray_keydb_update(meta: State<'_, meta::MetaState>) -> Result<String,
             .ok_or("Ohne APPDATA kann die Schlüsseldatenbank nicht abgelegt werden.")?;
         paths.ensure_dirs().map_err(|e| e.to_string())?;
         let target = paths.target_keydb_path();
+        if settings
+            .bluray_keydb_url
+            .contains("fvonline-db.bplaced.net")
+        {
+            let dir = data_dir;
+            let state_path = dir.join("fvonline.json");
+            let cache_path = dir.join("fvonline_reduced.cfg");
+            let mut state = bluray::fvonline::FvState::load(&state_path);
+            let fv = bluray::fvonline::FvOnline::new(bluray::fvonline::DEFAULT_BASE);
+            return match bluray::setup::sync_keydb_reduced(
+                &fv,
+                &mut state,
+                &state_path,
+                &cache_path,
+                &target,
+            ) {
+                bluray::setup::FvSync::Updated { entries, delta } => Ok(format!(
+                    "Schlüsseldatenbank aktualisiert: {entries} Einträge{}.",
+                    if delta { " (Delta)" } else { "" }
+                )),
+                bluray::setup::FvSync::UpToDate => {
+                    Ok("Schlüsseldatenbank ist aktuell.".to_string())
+                }
+                bluray::setup::FvSync::Failed(reason) => {
+                    Err(format!("Aktualisierung fehlgeschlagen: {reason}"))
+                }
+            };
+        }
         let stale = if settings.bluray_auto_update { 1 } else { 0 };
         match bluray::setup::download_keydb(&http, &settings.bluray_keydb_url, stale, &target) {
             bluray::setup::KeydbUpdate::Updated { entries } => Ok(format!(
@@ -475,6 +547,88 @@ async fn export_titles(
     .map_err(|e| e.to_string())?
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct IsoProgressEvent {
+    written: u64,
+    total: u64,
+}
+
+/// Write a decrypted Blu-ray folder as an ISO image (Task_52).
+#[tauri::command]
+async fn export_iso(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    meta: State<'_, meta::MetaState>,
+    source: String,
+    target: String,
+) -> Result<String, String> {
+    let archive_root = meta
+        .load_settings()
+        .map(|s| s.target_dir)
+        .unwrap_or_default();
+    let claim = state
+        .iso_job
+        .claim()
+        .ok_or_else(|| "Es läuft bereits ein ISO-Export.".to_string())?;
+    blocking(move || {
+        let token = claim.token();
+        let source_path = PathBuf::from(&source);
+        let target_path = PathBuf::from(&target);
+        if !source_path.join("BDMV").is_dir() {
+            return Err("Keine Blu-ray-Struktur (BDMV) im Quellordner".to_string());
+        }
+        if target_path.exists() {
+            return Err(format!(
+                "Die Zieldatei „{}“ existiert bereits. Bitte einen anderen Dateinamen wählen.",
+                target_path.display()
+            ));
+        }
+        archive::check_iso_space(&archive::SystemDiskSpace, &source_path, &target_path)
+            .map_err(|e| e.to_string())?;
+        let progress_app = app.clone();
+        let mut on_progress = |written: u64, total: u64| {
+            let _ = progress_app.emit("iso-progress", IsoProgressEvent { written, total });
+        };
+        let summary =
+            bluray::udf_write::write_iso(&source_path, &target_path, &mut on_progress, token)
+                .map_err(|e| e.to_string())?;
+        let in_archive =
+            !archive_root.trim().is_empty() && target_path.starts_with(Path::new(&archive_root));
+        let note = if in_archive {
+            let label = source_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("Quelle");
+            let entry = archive::ManifestEntry::describe_iso(&target_path, label).map_err(|e| {
+                format!("ISO geschrieben, aber Manifest-Eintrag fehlgeschlagen: {e}")
+            })?;
+            archive::add_to_manifest(&target_path, entry).map_err(|e| {
+                format!("ISO geschrieben, aber Manifest-Eintrag fehlgeschlagen: {e}")
+            })?;
+            ""
+        } else {
+            " (nicht im Archivordner – kein Manifest-Eintrag)"
+        };
+        let name = target_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| target_path.display().to_string());
+        let size = if summary.bytes >= 1_000_000_000 {
+            format!("{:.1} GB", summary.bytes as f64 / 1_000_000_000.0)
+        } else {
+            format!("{:.1} MB", summary.bytes as f64 / 1_000_000.0)
+        };
+        Ok(format!("ISO gespeichert: {name} ({size}){note}."))
+    })
+    .await?
+}
+
+#[tauri::command]
+fn cancel_iso(state: State<'_, AppState>) {
+    state.iso_job.cancel();
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PlanExportRequest {
@@ -670,6 +824,9 @@ async fn export_plan(
 struct QueueAddRequest {
     label: String,
     from_drive: bool,
+    /// Full-disc MakeMKV backup instead of title exports (Task_48).
+    #[serde(default)]
+    backup: Option<bool>,
     #[serde(flatten)]
     export: PlanExportRequest,
 }
@@ -684,7 +841,11 @@ async fn queue_add(
     let settings = meta.load_settings()?;
     // Archive drive and optical drive are queried: off the main thread, or the
     // window hangs while a USB disk wakes up.
-    let job = blocking(move || build_queue_job(request, settings)).await??;
+    let job = blocking(move || {
+        let makemkv_exe = bluray::makemkv::find_from_env().map(|m| m.exe);
+        build_queue_job(request, settings, makemkv_exe)
+    })
+    .await??;
     let state = app.state::<queue_cmds::QueueState>();
     Ok(queue_cmds::add_job(job, &state, &app))
 }
@@ -693,8 +854,11 @@ async fn queue_add(
 fn build_queue_job(
     request: QueueAddRequest,
     settings: plattenbau_core::settings::Settings,
+    makemkv_exe: Option<PathBuf>,
 ) -> Result<Job, String> {
     let naming = settings.naming;
+    let backend = settings.bluray_backend;
+    let backup = request.backup.unwrap_or(false);
     let r = request.export;
     archive::require_target_root(Path::new(&r.target_dir)).map_err(|e| e.to_string())?;
     let targets = plan_targets(
@@ -750,12 +914,6 @@ fn build_queue_job(
             }
         })
         .sum();
-    archive::check_space(
-        &archive::SystemDiskSpace,
-        &PathBuf::from(&r.target_dir),
-        needed,
-    )
-    .map_err(|e| e.to_string())?;
     let metadata = JobMetadata {
         series: r.series,
         season: r
@@ -772,6 +930,18 @@ fn build_queue_job(
         r.profile,
         Some(metadata),
     );
+    job.backup = backup;
+    if job.backup {
+        plattenbau_core::queue::check_backup_job(&job, backend, makemkv_exe.as_deref())?;
+        plattenbau_core::queue::check_backup_space(&archive::SystemDiskSpace, &job, None)?;
+    } else {
+        archive::check_space(
+            &archive::SystemDiskSpace,
+            &PathBuf::from(&r.target_dir),
+            needed,
+        )
+        .map_err(|e| e.to_string())?;
+    }
     // The disc is in the drive now: later reads check it is still there.
     job.remember_disc(&SystemDrives);
     Ok(job)
@@ -997,12 +1167,15 @@ pub fn run() {
             bluray_status,
             bluray_keydb_update,
             bluray_bdplus_state,
+            bluray_bdplus_fetch,
             bluray_diagnostics,
             bluray_set_playlist,
             analyze_source,
             cancel_analyze,
             export_titles,
             export_plan,
+            export_iso,
+            cancel_iso,
             preview_targets,
             queue_add,
             verify_archive,

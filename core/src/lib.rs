@@ -5,6 +5,7 @@
 pub mod archive;
 pub mod bluray;
 pub mod disclabel;
+pub mod drive_profile;
 pub mod drives;
 pub mod dvd;
 pub mod encode;

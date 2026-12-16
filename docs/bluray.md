@@ -136,6 +136,23 @@ fehlende Schlüssel kein Fehler von Plattenbau sind.
   FindVUK-Datei schreibt sie mit `0x`-Präfix; der Parser akzeptiert beides.
   Damit lässt sich vor dem Entschlüsseln ehrlich prüfen, ob ein VUK/Unit-Key
   vorliegt.
+- **Reduziert + Delta (Task_43):** `bluray::fvonline` lädt über
+  `fv_download.php?reduced` die reduzierte Datenbank (8,6 MB ZIP, nur `V`/`U`,
+  rund 17 MB Text) und danach mit `&deltadate=<YYYYMMDDTHHMMSSZ>` nur noch
+  Änderungen (typisch 20–150 KB). HTTP 204 heißt „aktuell“. Der Header
+  `FVDB_ChangeDate_ISO` steht **nur** auf der 302-Antwort, deshalb folgt der
+  Client Redirects von Hand; die Antwort wird am ZIP-Eintragsnamen
+  (`keydb_delta*.cfg` vs. `keydb.cfg`) eingeordnet, weil der Server bei einer
+  Delta-Anfrage auch die Volldatei schicken kann. Der Stand liegt in
+  `fvonline.json` neben `settings.json`, der Cache in `fvonline_reduced.cfg`;
+  die Zeilen werden per Disc-ID in die echte `KEYDB.cfg` gemergt (ersetzt oder
+  angehängt, Backup `.bak`); Schlüsselzeilen ohne Disc-ID (`| PK |`, `| DK |`,
+  `| HC |`) werden übernommen, wenn sie noch fehlen. Der Cache wird atomar
+  geschrieben (`fvonline::write_atomic`), Downloads lesen nie mehr als ihr
+  Limit in den Speicher (Datenbank 512 MiB, BD+-Tabelle 4 MiB). Einen öffentlichen „Disc-ID → VUK“-Endpunkt gibt
+  es nicht; Lookup ist eine lokale Zeilensuche (`lookup_line`). Ein Upload wird
+  bewusst nicht angeboten. Ist die KEYDB-URL in den Einstellungen eine andere
+  als die FindVUK-Adresse, bleibt es beim alten Komplett-Download.
 
 ### Beschaffung und Ablage
 
@@ -159,6 +176,27 @@ fehlende Schlüssel kein Fehler von Plattenbau sind.
 - Alles funktioniert offline weiter: DLLs liegen lokal, eine vorhandene KEYDB
   wird unverändert gelesen. Nur ein Update braucht Netz.
 
+## 4b. 3D-Blu-ray (MVC) (Task_47)
+
+- **Erkennung über drei Signale:** `BDMV/STREAM/SSIF`-Verzeichnis, `BDMV/index.bdmv`
+  (`content_exist_flag`, Bit 5 bei Byte 44; `initial_output_mode_preference`,
+  Bit 6) und MPLS-Unterpfade vom Typ 8 („SS Video“, zweite View). Der MPLS-Parser
+  liest die Subpath-Köpfe (`Mpls.sub_paths`, `Mpls::is_3d()`; die Satzlänge
+  zählt wie in libbluray ab dem Ende des Längenfelds); eine kaputte
+  Subpath-Tabelle kostet nur diese Liste. `IndexInfo` (`bluray::index_info`).
+- **Archiviert wird nur die Basis-View (2D, linkes Auge).** Die Analyse setzt
+  `SourceAnalysis.three_d`, warnt einmal („3D-Blu-ray (MVC) erkannt: archiviert
+  wird nur die Basis-View (2D). Für den 3D-Track das MakeMKV-Backend nutzen
+  (erzeugt zwei Videospuren).“), die Oberfläche zeigt den Chip „3D“, die
+  Diagnose schreibt `3D: ja`. Keine Auswahloption „3D“ – sie wäre unehrlich.
+- **Was geht:** Erkennung und Hinweis; den 3D-Track („Mpeg4 MVC“) erhält das
+  MakeMKV-Backend (zwei Videospuren); `backup --decrypt` (Task_48) sichert die
+  Disc vollständig.
+- **Was nicht geht:** FFmpeg 9.1 (Sidecar) hat keinen MVC-Decoder (der Patch von
+  Dom Cobley, 08/2026, ist nicht gemergt) und liefert still die Basis-View;
+  kein SSIF-Demuxing, keine SBS-Konvertierung. `altc264` (MIT, 0.1.1, 10/2026)
+  wäre ein Spike, kein Teil des Features.
+
 ## 5. Was nur kommerzielle Wege können
 
 - **UHD mit Bus Encryption** braucht einen entsperrten Laufwerkszugriff
@@ -167,7 +205,7 @@ fehlende Schlüssel kein Fehler von Plattenbau sind.
   vorbei. Ein öffentliches AACS2-Host-Zertifikat gibt es nicht.
 - **LibreDrive** ist eine MakeMKV-Funktion; sie schaltet u. a. Bus Encryption
   ab und erlaubt UHD-Rohzugriff. Sie ist nicht als freie Bibliothek verfügbar.
-- **AACS v82** (seit Frühjahr 2025) wird von MakeMKV nicht überall unterstützt;
+- **MKBv82** (Marktbezeichnung „AACS v82“, seit Frühjahr 2025) wird von MakeMKV nicht überall unterstützt;
   die Lage ändert sich. UHD bleibt experimentell.
 - **Playlist-Verschleierung** löst DVDFab/AnyDVD über die BD-J-Ausführung; freie
   Wege brauchen Heuristik, `disc.inf` oder manuelle Wahl.
@@ -235,7 +273,35 @@ schreibt. Wird nur ein Teilbereich gebraucht, landet der ungeschnittene Rip
 in `<ziel>.rip.part` und erst der FFmpeg-Schnitt unter dem Zielnamen; ein
 Abbruch beim Schneiden hinterlässt so keine vollständige Datei unter falschem
 Namen. Komprimierte Profile lesen die gerippte Datei wie
-jede andere Quelldatei, ein zusätzliches `backup --decrypt` gibt es noch nicht.
+jede andere Quelldatei,
+**Vollständiges Disc-Backup (Task_48):** `makemkv::backup_command` ruft
+`makemkvcon --robot MESSAGES backup --decrypt disc:<n> <ordner>`, `backup(...)`
+wertet die Robot-Zeilen aus (Fortschritt wie beim Rip über `PRGV`,
+`backup_progress`; Fehlertext = letzte `MSG`-Zeile; Exit 0 ohne
+`looks_like_backup` – `BDMV/index.bdmv` oder `VIDEO_TS/VIDEO_TS.IFO` – gilt
+als „unvollständig“). Der Job trägt `backup: true` (serde-default, alte
+Warteschlangen laden weiter), landet im Ordner
+`<Serien-/Filmordner>/.plattenbau-backup` und im Manifest als
+`ManifestKind::Backup` (eigene Art, blockiert keine Folgen und keine Exporte;
+`verify_archive` prüft den Ordner). Zulässig nur mit `bluray_backend`
+`auto`/`makemkv` und gefundenem MakeMKV und nur direkt vom Laufwerk –
+`libbluray`-Zwang und ISO lehnt die Warteschlange mit deutscher Meldung ab
+(`queue::check_backup_job`). Das Laufwerk wählt `makemkv::backup_drive_for`
+strikt über den Laufwerksbuchstaben der Quelle; ein Disc-Ordner auf der
+Festplatte wird abgewiesen statt die Disc im ersten Laufwerk zu sichern. Die
+Oberfläche bietet die Option deshalb nur bei einer Laufwerkswurzel (`E:\`) an. Die Platzprüfung läuft vor dem Start
+(`queue::check_backup_space`, Schätzung = Summe der `TINFO`-Größen aus
+`backup_summary`, sonst 2,2 × Haupttitel); zu wenig Platz → roter Job mit Zahl.
+Abbruch beendet den Prozess und entfernt nur den eigenen Ordner bzw. die
+unvollständige Ausgabe, nie einen vorhandenen Ordner; „Erneut“ räumt nur einen
+Ordner weg, der lediglich die Start-Markierung trägt (Manifest-Eintrag ohne
+Hash, `archive::has_unfinished_backup_marker`) – ein fertiges Backup bleibt
+immer stehen. „Erneut“ läuft außerhalb des UI-Threads (`retry_with`). Bei 3D-Discs erhält das Backup SSIF und
+beide Views (der dokumentierte Weg, solange FFmpeg kein MVC kann, Task_47).
+Eine verschlüsselte Kopie ohne `--decrypt` wird bewusst nicht angeboten.
+Im Ausgabe-Schritt steht die Option „Vollständiges Disc-Backup (nur mit
+MakeMKV)“ (Menüs/Extras/3D; groß, nicht in Jellyfin sichtbar), sichtbar je
+nach Backend und MakeMKV-Erkennung.
 MakeMKV ist Shareware (Blu-ray-Entschlüsselung kostenpflichtig, Trial zeitweise
 frei, Lizenzstand sichtbar in Statuskarte und Diagnose); es kontaktiert eigene
 Server, Schlüssel verlassen den Rechner nicht im Klartext.
@@ -249,6 +315,102 @@ Verworfene Alternativen:
   die eigene Pipeline. Wird deshalb optional, nicht exklusiv.
 - BD-J nachbauen: Java-Laufzeit + libbluray-BDJ ist schwergewichtig; für
   Playlist-Wahl reichen Heuristik und Handauswahl.
+
+## 6a2. BDAV und AVCHD (Task_49)
+
+- **BDAV** ist das Aufnahmeformat von BD-R/BD-RE-Recordern (Wurzel `BDAV/`,
+  `index.bdav`, `PLAYLIST/*.rpls|*.vpls`, `CLIPINF/*.clpi`, `STREAM/*.m2ts`,
+  192-Byte-Transportstrom mit 4 B `TP_extra_header`). **AVCHD ist kein BDAV:**
+  es nutzt die BDMV-Struktur, auf Karten mit 8.3-Namen (`INDEX.BDM`, `*.MPL`,
+  `*.CPI`, `*.MTS`), auf DVD mit langen Namen. libbluray kann AVCHD-8.3-Namen,
+  aber kein BDAV; libaacs liest nur `AACS/Unit_Key_RO.inf`, kein
+  AACS-recordable.
+- **Erkennung** (`core/src/bluray/bdav.rs`, `SourceKind::Bdav`/`Avchd` in
+  `detect_source`): Ordner mit `BDAV/index.bdav` oder `BDAV/PLAYLIST` +
+  `BDAV/STREAM` (auch wenn `BDAV/` selbst gewählt wurde → Disc-Root), AVCHD
+  über 8.3-`BDMV/INDEX.BDM`; ein normaler `BDMV/index.bdmv` bleibt Blu-ray.
+  ISO-BDAV wird nicht erkannt.
+- **Unverschlüsselt → Clipfolge:** `bdav::clips` sortiert `STREAM/*.m2ts`
+  (AVCHD: `*.MTS`) numerisch (00001, 00002, …, 100000; nicht lexikalisch),
+  Nicht-Numerisches wird ignoriert. Die Analyse baut **einen Titel** aus der
+  Folge (`TitleInput::BluraySegments`, Kapitel leer) und warnt einmal:
+  „BDAV (Recorder-Aufnahme) erkannt: Archiviert wird die Clipfolge
+  (STREAM/*.m2ts) in numerischer Reihenfolge; Schnitte/Playlists der Disc
+  werden nicht ausgewertet.“ rpls/vpls werden bewusst nicht geparst (keine
+  öffentliche Spezifikation, kein freier Parser); gelöschte Bereiche und
+  Playlist-Schnitte bleiben unberücksichtigt. Leerer STREAM → klare Meldung.
+- **Verschlüsselte BDAV** (`AACS/MKB_RW.inf`, `AACS/AACS_av/Unit_Key_RW.inf`,
+  `AACS/AACS_av/`, `AACS_av/Unit_Key_RW.inf`, `CPSUnit*.cci`): kein
+  libaacs-Versuch, sondern Abbruch mit „BDAV mit AACS-recordable-Schutz
+  (Unit_Key_RW.inf) – freie Entschlüsselung wird nicht unterstützt;
+  MakeMKV-Backend oder laufender Hintergrund-Entschlüsseler nötig.“
+  (`SourceError::BdavEncrypted`). 4K-BDAV (AACS2) nur über MakeMKV ≥ 1.17.3;
+  8K-MMT/TLV ist außen vor.
+- **AVCHD:** zuerst der normale Blu-ray-Weg. Liefert er keine Titel oder nur
+  Titel unter 180 s (FFmpegs `bd_get_titles(…, 180)` filtert Kurzclips),
+  fällt die Analyse auf die Clipfolge zurück und warnt („AVCHD-Kurzclips:
+  Clipfolge statt Playlist“). Verschlüsselte AVCHD gibt es nicht.
+- **MakeMKV-Weg:** bei `bluray_backend = makemkv` (und gefundenem MakeMKV)
+  läuft auch verschlüsseltes BDAV über `makemkvcon` (Hinweis „BDAV über
+  MakeMKV.“); fehlt das Binary, warnt die App („MakeMKV nicht gefunden – nutze
+  den freien Weg.“) und behandelt die BDAV frei (verschlüsselt → abgewiesen).
+  Bei `auto` wird für BDAV kein MakeMKV versucht. Das Disc-Backup (Task_48)
+  bleibt der Weg für Menüs, Playlists und vollständige Aufnahmen.
+- **UI:** Disc-Art „BDAV-Aufnahme“ bzw. „AVCHD“ in `NewDisc.svelte`.
+  Prüfmatrix-Vorschläge: AVCHD-DVD vom Camcorder; BD-RE unverschlüsselt;
+  BD-RE mit AACS-recordable.
+
+## 6a3. ISO-Export (Task_52)
+
+- **Was es tut:** `bluray::udf_write::write_iso` kopiert einen entschlüsselten
+  Blu-ray-Ordner (MakeMKV-Backup aus Task_48 oder Ordner mit `BDMV/`) 1:1 in
+  ein ISO-Abbild — Menüs, Extras, 3D-SSIF, `CERTIFICATE/` und leere
+  Verzeichnisse bleiben erhalten. Quelle wird roh gelesen, nichts umgewandelt,
+  keine Entschlüsselung neuer Discs. Kein Brennen, kein Mounten im Programm.
+- **Format:** Hybrid aus **ISO-9660 mit Joliet und Rock Ridge** und **UDF 2.50**
+  (Blockgröße 2048). Der Hybrid ist Absicht: UDF 2.50 allein lesen 7-Zip und
+  macOS (`hdiutil`) – libarchive/`bsdtar` hat **keinen** UDF-Leser
+  (`strings /usr/lib/libarchive.2.dylib | grep -i udf` → leer), braucht die
+  ISO-9660-Bridge; Rock Ridge liefert exakte NFC-Namen, Joliet die
+  Windows-Freundlichkeit. Layout: ISO-9660-PVD/SVD/Terminator bei Block
+  16–18, UDF-VRS (`BEA01`/`NSR03`/`TEA01`) 19–21, Main-VDS 23–28 (PVD, IUVD,
+  PD, LVD, USD, Terminator), Reserve-VDS 29–34, LVID 35–36, AVDP bei 256,
+  danach ISO-Path-Tables/Verzeichnisse und die UDF-Partition (FSD, EFE mit
+  `short_ad`, FIDs), am Ende 257 Trailer-Blöcke mit AVDP bei `N−257` und
+  `N−1`. Alles Spezifikationspflichtige ist gesetzt (Domain-ID
+  `*OSTA UDF Compliant` Rev 0x0250, Deskriptorversion 3, exakte Tag-CRCs,
+  Dateirechte `0x7CA5`, Zeitstempel gültig). Hinweis: UDF-2.50-Discs von
+  Blu-rays nutzen üblicherweise eine Metadata-Partition; dieses ISO nutzt
+  eine physische Partition – für PCs/Player ist das gültiges UDF.
+- **Grenzen:** Dateien über ~229 GiB (zu viele Extents, keine AED-Kette)
+  liefern `IsoError::TooLarge`, Dateinamen über 254 Zeichen werden mit
+  deutschem Fehler abgelehnt. Der Rock-Ridge-Name (`NM`) wird auf 200 Bytes
+  UTF-8 gekürzt, damit der ISO-9660-Record unter 256 Bytes bleibt; UDF und
+  Joliet tragen den vollen Namen. Kein DVD-Video-ISO (`VIDEO_TS`) — dafür wäre
+  UDF 1.02 plus ISO-9660-Bridge nötig; DVD-Archiv liegt als MKV vor.
+- **Ablauf:** prüft Quelle (`BDMV/` muss da sein) und Ziel (darf nicht
+  existieren), Platzprüfung mit Quellgröße + 5 % (`archive::check_iso_space`),
+  schreibt `<ziel>.part`, Fortschritt alle 64 MiB, Abbrechen löscht `.part`,
+  Erfolg ruft `sync_all` und benennt dann um – nur, wenn das Ziel noch nicht
+  existiert (`fs::rename` würde unter Windows ersetzen; `write_iso` prüft
+  selbst vor dem Start und vor dem Umbenennen). Es läuft höchstens ein
+  ISO-Export gleichzeitig (`process::JobSlot`); ein zweiter Start meldet „Es
+  läuft bereits ein ISO-Export.“ Im Archivordner bekommt das ISO einen
+  Manifest-Eintrag `kind: "iso"` (`archive::ManifestEntry::describe_iso`,
+  Pfad relativ zum Serien-/Filmordner wie bei Titeln, `verify_archive` prüft
+  Größe/blake3 wie Titel, `archived_episodes` ignoriert
+  ihn). Außerhalb des Archivordners wird kein Manifest geschrieben (Hinweis
+  in der Meldung).
+- **Oberfläche:** Knopf „Als ISO sichern“ in der Warteschlange bei fertigen
+  Backup-Jobs (Quelle `…/.plattenbau-backup`) und fertigen Blu-ray-Ordner-Jobs;
+  Zielvorschlag `<Quellordner>.iso`, Speicherdialog, Fortschritt über Event
+  `iso-progress` (`{ written, total }`), „Abbrechen“ → `cancel_iso`.
+  Hinweis: ISO ist nichts für Jellyfin, nur zum Aufheben/Mounten.
+- **Geprüft:** eigenes Round-Trip-Tests (`tests/udf_write.rs`, inkl.
+  `inspect_iso`-Marker) plus drei fremde Leser auf macOS: `bsdtar -tvf`
+  (libarchive 3.7.4), `7zz l` (7-Zip 26.05, erkennt `Type = Udf`),
+  `hdiutil attach` (Mount, `cmp` byte-gleich, leeres Verzeichnis).
+  Windows-Mount ist noch nicht gesichtet — Prüfmatrix.
 
 ## 6b. UHD-Blu-ray (experimentell)
 
@@ -273,24 +435,33 @@ Die groben Marker allein reichen nicht: jede AACS-Disc trägt eine
 gekaufte Blu-ray als UHD gelten und mit `BlurayProtected(BusEncryption)`
 abgelehnt.
 
-UHD-Fakten (`aacsVersion`, `busEncryptionRisk`, `unitKeysKnown`,
+UHD-Fakten (`mkbVersion`, `busEncryptionRisk`, `unitKeysKnown`,
+`busEncryptionEnabled`, `readDataKeyCached`, `busEncryptionCapable`,
 LibreDrive-Zustand, HDR) stehen in der Analyse, die Stufe heißt dann `uhd`. Der
 Unit Key wird in derselben KEYDB gesucht, die auch libaacs benutzt: Pfad aus
 den Einstellungen, sonst `%APPDATA%\aacs`, sonst `%ProgramData%\aacs`
 (`uhd::inspect_resolved`).
 
-- **Nur zwei Wege gelten als gangbar:** LibreDrive-Laufwerk (MakeMKV schaltet
-  Bus Encryption ab) oder ein Unit Key für die Disc in der KEYDB. Fehlt beides,
-  endet die Analyse mit `BlurayProtected(BusEncryption)` statt mit Datenmüll.
-  `auto` nutzt bei UHD MakeMKV, sobald es installiert ist, und nur sonst den
-  freien Weg mit Unit Keys. ISO bleibt bei libbluray; MakeMKV öffnet keine
-  Images.
-- **Bus Encryption** liefert ohne Read Data Key verschlüsselte Sektoren. Das
-  RDK-Caching in KEYDB/libaacs ist ein Glücksfall, kein Plan. LibreDrive umgeht
-  das Problem. Viele Laufwerke brauchen dafür einen Firmware-Flash (etwa MT1959
-  auf BU40N 1.03MK) und `SDF.bin`-Mikrocode; das ist Nutzerarbeit.
-- **AACS v82** (seit 2025) kann je nach MakeMKV-/libaacs-Version scheitern. Die
-  Analyse warnt gesondert, statt in einen Hänger zu laufen.
+- **AACS-Stand korrekt benennen (Task_46):** Das MKB-Typfeld unterscheidet
+  AACS 1 (z. B. `0x00041003`) von AACS 2.0 (`0x48141003`) und 2.1 (`0x48151003`)
+  (`bluray::AacsVersion`); das MKB-Versionfeld (`0x52` → 82) ist davon
+  unabhängig und heißt jetzt überall `mkb_version`. Warnungen sagen „MKBv82“
+  statt „AACS v82“ und gelten für jede Blu-ray, nicht nur UHD.
+- **Bus Encryption (BEE):** Das Flag steht in `AACS/Content000.cer` Byte 1
+  Bit 7 (nicht signaturgeprüft gelesen, `bluray::content_cert`). Unit Keys
+  (VUK/CPS) aufheben Bus Encryption **nicht** — `uhd::bus_risk` setzt das Risiko
+  als `BEE && kein LibreDrive && kein RDK-Cache && Laufwerk nicht nachweislich
+BEE-fähig`. Ohne Zertifikat bleibt die alte vorsichtige Regel (Risiko, solange
+  Unit Keys fehlen). Die Analyse lehnt ab (`BlurayProtected(BusEncryption)`),
+  wenn das Risiko besteht oder die Disc UHD ist und weder Unit Keys noch
+  LibreDrive da sind. `auto` nutzt bei UHD MakeMKV, sobald es installiert ist.
+- **RDK-Cache:** libaacs legt Read Data Keys unter
+  `<cache_home>/aacs/rdk/<40-Hex-Hash des Laufwerkszertifikats>/<Disc-ID>` ab
+  (16 Bytes). `setup::rdk_cached` prüft das; die Analyse fragt es noch nicht ab
+  (`read_data_key_cached: false`, `bus_encryption_capable: None`), weil sie
+  weder Laufwerk noch Zertifikat hash. Viele Laufwerke brauchen für LibreDrive
+  einen Firmware-Flash (etwa MT1959 auf BU40N 1.03MK) und `SDF.bin`-Mikrocode;
+  das ist Nutzerarbeit.
 - **HDR:** Remux ist der Standard und erhält HDR10, HDR10+-Metadaten und die
   Dolby-Vision-RPU. Eine Neukodierung setzt `p010le`, `main10` und
   BT.2020/smpte2084, kann dynamisches HDR aber verlieren; die Warnung nennt
@@ -301,6 +472,64 @@ den Einstellungen, sonst `%APPDATA%\aacs`, sonst `%ProgramData%\aacs`
 
 Grenzen: Ohne öffentliches AACS2-Host-Zertifikat hilft die VID kaum. UHD ohne
 LibreDrive und ohne Unit Key ist ehrlich abgelehnt, nicht „vielleicht lesbar“.
+
+## 6b2. Laufwerksprofil und LibreDrive (Task_51)
+
+- **LibreDrive ist kein Standardzustand des Laufwerks**, sondern ein von
+  MakeMKV/LibDriveIO in den flüchtigen Laufwerksspeicher geladener Mikrocode;
+  die Zustände stammen aus den SDF-Blobs (`SDF.bin`). Über Standard-MMC gibt
+  es keinen Befehl „gib mir deinen LibreDrive-Status“ — ohne MakeMKV ist der
+  Zustand **unbekannt**, nie „verfügbar“. Das SDF-Format ist undokumentiert
+  und wechselt; MakeMKV-Befehle wie `makemkvcon f --info`, `f -l`, `dump`,
+  `rawflash` sind Sache des Nutzers. Plattenbau lädt keinen Mikrocode, liest
+  SDF nicht selbst, flasht keine Firmware und führt keine Firmware-Tabellen
+  („flashbar“, „Native/Friendly“) — die veralten mit jedem SDF-Update; nur
+  ein Hinweis auf MakeMKV-Forum bzw. DVDFab UHD Drive Tool im Text.
+- **Zustände** (`bluray::uhd::LibreDriveState`): `Enabled`, `PossibleNotEnabled`
+  („Possible, not yet enabled“), `PossiblePatchedFirmware` („Possible (with
+  patched firmware)“), `Unavailable` („Firmware support: No“, sowie „not
+  possible“, „not available“, „not supported“, „unavailable“ nur in Zeilen,
+  die „LibreDrive“ nennen oder mit „Status:“/„Firmware support:“ beginnen –
+  andere MakeMKV-Meldungen sagen nichts über LibreDrive), `Unknown`. Die Zeilen
+  werden getrimmt und case-insensitiv gelesen („Status: …“), die erste
+  einschlägige zählt; die Strings stammen aus MakeMKV/SDF und können sich mit
+  Updates ändern, Unbekanntes bleibt `Unknown`. Die frühere Erkennung, die
+  jede „libredrive“-Meldung außer „not possible“ als verfügbar las (auch
+  „Possible, not yet enabled“ und MSG:5032 „LibreDrive possible“), ist damit
+  behoben. Quelle für die SDF-Zeilen ist zusätzlich zu `info disc:9999`
+  optional `makemkvcon f -d <laufwerk> --info` (Fehler werden ignoriert).
+- **Drei Achsen getrennt:** (1) Laufwerk (AACS-Version, Bus-Encryption-
+  Unterstützung, AGID, Profil), (2) LibreDrive-Zustand, (3) Bus Encryption
+  (BEE aus `Content000.cer`, RDK-Cache, BEE-fähiges Laufwerk). „Enabled“ heißt
+  nicht automatisch UHD-fähig, ein AACS2-Laufwerk ist nicht automatisch
+  LibreDrive-fähig. „UHD-fähig“ steht nirgends ohne Beleg; im Zweifel
+  „unbekannt“.
+- **Read-only-Profil über MMC** (`core/src/drive_profile.rs`):
+  `ScsiTransport`-Trait (in Tests gefälscht), `DriveProfile` und
+  `read_profile`: INQUIRY (Vendor @8..16, Product @16..32, Revision @32..36),
+  GET CONFIGURATION Current Profile (u16 @6..8 der Standardantwort),
+  Antworten auf GET CONFIGURATION RT=2 nach MMC: Feature-Header 8 Bytes
+  (Bytes 4–5 reserviert), Feature-Code bei `buf[8..10]` (wie libaacs),
+  Nutzdaten ab `buf[12]`.
+  Feature 0x010C Firmware-Datum (ASCII, `20190101` → `2019-01-01`),
+  0x0108 Seriennummer (leer/gesperrt → unbekannt; im anonymisierten
+  Diagnosebericht „(ausgeblendet)“), 0x010D AACS: active
+  `buf[2+8]&1`, Bus Encryption `buf[4+8]&2`, Read Drive Cert `buf[4+8]&0x10`,
+  AGID `buf[6+8]&0xf`, AACS-Version `buf[7+8]` (Wert > 1 = AACS2-Laufwerk,
+  libaacs warnt dann). Nur CDB 0x12 und 0x46 mit Richtung In; fehlende
+  Features oder Transportfehler → `None`-Felder, INQUIRY-Fehler → `None`.
+  Windows: `WindowsScsi` über `DeviceIoControl` +
+  `IOCTL_SCSI_PASS_THROUGH` (keine Adminrechte; das Handle braucht
+  `GENERIC_READ | GENERIC_WRITE`, weil der IOCTL Schreibzugriff verlangt –
+  gelesen wird trotzdem nur, die Opcode-Whitelist erzwingt das;
+  SCSI-Status/Sense geprüft), `system_profile("E:")`; auf macOS/Linux immer `None`. Das
+  Laufwerkszertifikat (Byte 1 Bit 0 = BEC) ist nur nach AACS-Challenge lesbar
+  und bleibt außen vor.
+- **Anzeige:** Diagnose zeigt einen Abschnitt „Laufwerk“ (Modell/Revision,
+  Firmware-Datum, Seriennummer wenn vorhanden, AACS-Version, AACS active,
+  Bus-Encryption-Unterstützung, Read Drive Cert, AGID, Current Profile mit
+  Klartext, LibreDrive-Zustand), ohne Transport/Laufwerk gar nichts.
+  `UhdStatus.svelte` zeigt die drei Achsen getrennt mit ja/nein/unbekannt.
 
 ## 6c. Laufende Hintergrund-Entschlüsseler
 
@@ -351,13 +580,26 @@ KEYDB-Abruf samt Sicherung ein; Task_23 prüft vor der Analyse den Schlüssel
 (Disc-ID, KEYDB, libaacs), probt mit `bluray:` und `-playlist` und meldet fehlende
 Schlüssel als `BlurayProtected` mit Handlungsweg statt als DVD-Fehler.
 
-**Abbilder (ISO):** Ein Abbild lässt sich nicht wie ein Ordner lesen. Die
-Analyse öffnet es einmal ohne `-playlist`, liest die Playlists aus FFmpegs
-Auflistung (`source::parse_bluray_listing`) und prüft jede einzeln. Grenzen:
-nur Playlists ab drei Minuten (so filtert libbluray), keine Disc-ID, keine
-Kapitel und keine Sprachen. Scheitert schon das Öffnen, entscheidet FFmpegs
-Meldung über den Grund (`libaacs can't decrypt` → Schlüssel fehlt,
-`install and configure libaacs` → DLL fehlt, sonst `BlurayImage`).
+**Abbilder (ISO, Task_42):** `bluray::udf` ist ein kleiner Nur-Lese-Parser für
+das UDF-2.50-Abbild (AVDP bei Sektor 256 → Volume Descriptor Sequence →
+Partition Maps, Type 1 und Type 2 „Metadata Partition“ → Metadata File → File
+Set Descriptor → File Entries/EFE → File Identifier). Er liest `AACS/Unit_Key_RO.inf`
+(Fallback `AACS/DUPLICATE/`), `AACS/MKB_RO.inf`, `AACS/Content000.cer`,
+`BDSVM/*.svm` und `disc.inf` aus dem Image; Disc-ID, MKB-Version, BD+-Marker,
+UHD-Marker und die Key-Vorabprüfung (`aacs::prepare_iso` → `prepare_for_id`)
+sind damit für ISOs dieselben wie für Ordner. Kopfdaten großer Dateien (MKB
+~1 MB, Zertifikat, `index.bdmv`) liest `UdfImage::read_file_prefix` – nur
+die ersten n Bytes, statt die Datei als „zu groß“ abzulehnen. File Identifier
+werden als ein Strom über Blockgrenzen gelesen (ECMA-167 erlaubt das; ab ~39
+Einträgen pro Verzeichnis kommt es vor). Die Titel selbst kommen weiter
+aus FFmpegs Auflistung (`source::parse_bluray_listing`), deshalb gelten die
+Grenzen: nur Playlists ab drei Minuten, keine Kapitel und keine Sprachen.
+Scheitert schon das Öffnen, entscheidet FFmpegs Meldung über den Grund
+(`libaacs can't decrypt` → Schlüssel fehlt, `install and configure libaacs` →
+DLL fehlt, sonst `BlurayImage`). Ist das Bild kein lesbarer UDF-Baum mit
+`BDMV`, bleibt es bei der Warnung „Schutzmerkmale nicht lesbar“ und dem alten
+Weg. Alle Längen aus dem Image sind begrenzt (Datei max. 64 MiB, Extents,
+AD-Ketten, FID-Kette); UDF ist little-endian, die AACS-Dateien big-endian.
 
 **Kapitel und Sprachen:** Beim Ordner/Laufwerk bleiben die Kapitel der
 Playlist nach dem Probe erhalten, und Spuren ohne Sprache bekommen die Sprache
@@ -402,9 +644,23 @@ nichtleerer `.svm` bereit, `convtab/*.bin` gezählt). Fehlt libbdplus oder passe
 Material, bleibt AACS die Voraussetzung: ohne Schlüssel gewinnt immer `MissingKey`.
 Mit Schlüssel und Standardeinstellung (`bluray_allow_bdplus_risk = true`) werden
 die Titel gelesen und mit `bdplusRisk` plus Warnung markiert; ist der Schalter
-aus, endet die Analyse mit `BdPlusMissing`. Vorhandene VM schlägt Tabellen. Das
-Material wird nicht automatisch geladen, sondern mit `scripts/fetch-bdplus.ps1`
-(-VmArchive/-TableArchive, optional SHA-256) nach `%APPDATA%\bdplus` gebracht;
+aus, endet die Analyse mit `BdPlusMissing`. Vorhandene VM schlägt Tabellen. Die Generation steht nicht im Header: `bdplus::read_code`
+liest das Erstellungsdatum aus `BDSVM/00000.svm` (Jahr BE16 @0x0d, Monat @0x0f,
+Tag @0x10) und zählt die Schwellwerte der libbdplus-Tabelle 2007-06-08 …
+2013-04-30 (Gen 1–16; der Schwellwert vom 2011-11-16 steht doppelt, deshalb
+ist Gen 12 praktisch nicht erreichbar; danach gilt „Gen 16 oder neuer“).
+Analyse, Diagnose und die BD+-Zeile der Oberfläche zeigen Generation und
+Datum. Ab Gen 4 warnt die App, weil libbdplus 0.2.0 laut Changelog nur Gen 1–2
+getestet hat; das Datum allein sagt nichts über Unterstützung. Die Getter
+`bdplus_get_code_gen`/`_date` werden bewusst nicht aufgerufen (brauchen DLL,
+Handle und VID). Beziehungsweise per Knopfdruck (Task_44): `bluray::fvonline::fetch_bdplus_table` holt
+die Tabelle zu einer Disc-ID über `fv_bdplus.php?discid=…` (einziger Per-Disc-Endpunkt
+der FindVUK-Datenbank, 200/400/404/500, ca. 1 MB) und `bdplus::install_table` legt sie
+atomar unter dem Server-Namen `<MediaKey>_<Name>.bin` in `%APPDATA%\bdplus\convtab`
+ab; so findet libbdplus sie (Dateiname beginnt mit den 32 Hex des Media Keys, ≥ 36
+Zeichen, `.bin`). Vorhandene Dateien werden nie überschrieben. Daneben bleibt
+`scripts/fetch-bdplus.ps1` für VM/Tabellen-Archive (-VmArchive/-TableArchive, optional
+SHA-256) als Offline-Weg;
 `bluray_bdplus_state` und der Status zeigen den Zustand. `with_support` setzt
 denselben `PATH` wie AACS. Ein scheinbar erfolgreicher Export ohne BD+-Material
 kann Klötzchen liefern – die Warnung ist deshalb Pflicht.

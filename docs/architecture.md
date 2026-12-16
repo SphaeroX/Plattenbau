@@ -41,7 +41,7 @@
 
 ## Module im Core (Stand Roadmap-Ende)
 
-`process` (externe Programme, inkl. Umgebungsvariablen) · `ffmpeg` (Suche/Fähigkeiten) · `source` (Quellen inkl. DVD/Blu-ray, Titel, Heuristik – `flag_titles_with_structure`: bei DVDs entscheiden die IFO-Zellsektoren (`dvd::ifo::disc_structure`), gleiche Sektoren = Duplikat, verschiedene nie, ein Titel aus den Zellen von ≥ 2 anderen = Play-All; ohne Struktur Längenregeln – CSS-Retry, nicht lesbare Titel mit Begründung in `SourceAnalysis.unreadable`; leere Fülltitel der Disc (ffprobe „looks empty (may consist of padding cells)“ oder laut IFO unter 1 s und unter 1024 Sektoren, `dvd::ifo::is_padding_title`) stehen getrennt in `SourceAnalysis.empty`, ohne Warnung und ohne Episodenplatz, und beenden die ISO-Aufzählung nicht; das UI zeigt sie neutral als „Leer“; Titel, die beim Analysieren nicht entschlüsselt oder gelesen werden können (DVD: CSS, Strukturschutz, Lesefehler bei intakter IFO; Blu-ray-Ordner: reiner Lesefehler, MPLS und Clipdateien vorhanden, nicht bei Schlüssel-/AACS-/BD+-Fehlern und nicht bei ISO), bleiben als auswählbare Titel mit `Title.rescue` (Grund, Dauer aus IFO/MPLS, keine Spuren); die Warteschlange kopiert sie immer sektorgenau (`queue::needs_sector_copy`, `copies_while_encoding`) und liest die Kopie neu aus (`source::reprobe_rescued` für die VOB, `source::reprobe_bluray_title` für den kopierten BD-Baum; ffprobe über `ffmpeg::ffprobe_beside`), UI-Chip „Wird gerettet“) · `dvd` (libdvdcss-Methoden, Fähigkeits-/DLL-Erkennung, DVD-Strukturschutz; `dvd::ifo` Zellen und Spielzeit (`pgc_playback_ms`, BCD) eines Titels, `dvd::css` Sektorzugriff über libdvdcss) · `bluray` (BD-Erkennung, MPLS-Parser, Disc-ID, KEYDB-Parser, Fähigkeitsstufen, BD+, Playlist-Verschleierung, Diagnose, optionale MakeMKV-/UHD-Anbindung) · `drives` (Laufwerke, Kopierschutz-Erkennung, laufende Entschlüsseler) · `export` (Remux, Staging, `.part`-Schreiben, Fortschritt, Lesefehler-Erkennung) · `encode` (Profile, HW-Encoder) · `tracks` (Spurenauswahl) · `metadata` (TMDB/TVmaze/Fanart.tv, Wikidata-Titel, `MetadataService`) · `disclabel` · `matching` (Titel → Episode per Alignment: dynamische Programmierung über Titel × Episoden, monoton, Schritte 1 Titel = 1 Episode / = 2–4 Episoden (+0,05) / Titel ist Extra (0,5) / Episode fehlt (0,4, nach dem letzten Titel kostenlos), Kosten = relative Laufzeitabweichung je Episode; Laufzeiten werden kalibriert (`runtime_scale`), wenn ≥ 3 Episodentitel einheitlich bei 55–90 % der Metadaten liegen (Sendeplatz-Laufzeiten wie TVmaze 30 min); `estimate_start_episode` zählt nur Titel ab halber typischer Länge; Titel unter `extra_ratio` × Median sind feste Extras, ein Titel ≈ Summe von ≥ 3 anderen ist „Alle abspielen“ und wird `Ignore`; ohne Laufzeiten der Reihe nach; `guess_kind` schätzt aus Laufzeiten und Disc-Name, ob Serie oder Film – Command `guess_media_kind`, ab `CONFIDENT_KIND` = 0,75 setzt die Zuordnung den Typ vor; `Assignment::NamedEpisodes` = von Hand getippter Titel, `Assignment::Unreadable` = nicht lesbarer Titel, hält seinen Episodenplatz frei; ohne Episodenliste fortlaufende Nummern) · `naming` (Jellyfin-Pfade; vorhandenen Serien-/Filmordner finden `find_media_folder`, eigener Zielordner `resolve_media_folder`, Command `find_media_folder`) · `nfo` (NFO/Artwork; `SidecarOptions` schaltet `.nfo` und `-thumb.jpg` je Episode ab – Einstellung `sidecars`, beim Einreihen in `JobMetadata.sidecars` festgehalten; Ordnerbilder und `tvshow.nfo` bleiben immer, weil `find_media_folder` den Serienordner daran wiedererkennt) · `archive` (Speicherplatz, Manifest, Prüfsummen) · `queue` (Warteschlange; „Gesamt“ = `Queue::overall_percent` über den laufenden Durchgang: offene Jobs und Jobs ohne `Job::earlier_round` – `Queue::add` auf leerlaufender Warteschlange und der Neustart (`QueueStore::load`) beginnen einen neuen Durchgang, fertige Jobs von früher zählen nicht mit; `Queue::remove_finished` + Command `queue_remove_finished` für „Aufräumen“, Rettungsmodus-Flags; `Queue::fail` beendet einen Auftrag außerhalb seiner Schritte (FFmpeg fehlt, kein Platz) und schreibt den Fehler als letzte Protokollzeile) · `rescue` (Rettungsexport über Fehlstellen; `rescue::sectors` sektorgenaue Rettung, `rescue::bluray` Blu-ray-Units) · `power` („Nach Abschluss herunterfahren“: `ShutdownSwitch` nur im Speicher – nach jedem Start aus, schaltet sich beim Auslösen selbst ab; `take` feuert, wenn ein Job-Schritt mit Fertig oder Fehler endet und `Queue::is_idle`, nie nach Abbrechen; `schedule_shutdown` ruft `shutdown.exe /s /t 60`, `abort_shutdown` `/a`) · `report` · `settings`.
+`process` (externe Programme, inkl. Umgebungsvariablen) · `ffmpeg` (Suche/Fähigkeiten) · `source` (Quellen inkl. DVD/Blu-ray, Titel, Heuristik – `flag_titles_with_structure`: bei DVDs entscheiden die IFO-Zellsektoren (`dvd::ifo::disc_structure`), gleiche Sektoren = Duplikat, verschiedene nie, ein Titel aus den Zellen von ≥ 2 anderen = Play-All; ohne Struktur Längenregeln – CSS-Retry, nicht lesbare Titel mit Begründung in `SourceAnalysis.unreadable`; leere Fülltitel der Disc (ffprobe „looks empty (may consist of padding cells)“ oder laut IFO unter 1 s und unter 1024 Sektoren, `dvd::ifo::is_padding_title`) stehen getrennt in `SourceAnalysis.empty`, ohne Warnung und ohne Episodenplatz, und beenden die ISO-Aufzählung nicht; das UI zeigt sie neutral als „Leer“; Titel, die beim Analysieren nicht entschlüsselt oder gelesen werden können (DVD: CSS, Strukturschutz, Lesefehler bei intakter IFO; Blu-ray-Ordner: reiner Lesefehler, MPLS und Clipdateien vorhanden, nicht bei Schlüssel-/AACS-/BD+-Fehlern und nicht bei ISO), bleiben als auswählbare Titel mit `Title.rescue` (Grund, Dauer aus IFO/MPLS, keine Spuren); die Warteschlange kopiert sie immer sektorgenau (`queue::needs_sector_copy`, `copies_while_encoding`) und liest die Kopie neu aus (`source::reprobe_rescued` für die VOB, `source::reprobe_bluray_title` für den kopierten BD-Baum; ffprobe über `ffmpeg::ffprobe_beside`), UI-Chip „Wird gerettet“) · `dvd` (libdvdcss-Methoden, Fähigkeits-/DLL-Erkennung, DVD-Strukturschutz; `dvd::ifo` Zellen und Spielzeit (`pgc_playback_ms`, BCD) eines Titels, `dvd::css` Sektorzugriff über libdvdcss) · `bluray` (BD-Erkennung, MPLS-Parser, Disc-ID, UDF-Leser für ISO-Abbilder (`bluray::udf`, Task_42), KEYDB-Parser, Reduced-Delta-Abgleich (`bluray::fvonline`, Task_43), Fähigkeitsstufen, BD+, Playlist-Verschleierung, Diagnose, optionale MakeMKV-/UHD-Anbindung) · `drives` (Laufwerke, Kopierschutz-Erkennung, laufende Entschlüsseler) · `export` (Remux, Staging, `.part`-Schreiben, Fortschritt, Lesefehler-Erkennung) · `encode` (Profile, HW-Encoder) · `tracks` (Spurenauswahl) · `metadata` (TMDB/TVmaze/Fanart.tv, Wikidata-Titel, `MetadataService`) · `disclabel` · `matching` (Titel → Episode per Alignment: dynamische Programmierung über Titel × Episoden, monoton, Schritte 1 Titel = 1 Episode / = 2–4 Episoden (+0,05) / Titel ist Extra (0,5) / Episode fehlt (0,4, nach dem letzten Titel kostenlos), Kosten = relative Laufzeitabweichung je Episode; Laufzeiten werden kalibriert (`runtime_scale`), wenn ≥ 3 Episodentitel einheitlich bei 55–90 % der Metadaten liegen (Sendeplatz-Laufzeiten wie TVmaze 30 min); `estimate_start_episode` zählt nur Titel ab halber typischer Länge; Titel unter `extra_ratio` × Median sind feste Extras, ein Titel ≈ Summe von ≥ 3 anderen ist „Alle abspielen“ und wird `Ignore`; ohne Laufzeiten der Reihe nach; `guess_kind` schätzt aus Laufzeiten und Disc-Name, ob Serie oder Film – Command `guess_media_kind`, ab `CONFIDENT_KIND` = 0,75 setzt die Zuordnung den Typ vor; `Assignment::NamedEpisodes` = von Hand getippter Titel, `Assignment::Unreadable` = nicht lesbarer Titel, hält seinen Episodenplatz frei; ohne Episodenliste fortlaufende Nummern) · `naming` (Jellyfin-Pfade; vorhandenen Serien-/Filmordner finden `find_media_folder`, eigener Zielordner `resolve_media_folder`, Command `find_media_folder`) · `nfo` (NFO/Artwork; `SidecarOptions` schaltet `.nfo` und `-thumb.jpg` je Episode ab – Einstellung `sidecars`, beim Einreihen in `JobMetadata.sidecars` festgehalten; Ordnerbilder und `tvshow.nfo` bleiben immer, weil `find_media_folder` den Serienordner daran wiedererkennt) · `archive` (Speicherplatz, Manifest, Prüfsummen) · `queue` (Warteschlange; „Gesamt“ = `Queue::overall_percent` über den laufenden Durchgang: offene Jobs und Jobs ohne `Job::earlier_round` – `Queue::add` auf leerlaufender Warteschlange und der Neustart (`QueueStore::load`) beginnen einen neuen Durchgang, fertige Jobs von früher zählen nicht mit; `Queue::remove_finished` + Command `queue_remove_finished` für „Aufräumen“, Rettungsmodus-Flags; `Queue::fail` beendet einen Auftrag außerhalb seiner Schritte (FFmpeg fehlt, kein Platz) und schreibt den Fehler als letzte Protokollzeile) · `rescue` (Rettungsexport über Fehlstellen; `rescue::sectors` sektorgenaue Rettung, `rescue::bluray` Blu-ray-Units) · `power` („Nach Abschluss herunterfahren“: `ShutdownSwitch` nur im Speicher – nach jedem Start aus, schaltet sich beim Auslösen selbst ab; `take` feuert, wenn ein Job-Schritt mit Fertig oder Fehler endet und `Queue::is_idle`, nie nach Abbrechen; `schedule_shutdown` ruft `shutdown.exe /s /t 60`, `abort_shutdown` `/a`) · `report` · `settings`.
 
 Tauri-Schicht: `src-tauri/src/lib.rs` (Quellen, Export/Plan, Encoder), `meta.rs` (Einstellungen, Metadaten), `queue_cmds.rs` (Warteschlange, Benachrichtigungen, Auto-Auswerfen, Herunterfahren: Commands `shutdown_get`/`shutdown_set`/`shutdown_abort`, Ereignis `shutdown-changed`).
 
@@ -91,6 +91,61 @@ Blu-ray ist kein Sonderpfad neben der Pipeline, sondern eine Quelle wie DVD: Erk
 ## Auslieferung
 
 `npm run tauri build` erzeugt einen NSIS-Installer (`target/release/bundle/nsis/`, Installation pro Benutzer). FFmpeg/ffprobe werden als `externalBin` neben die Exe gelegt; Lizenzdateien (`licenses/`) als Ressourcen. libdvdcss, libaacs und libbdplus werden als DLL-Ressourcen neben die Exe gelegt (LGPL bzw. GPL, Lizenztexte liegen bei); die KEYDB wird nicht gebündelt, sondern zur Laufzeit nach `%APPDATA%\aacs\KEYDB.cfg` geladen. `beforeBuildCommand` erzeugt `src-tauri/licenses/THIRD_PARTY_LICENSES.txt` (`scripts/third-party-licenses.mjs`). Prüfung: `scripts/verify-bundle.ps1`. Keine Code-Signierung (SmartScreen-Hinweis in der README).
+
+## Disc-Backup (Task_48)
+
+Neben dem Titel-Export kennt die Warteschlange Backup-Jobs: `Job.backup`
+(`#[serde(default)]`), angelegt über `queue_add` mit `backup: true` (Option
+„Vollständiges Disc-Backup (nur mit MakeMKV)“ im Ausgabe-Schritt). Der Core
+prüft `queue::check_backup_job` (MakeMKV-Backend `auto`/`makemkv`, MakeMKV
+gefunden, keine ISO-Quelle) und `queue::check_backup_space` (Summe der
+`TINFO`-Größen, sonst 2,2 × Haupttitel) vor dem Start. Die Ausführung ruft
+`bluray::makemkv::backup` statt Encode/Staging, schreibt nach
+`<Serien-/Filmordner>/.plattenbau-backup` und ins Manifest als
+`archive::ManifestKind::Backup` (Default `Title`, alte Manifeste laden
+weiter; Backup-Einträge zählen nicht als archivierte Folgen, `verify_archive`
+prüft sie als Ordner). Abbruch entfernt nur den eigenen Ordner bzw. die
+unvollständige Ausgabe; `Queue::retry` räumt nur bekannt in Manifesten
+stehende Backups weg. ISO kann MakeMKV nicht öffnen.
+
+## BDAV und AVCHD (Task_49)
+
+Modul `bluray::bdav` (`clips`, `is_encrypted`, `concat_list`, Warntexte);
+`SourceKind::Bdav`/`Avchd` aus `detect_source`. BDAV unverschlüsselt: ein
+Titel über `TitleInput::BluraySegments` (numerisch sortierte Clipfolge,
+Kapitel leer, eine Warnung), verschlüsselt: `SourceError::BdavEncrypted` ohne
+libaacs-Versuch. AVCHD: normaler Blu-ray-Weg, bei fehlenden Titeln oder nur
+Kurzclips (< 180 s) Clipfolge-Fallback. `bluray_backend = makemkv` schickt BDAV
+durch `makemkvcon` (auch verschlüsselt). `SourceAnalysis.kind` kennt `bdav`
+und `avchd`; die Oberfläche zeigt „BDAV-Aufnahme“/„AVCHD“.
+
+## DVD-VR (Task_50)
+
+DVD-VR-Ordner (`DVD_RTAV/VR_MANGR.IFO`, case-insensitiv) werden erkannt
+(`SourceKind::DvdVr`, ISO-Marker `"dvdvr"`) und sofort mit klarem Text
+abgewiesen (`SourceError::DvdVr`, ohne ffprobe-/FFmpeg-Aufruf): Titel und
+Schnitte stehen in der VR-IFO, CPRM-verschlüsselte Aufnahmen lassen sich nur am
+Laufwerk entschlüsseln. Ein Ordner mit `VIDEO_TS/VIDEO_TS.IFO` **und**
+`DVD_RTAV` bleibt DVD-Video (DVD+VR); `DVD_RTAV` ohne IFO bleibt `Unsupported`.
+Echte DVD-VR-Unterstützung ist ein eigenes Vorhaben (libdvdread ≥ 7.1 mit
+VR-IFO-APIs + libdvdcss ≥ 1.6 als optionale GPL-DLLs, CPRM nur am Laufwerk;
+frei verfügbare VR-Fixtures fehlen).
+
+## ISO-Export (Task_52)
+
+`bluray::udf_write::write_iso(source, out_path, on_progress, cancel)` schreibt
+einen entschlüsselten Blu-ray-Ordner (`BDMV/` Pflicht) als Hybrid-ISO
+(ISO-9660 + Joliet + Rock Ridge + UDF 2.50, Blockgröße 2048) auf `<ziel>.part`
+und benennt atomar um; Fortschritt, Abbruch ohne Reste, `IsoSummary { bytes,
+files }`, `IsoError` (deutsch). `archive::{ManifestKind::Iso, describe_iso,
+check_iso_space}`: Manifest-Art „iso“ (zählt nicht als archivierte Folge,
+`verify_archive` prüft Größe/blake3), Platzprüfung Quellgröße + 5 %. Tauri:
+`export_iso` (async + `blocking`, prüft BDMV-Quelle und vorhandenes Ziel,
+Event `iso-progress { written, total }`), `cancel_iso`. Oberfläche: Knopf
+„Als ISO sichern“ in `QueuePage.svelte`/`QueueView.svelte` für fertige
+Backup- und Blu-ray-Ordner-Jobs, Zielvorschlag `<Quellordner>.iso`, Save-Dialog
+(`@tauri-apps/plugin-dialog`), Fortschritt + „Abbrechen“; `src/lib/queue.ts`:
+`isoSource(job)`, `isoDefaultTarget(source)`.
 
 ## Design
 

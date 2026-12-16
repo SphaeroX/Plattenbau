@@ -106,7 +106,7 @@ fn reads_aacs_version_and_hdr_information() {
     let root = br_folder("uhd-info");
     mkb(&root, 0x52);
     let info = uhd::inspect_with(&root, None).unwrap();
-    assert_eq!(info.aacs_version, Some(82));
+    assert_eq!(info.mkb_version, Some(82));
 
     assert_eq!(uhd::hdr_of("smpte2084", ""), Some(HdrFormat::Hdr10));
     assert_eq!(uhd::hdr_of("arib-std-b67", ""), Some(HdrFormat::Hlg));
@@ -138,14 +138,63 @@ fn unit_keys_and_libredrive_lower_the_bus_encryption_risk() {
     assert!(without.bus_encryption_risk);
 }
 
+fn msg(text: &str) -> Vec<RobotEvent> {
+    parse_robot(&format!("MSG:5032,0,1,\"{text}\"\n"))
+}
+
 #[test]
 fn libredrive_state_comes_from_makemkv_messages() {
-    let yes = parse_robot("MSG:5032,0,1,\"LibreDrive possible\"\n");
-    assert_eq!(uhd::libredrive_state(&yes), LibreDriveState::Available);
-    let no = parse_robot("MSG:5032,0,1,\"LibreDrive not possible\"\n");
-    assert_eq!(uhd::libredrive_state(&no), LibreDriveState::Unavailable);
+    for text in ["Status: Enabled", "status: enabled", "  STATUS: ENABLED  "] {
+        assert_eq!(
+            uhd::libredrive_state(&msg(text)),
+            LibreDriveState::Enabled,
+            "{text}"
+        );
+    }
+    assert_eq!(
+        uhd::libredrive_state(&msg("Status: Possible, not yet enabled")),
+        LibreDriveState::PossibleNotEnabled
+    );
+    // MSG:5032 "LibreDrive possible" only says it is possible, not enabled.
+    assert_eq!(
+        uhd::libredrive_state(&msg("LibreDrive possible")),
+        LibreDriveState::PossibleNotEnabled
+    );
+    for text in [
+        "Possible (with patched firmware)",
+        "Status: Possible (with patched firmware)",
+    ] {
+        assert_eq!(
+            uhd::libredrive_state(&msg(text)),
+            LibreDriveState::PossiblePatchedFirmware,
+            "{text}"
+        );
+    }
+    for text in [
+        "Firmware support: No",
+        "Status: Unavailable",
+        "LibreDrive not possible",
+        "LibreDrive not available",
+        "LibreDrive not supported",
+    ] {
+        assert_eq!(
+            uhd::libredrive_state(&msg(text)),
+            LibreDriveState::Unavailable,
+            "{text}"
+        );
+    }
+    assert_eq!(
+        uhd::libredrive_state(&msg("not yet enabled")),
+        LibreDriveState::Unknown
+    );
+
     let unknown = parse_robot("MSG:5000,0,1,\"Hallo\"\n");
     assert_eq!(uhd::libredrive_state(&unknown), LibreDriveState::Unknown);
+    let sdf_header = parse_robot(
+        "MSG:5032,0,1,\"SDF.bin version: 0x00A6\"\n\
+         MSG:5032,0,1,\"Drive Tool SDF present\"\n",
+    );
+    assert_eq!(uhd::libredrive_state(&sdf_header), LibreDriveState::Unknown);
     assert_eq!(
         uhd::libredrive_state(&[] as &[RobotEvent]),
         LibreDriveState::Unknown
@@ -153,8 +202,25 @@ fn libredrive_state_comes_from_makemkv_messages() {
 }
 
 #[test]
+fn libredrive_state_uses_the_first_relevant_line() {
+    let pending = parse_robot(
+        "MSG:5032,0,1,\"Status: Possible, not yet enabled\"\n\
+         MSG:5033,0,1,\"Status: Enabled\"\n",
+    );
+    assert_eq!(
+        uhd::libredrive_state(&pending),
+        LibreDriveState::PossibleNotEnabled
+    );
+    let enabled = parse_robot(
+        "MSG:5032,0,1,\"Status: Enabled\"\n\
+         MSG:5033,0,1,\"Status: Possible, not yet enabled\"\n",
+    );
+    assert_eq!(uhd::libredrive_state(&enabled), LibreDriveState::Enabled);
+}
+
+#[test]
 fn aacs_v82_gets_its_own_hint() {
-    assert!(uhd::v82_hint(Some(82)).unwrap().contains("AACS v82"));
+    assert!(uhd::v82_hint(Some(82)).unwrap().contains("MKBv82"));
     assert!(uhd::v82_hint(Some(0x52)).is_some());
     assert!(uhd::v82_hint(Some(68)).is_none());
 }
@@ -236,8 +302,162 @@ fn auto_prefers_makemkv_for_uhd_with_libredrive() {
     )
     .unwrap();
     assert_eq!(*runner.calls.lock().unwrap(), 0, "no ffprobe");
-    assert!(a.uhd.as_ref().unwrap().libredrive == LibreDriveState::Available);
+    assert!(a.uhd.as_ref().unwrap().libredrive == LibreDriveState::PossibleNotEnabled);
     assert!(a.warnings.iter().any(|w| w.contains("UHD")));
+}
+
+struct LibreDriveRunner {
+    robot: &'static str,
+    f_info: &'static str,
+    f_exit: i32,
+    ffprobe_calls: Mutex<u32>,
+    commands: Mutex<Vec<Vec<String>>>,
+}
+
+impl ProcessRunner for LibreDriveRunner {
+    fn run(&self, spec: &CommandSpec) -> Result<ProcessOutput, ProcessError> {
+        if spec.program.to_string_lossy().contains("ffprobe") {
+            *self.ffprobe_calls.lock().unwrap() += 1;
+            return Ok(ProcessOutput {
+                exit_code: Some(0),
+                stdout: MKV_JSON.into(),
+                ..Default::default()
+            });
+        }
+        let args = spec.args_lossy();
+        self.commands.lock().unwrap().push(args.clone());
+        if args.first().map(String::as_str) == Some("f") {
+            return Ok(ProcessOutput {
+                exit_code: Some(self.f_exit),
+                stdout: self.f_info.into(),
+                ..Default::default()
+            });
+        }
+        Ok(ProcessOutput {
+            exit_code: Some(0),
+            stdout: self.robot.into(),
+            ..Default::default()
+        })
+    }
+    fn spawn(
+        &self,
+        _: &CommandSpec,
+        _: LineSink,
+        _: CancelToken,
+    ) -> Result<ProcessOutput, ProcessError> {
+        unreachable!()
+    }
+}
+
+fn makemkv_exe(name: &str) -> PathBuf {
+    let dir = common::scratch_dir(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join("makemkvcon64.exe");
+    std::fs::write(&exe, b"x").unwrap();
+    exe
+}
+
+#[test]
+fn libredrive_events_ask_sdf_info_and_ignore_its_errors() {
+    let root = br_folder("uhd-sdf");
+    mkb(&root, 0x52);
+    let runner = LibreDriveRunner {
+        robot: ROBOT,
+        f_info: "SDF.bin version: 0x00A6\nDrive Tool SDF present\nStatus: Enabled\n",
+        f_exit: 0,
+        ffprobe_calls: Mutex::new(0),
+        commands: Mutex::new(Vec::new()),
+    };
+    let a = analyze(
+        &runner,
+        &root,
+        AnalyzeOptions {
+            makemkv_exe: Some(makemkv_exe("uhd-sdf-bin")),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(a.uhd.as_ref().unwrap().libredrive, LibreDriveState::Enabled);
+    let f_cmd = runner
+        .commands
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|a| a.first().map(String::as_str) == Some("f"))
+        .cloned()
+        .expect("f --info command");
+    assert_eq!(f_cmd, vec!["f", "-d", "E:", "--info"]);
+
+    let failing = LibreDriveRunner {
+        robot: ROBOT,
+        f_info: "Status: Enabled\n",
+        f_exit: 1,
+        ffprobe_calls: Mutex::new(0),
+        commands: Mutex::new(Vec::new()),
+    };
+    let a = analyze(
+        &failing,
+        &root,
+        AnalyzeOptions {
+            makemkv_exe: Some(makemkv_exe("uhd-sdf-fail")),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        a.uhd.as_ref().unwrap().libredrive,
+        LibreDriveState::PossibleNotEnabled
+    );
+}
+
+#[test]
+fn auto_prefers_makemkv_only_when_libredrive_is_enabled() {
+    let root = br_folder("uhd-auto-enabled");
+    mkb(&root, 0x52);
+    std::fs::write(root.join("AACS/Content000.cer"), [0x10, 0x00]).unwrap();
+    let enabled = LibreDriveRunner {
+        robot: ROBOT,
+        f_info: "Status: Enabled\n",
+        f_exit: 0,
+        ffprobe_calls: Mutex::new(0),
+        commands: Mutex::new(Vec::new()),
+    };
+    let a = analyze(
+        &enabled,
+        &root,
+        AnalyzeOptions {
+            makemkv_exe: Some(makemkv_exe("uhd-auto-enabled-bin")),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(a.uhd.as_ref().unwrap().libredrive, LibreDriveState::Enabled);
+    assert_eq!(*enabled.ffprobe_calls.lock().unwrap(), 0, "no ffprobe");
+
+    let pending = LibreDriveRunner {
+        robot: ROBOT,
+        f_info: "Status: Possible, not yet enabled\n",
+        f_exit: 0,
+        ffprobe_calls: Mutex::new(0),
+        commands: Mutex::new(Vec::new()),
+    };
+    let err = analyze(
+        &pending,
+        &root,
+        AnalyzeOptions {
+            makemkv_exe: Some(makemkv_exe("uhd-auto-pending-bin")),
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(
+        err,
+        SourceError::BlurayProtected {
+            reason: BlurayProtectionReason::BusEncryption,
+            ..
+        }
+    ));
+    assert_eq!(*pending.ffprobe_calls.lock().unwrap(), 0, "no ffprobe");
 }
 
 #[test]
@@ -280,4 +500,32 @@ fn uhd_with_unit_keys_uses_the_free_path() {
     assert_eq!(*runner.calls.lock().unwrap(), 1);
     assert!(a.uhd.as_ref().unwrap().unit_keys_known);
     assert!(!a.uhd.as_ref().unwrap().bus_encryption_risk);
+}
+
+/// Fremde MakeMKV-Meldungen ("… not supported") sagen nichts über LibreDrive.
+#[test]
+fn unrelated_not_supported_messages_do_not_set_libredrive_unavailable() {
+    use plattenbau_core::bluray::makemkv::RobotEvent;
+    use plattenbau_core::bluray::uhd::{LibreDriveState, libredrive_state};
+    let msg = |s: &str| RobotEvent::Message(s.to_string());
+    assert_eq!(
+        libredrive_state(&[
+            msg("Using direct disc access mode"),
+            msg("The requested operation is not supported by this drive"),
+            msg("Status: Possible, not yet enabled"),
+        ]),
+        LibreDriveState::PossibleNotEnabled
+    );
+    assert_eq!(
+        libredrive_state(&[msg("Optional feature unavailable")]),
+        LibreDriveState::Unknown
+    );
+    assert_eq!(
+        libredrive_state(&[msg("LibreDrive mode is not available")]),
+        LibreDriveState::Unavailable
+    );
+    assert_eq!(
+        libredrive_state(&[msg("Firmware support: no")]),
+        LibreDriveState::Unavailable
+    );
 }

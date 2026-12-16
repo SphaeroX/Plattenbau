@@ -1,14 +1,19 @@
 <script lang="ts">
-  import type { BlurayStatus } from "../types";
+  import type { BlurayStatus, DriveProfile, UhdInfo } from "../types";
+  import UhdStatus from "./UhdStatus.svelte";
 
   let {
     status,
+    uhd = null,
+    driveProfile = null,
     loadError = null,
     onUpdateKeydb,
     onOpenSettings,
     onCopyDiagnostics,
   }: {
     status: BlurayStatus | null;
+    uhd?: UhdInfo | null;
+    driveProfile?: DriveProfile | null;
     /** Why the status could not be read; without it `null` means "still loading". */
     loadError?: string | null;
     onUpdateKeydb?: () => Promise<unknown>;
@@ -159,6 +164,8 @@
         {/if}
       </dd>
     </dl>
+
+    <UhdStatus {uhd} {driveProfile} />
 
     <p class="muted">
       BD+-Material gehört nach <span class="mono">%APPDATA%\bdplus</span> (VM als

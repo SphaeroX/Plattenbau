@@ -210,6 +210,71 @@ fn age_days(modified: SystemTime) -> u64 {
         .unwrap_or(0)
 }
 
+/// Outcome of the reduced delta sync (Task_43).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FvSync {
+    Updated { entries: u64, delta: bool },
+    UpToDate,
+    Failed(String),
+}
+
+/// Fetch the reduced KEYDB (full once, then deltas since the known change
+/// date), keep a local cache and merge the result into the real `KEYDB.cfg`.
+pub fn sync_keydb_reduced(
+    fv: &crate::bluray::fvonline::FvOnline,
+    state: &mut crate::bluray::fvonline::FvState,
+    state_path: &Path,
+    cache_path: &Path,
+    keydb_path: &Path,
+) -> FvSync {
+    use crate::bluray::fvonline::{Fetch, merge_delta, validate_change_date};
+    let cached = std::fs::read_to_string(cache_path)
+        .ok()
+        .filter(|t| !t.trim().is_empty());
+    let since = match &cached {
+        Some(_) => state
+            .change_date
+            .clone()
+            .filter(|d| validate_change_date(d)),
+        None => None,
+    };
+    let fetch = match fv.fetch(since.as_deref()) {
+        Ok(f) => f,
+        Err(e) => return FvSync::Failed(e.to_string()),
+    };
+    let (change_date, text, delta) = match fetch {
+        Fetch::UpToDate { change_date } => {
+            if let Some(d) = change_date {
+                state.change_date = Some(d);
+                let _ = state.save(state_path);
+            }
+            return FvSync::UpToDate;
+        }
+        Fetch::Delta { change_date, keydb } => {
+            let base = cached.unwrap_or_default();
+            (change_date, merge_delta(&base, &keydb), true)
+        }
+        Fetch::Full { change_date, keydb } => (change_date, keydb, false),
+    };
+    if let Some(parent) = cache_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Err(e) = super::fvonline::write_atomic(cache_path, text.as_bytes()) {
+        return FvSync::Failed(e.to_string());
+    }
+    let existing = std::fs::read_to_string(keydb_path).unwrap_or_default();
+    let merged = merge_delta(&existing, &text);
+    let entries = match install_keydb(merged.as_bytes(), keydb_path) {
+        Ok(n) => n,
+        Err(e) => return FvSync::Failed(e.to_string()),
+    };
+    if let Some(d) = change_date {
+        state.change_date = Some(d);
+        let _ = state.save(state_path);
+    }
+    FvSync::Updated { entries, delta }
+}
+
 /// Download, validate and install; only writes when stale.
 pub fn download_keydb(http: &HttpClient, url: &str, stale_days: u64, path: &Path) -> KeydbUpdate {
     if let Ok(meta) = std::fs::metadata(path)
@@ -227,4 +292,25 @@ pub fn download_keydb(http: &HttpClient, url: &str, stale_days: u64, path: &Path
         },
         Err(e) => KeydbUpdate::Failed(e.to_string()),
     }
+}
+
+/// Does libaacs' Read Data Key cache hold a key for this drive/disc pair?
+///
+/// libaacs stores RDK files as `<cache_home>/aacs/rdk/<40 hex drive cert
+/// hash>/<40 hex disc id>` with exactly 16 bytes. `cache_home` is the platform
+/// cache folder libaacs uses for `aacs/` (Windows: `%LOCALAPPDATA%`-style
+/// folder from `file_get_cache_home`, not `%APPDATA%`).
+pub fn rdk_cached(cache_home: &std::path::Path, drive_cert_hash: &str, disc_id: &str) -> bool {
+    let is_hex40 = |s: &str| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit());
+    if !is_hex40(drive_cert_hash) || !is_hex40(disc_id) {
+        return false;
+    }
+    let path = cache_home
+        .join("aacs")
+        .join("rdk")
+        .join(drive_cert_hash.to_ascii_lowercase())
+        .join(disc_id.to_ascii_lowercase());
+    std::fs::metadata(path)
+        .map(|m| m.is_file() && m.len() == 16)
+        .unwrap_or(false)
 }

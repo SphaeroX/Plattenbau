@@ -135,6 +135,9 @@ pub struct Job {
     /// (jobs from before 0.6.8, discs without label): not checked.
     #[serde(default)]
     pub disc_label: Option<String>,
+    /// Full-disc backup through MakeMKV instead of title encoding (Task_48).
+    #[serde(default)]
+    pub backup: bool,
 }
 
 impl Job {
@@ -169,6 +172,7 @@ impl Job {
             earlier_round: false,
             restaged: Vec::new(),
             disc_label: None,
+            backup: false,
         }
     }
 
@@ -187,15 +191,22 @@ impl Job {
     }
 
     pub fn needs_staging(&self) -> bool {
-        self.from_drive && self.profile.is_some()
+        !self.backup && self.from_drive && self.profile.is_some()
     }
 
     /// Lossless disc jobs read straight from the drive while "encoding".
     fn encodes_from_drive(&self) -> bool {
-        self.from_drive && self.profile.is_none()
+        self.from_drive && (self.profile.is_none() || self.backup)
     }
 
     pub fn percent(&self) -> f64 {
+        if self.backup {
+            return match self.status {
+                JobStatus::Done => 100.0,
+                JobStatus::Encoding => self.item_percent.clamp(0.0, 100.0),
+                _ => 0.0,
+            };
+        }
         let n = self.items.len().max(1) as f64;
         let cur = self.item_percent / 100.0;
         match self.status {
@@ -219,6 +230,128 @@ impl Job {
             }
         }
     }
+}
+
+/// Dot folder under the series/movie folder holding a full-disc backup.
+pub const BACKUP_DIR_NAME: &str = ".plattenbau-backup";
+
+/// Where a backup job writes: `<series or movie folder>/.plattenbau-backup`.
+pub fn backup_dir_for(job: &Job) -> Option<PathBuf> {
+    let item = job.items.first()?;
+    Some(crate::archive::media_dir_for(&item.output).join(BACKUP_DIR_NAME))
+}
+
+fn backup_source_error(job: &Job) -> Result<(), String> {
+    if job.items.is_empty() {
+        return Err("Der Backup-Auftrag enthält keine Quelle.".into());
+    }
+    for item in &job.items {
+        match &item.title.input {
+            TitleInput::MakeMkvTitle { .. } => {}
+            TitleInput::DvdTitle { path, .. } | TitleInput::BlurayTitle { path, .. } => {
+                if path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("iso"))
+                {
+                    return Err(
+                        "Vollständiges Disc-Backup ist bei ISO-Abbildern nicht möglich – MakeMKV öffnet ISOs nicht. Bitte das Laufwerk oder den Disc-Ordner als Quelle wählen."
+                            .into(),
+                    );
+                }
+                if path.is_file() {
+                    return Err(
+                        "Vollständiges Disc-Backup ist nur für Laufwerk oder Disc-Ordner möglich, nicht für einzelne Dateien."
+                            .into(),
+                    );
+                }
+            }
+            _ => {
+                return Err(
+                    "Vollständiges Disc-Backup ist nur für Laufwerk oder Disc-Ordner möglich (keine Videodateien)."
+                        .into(),
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// May this job run as a full-disc backup with the given settings?
+///
+/// Needs MakeMKV (`backend` auto or makemkv and a found `makemkv_exe`) and a
+/// drive/folder source; forced `libbluray` and ISO images are refused with a
+/// plain German message.
+pub fn check_backup_job(
+    job: &Job,
+    backend: crate::bluray::makemkv::Backend,
+    makemkv_exe: Option<&Path>,
+) -> Result<(), String> {
+    if !job.backup {
+        return Ok(());
+    }
+    use crate::bluray::makemkv::Backend;
+    if backend == Backend::Libbluray {
+        return Err(
+            "Vollständiges Disc-Backup ist mit dem Backend „libbluray“ nicht möglich. Bitte in den Einstellungen MakeMKV wählen oder „Automatisch“ lassen."
+                .into(),
+        );
+    }
+    if makemkv_exe.is_none() {
+        return Err(
+            "Vollständiges Disc-Backup braucht MakeMKV, aber makemkvcon wurde nicht gefunden. Bitte MakeMKV installieren."
+                .into(),
+        );
+    }
+    backup_source_error(job)
+}
+
+/// Estimated size in MB for a disc backup: `backup_summary` (sum of title
+/// sizes, 1.1× safety), otherwise 2.2× the main title.
+pub fn backup_estimate_mb(job: &Job, events: Option<&[crate::bluray::makemkv::RobotEvent]>) -> f64 {
+    if let Some(bytes) = events.and_then(crate::bluray::makemkv::backup_summary) {
+        return bytes as f64 / 1_000_000.0 * 1.1;
+    }
+    let main = job
+        .items
+        .iter()
+        .max_by(|a, b| a.title.duration_secs.total_cmp(&b.title.duration_secs));
+    main.map(|i| crate::encode::estimate_size_mb(&i.title, None) * 2.2)
+        .unwrap_or(0.0)
+}
+
+fn backup_size_events(job: &Job) -> Vec<crate::bluray::makemkv::RobotEvent> {
+    job.items
+        .iter()
+        .filter_map(|item| {
+            let info = item.title.makemkv.as_ref()?;
+            Some(crate::bluray::makemkv::RobotEvent::TitleInfo {
+                title: item.title.number,
+                code: 10,
+                value: info.size_bytes.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// Free-space check before a backup starts.
+pub fn check_backup_space(
+    disk: &dyn crate::archive::DiskSpace,
+    job: &Job,
+    events: Option<&[crate::bluray::makemkv::RobotEvent]>,
+) -> Result<(), String> {
+    let target = backup_dir_for(job).unwrap_or_default();
+    crate::archive::check_space(disk, &target, backup_estimate_mb(job, events))
+        .map_err(|e| e.to_string())
+}
+
+fn missing_ancestors(path: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = path
+        .ancestors()
+        .take_while(|p| !p.as_os_str().is_empty() && !p.exists())
+        .map(Path::to_path_buf)
+        .collect();
+    dirs.reverse();
+    dirs
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -289,6 +422,7 @@ impl Queue {
                 earlier_round: j.earlier_round,
                 restaged: j.restaged.clone(),
                 disc_label: j.disc_label.clone(),
+                backup: j.backup,
             })
             .collect();
         Queue {
@@ -366,17 +500,24 @@ impl Queue {
     }
 
     pub fn retry(&mut self, id: u64) -> bool {
-        match self.job_mut(id) {
-            Some(j) => match transition(j.status, Event::Retry) {
-                Ok(s) => {
-                    j.status = s;
-                    j.error = None;
-                    true
-                }
-                Err(_) => false,
-            },
-            None => false,
+        let Some(j) = self.job_mut(id) else {
+            return false;
+        };
+        let Ok(s) = transition(j.status, Event::Retry) else {
+            return false;
+        };
+        if j.backup
+            && let Some(dest) = backup_dir_for(j)
+            && crate::archive::has_unfinished_backup_marker(&dest)
+        {
+            if dest.is_dir() {
+                let _ = std::fs::remove_dir_all(&dest);
+            }
+            let _ = crate::archive::remove_from_manifest(&dest);
         }
+        j.status = s;
+        j.error = None;
+        true
     }
 
     /// Retry a failed job in rescue mode (gaps instead of failure).
@@ -533,6 +674,15 @@ pub trait JobExecutor: Send + Sync {
         sink: ProgressSink,
         cancel: &CancelToken,
     ) -> Result<Vec<String>, String>;
+    /// Write a full-disc MakeMKV backup instead of encoding titles.
+    fn backup_disc(
+        &self,
+        _job: &Job,
+        _sink: ProgressSink,
+        _cancel: &CancelToken,
+    ) -> Result<Vec<String>, String> {
+        Err("Dieser Ausführer kann kein Disc-Backup erstellen.".into())
+    }
     /// After the last item: metadata, cleanup. Returns warnings.
     fn finish(&self, job: &Job) -> Vec<String>;
     /// The optical drives, for the disc check before a step reads from one.
@@ -622,6 +772,76 @@ fn run_step(
     }
 }
 
+fn run_backup_action(
+    q: &'static Mutex<Queue>,
+    id: u64,
+    current: &Job,
+    exec: &dyn JobExecutor,
+    cancel: &CancelToken,
+    notify: std::sync::Arc<dyn Fn() + Send + Sync>,
+) {
+    if cancel.is_cancelled() || current.status == JobStatus::Cancelled {
+        apply(q, id, |j| {
+            j.log.push("Disc-Backup abgebrochen.".into());
+            j.status = JobStatus::Cancelled;
+            j.item_percent = 0.0;
+            j.eta_secs = None;
+        });
+        notify();
+        return;
+    }
+    let target = backup_dir_for(current)
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let sink = progress_sink(q, id, notify.clone());
+    apply(q, id, |j| {
+        j.log.push(format!("Disc-Backup → {target}"));
+    });
+    let started = std::time::Instant::now();
+    let result = match check_disc(exec, current, 0, false) {
+        Err(e) => Err(e),
+        Ok(()) => exec.backup_disc(current, sink, cancel),
+    };
+    match result {
+        Ok(notes) => {
+            let warnings = exec.finish(current);
+            apply(q, id, |j| {
+                for note in notes {
+                    j.log.push(format!("  {note}"));
+                    j.warnings.push(note);
+                }
+                j.encode_next = j.items.len();
+                j.item_percent = 0.0;
+                j.eta_secs = None;
+                j.log.push(format!(
+                    "  fertig nach {:.0} s",
+                    started.elapsed().as_secs_f64()
+                ));
+                j.warnings.extend(warnings);
+                if let Ok(s) = transition(j.status, Event::EncodeDone) {
+                    j.status = s;
+                }
+            });
+        }
+        Err(e) => {
+            apply(q, id, |j| {
+                j.log.push(format!("  Fehler: {e}"));
+                j.item_percent = 0.0;
+                j.eta_secs = None;
+                let cancelled = cancel.is_cancelled()
+                    || e == crate::bluray::makemkv::MakemkvError::Cancelled.to_string();
+                if cancelled {
+                    j.status = JobStatus::Cancelled;
+                } else if let Ok(s) = transition(j.status, Event::Fail) {
+                    j.status = s;
+                    j.error = Some(e);
+                }
+            });
+        }
+    }
+    notify();
+}
+
 pub fn execute_action(
     q: &'static Mutex<Queue>,
     action: Action,
@@ -643,6 +863,16 @@ pub fn execute_action(
     };
     notify();
     let is_read = matches!(action, Action::StartRead(_));
+    if job.backup && !is_read {
+        let current = q
+            .lock()
+            .ok()
+            .and_then(|g| g.jobs.iter().find(|j| j.id == id).cloned());
+        if let Some(current) = current {
+            run_backup_action(q, id, &current, exec, cancel, notify);
+        }
+        return;
+    }
     let first = if is_read {
         job.read_next
     } else {
@@ -1166,6 +1396,117 @@ impl FfmpegExecutor {
         self.work_root.join(job_work_name(job.id))
     }
 
+    fn backup_source(&self, job: &Job) -> Result<(PathBuf, u32), String> {
+        let first = job
+            .items
+            .first()
+            .ok_or_else(|| "Der Backup-Auftrag enthält keine Quelle.".to_string())?;
+        match &first.title.input {
+            TitleInput::MakeMkvTitle {
+                exe, disc_index, ..
+            } => Ok((exe.clone(), *disc_index)),
+            TitleInput::DvdTitle { path, .. } | TitleInput::BlurayTitle { path, .. } => {
+                backup_source_error(job)?;
+                let exe = crate::bluray::makemkv::find_from_env()
+                    .map(|m| m.exe)
+                    .ok_or_else(|| {
+                        "MakeMKV wurde nicht gefunden – das Disc-Backup braucht makemkvcon."
+                            .to_string()
+                    })?;
+                let disc = self.disc_index_for(&exe, path)?;
+                Ok((exe, disc))
+            }
+            _ => {
+                backup_source_error(job)?;
+                unreachable!("checked above")
+            }
+        }
+    }
+
+    fn disc_index_for(&self, exe: &Path, path: &Path) -> Result<u32, String> {
+        use crate::bluray::makemkv::{backup_drive_for, info_command, parse_robot};
+        let out = self
+            .runner
+            .run(&info_command(exe, 9999))
+            .map_err(|e| e.to_string())?;
+        if !out.success() {
+            return Err(
+                "MakeMKV konnte die Laufwerke nicht auflisten – das Disc-Backup braucht ein gefundenes Laufwerk."
+                    .into(),
+            );
+        }
+        backup_drive_for(&parse_robot(&out.stdout), path)
+    }
+
+    fn run_backup(
+        &self,
+        job: &Job,
+        sink: ProgressSink,
+        cancel: &CancelToken,
+    ) -> Result<Vec<String>, String> {
+        let dest = backup_dir_for(job).ok_or("Der Backup-Auftrag enthält kein Ziel.")?;
+        let (exe, disc) = self.backup_source(job)?;
+        let m = crate::bluray::makemkv::Makemkv { exe };
+        let events = backup_size_events(job);
+        check_backup_space(
+            &crate::archive::SystemDiskSpace,
+            job,
+            (!events.is_empty()).then_some(events.as_slice()),
+        )?;
+
+        let created_dirs = dest.parent().map(missing_ancestors).unwrap_or_default();
+        let can_mark = !dest.exists()
+            || (dest.is_dir()
+                && std::fs::read_dir(&dest)
+                    .map(|mut it| it.next().is_none())
+                    .unwrap_or(false));
+        let mut marker_written = false;
+        if can_mark {
+            let marker = crate::archive::ManifestEntry::backup_marker(&dest, &job.label);
+            crate::archive::add_to_manifest(&dest, marker).map_err(|e| {
+                format!("Manifest für das Backup konnte nicht geschrieben werden: {e}")
+            })?;
+            marker_written = true;
+        }
+
+        let total: f64 = job.items.iter().map(|i| i.title.duration_secs).sum();
+        let mut sink = sink;
+        let result = crate::bluray::makemkv::backup(
+            self.runner.as_ref(),
+            &m,
+            disc,
+            &dest,
+            |share| {
+                sink(crate::export::ProgressUpdate {
+                    out_secs: total * share,
+                    percent: share * 100.0,
+                    speed: None,
+                    eta_secs: None,
+                    done: share >= 1.0,
+                });
+            },
+            cancel.clone(),
+        );
+        match result {
+            Ok(_) => {
+                let mut warnings = Vec::new();
+                if let Err(e) = crate::archive::ManifestEntry::describe_backup(&dest, &job.label)
+                    .and_then(|entry| crate::archive::add_to_manifest(&dest, entry))
+                {
+                    warnings.push(format!("Prüfsumme für {} fehlt: {e}", dest.display()));
+                }
+                Ok(warnings)
+            }
+            Err(e) => {
+                if marker_written {
+                    let _ = crate::archive::remove_from_manifest(&dest);
+                }
+                crate::archive::remove_empty_dirs(&created_dirs);
+                Err(e.to_string())
+            }
+        }
+    }
+
     /// `sector_copy`; a title the analysis could not read has no streams
     /// yet, so its copy is probed for them.
     fn sector_copy(
@@ -1372,6 +1713,15 @@ impl JobExecutor for FfmpegExecutor {
         Ok((out, notes))
     }
 
+    fn backup_disc(
+        &self,
+        job: &Job,
+        sink: ProgressSink,
+        cancel: &CancelToken,
+    ) -> Result<Vec<String>, String> {
+        self.run_backup(job, sink, cancel)
+    }
+
     fn encode_item(
         &self,
         job: &Job,
@@ -1532,6 +1882,11 @@ impl JobExecutor for FfmpegExecutor {
 
     fn finish(&self, job: &Job) -> Vec<String> {
         let mut warnings = Vec::new();
+        if job.backup {
+            let _ = std::fs::remove_dir_all(self.work_dir(job));
+            remove_job_work(job);
+            return warnings;
+        }
         if let (Some(meta), Some(http)) = (&job.metadata, &self.http) {
             let input = match (&meta.series, &meta.movie) {
                 (Some(series), _) => Some(crate::nfo::MetadataInput::Series {

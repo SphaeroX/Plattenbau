@@ -93,7 +93,7 @@ fn uhd_is_recognised_by_the_aacs2_mkb_type_and_certificate() {
     real_mkb(&by_mkb, MKB_AACS2, 70);
     assert!(uhd::is_uhd(&by_mkb));
     assert_eq!(
-        uhd::inspect_with(&by_mkb, None).unwrap().aacs_version,
+        uhd::inspect_with(&by_mkb, None).unwrap().mkb_version,
         Some(70)
     );
 

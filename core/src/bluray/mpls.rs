@@ -1,8 +1,8 @@
 //! Minimal read-only parser for `BDMV/PLAYLIST/*.mpls`.
 //!
 //! Only the main path is evaluated: clip ids, times, angles and the primary
-//! streams of the STN table. Sub-paths, secondary streams and extension data
-//! are skipped. The format is public; the layout follows libbluray
+//! streams of the STN table. Sub-paths are only read as headers (type 8 flags
+//! 3D titles); secondary streams and extension data are skipped. The format is public; the layout follows libbluray
 //! (`mpls_parse.c`, LGPL):
 //!
 //! ```text
@@ -109,12 +109,37 @@ pub struct Mark {
 pub struct Mpls {
     pub playitems: Vec<PlayItem>,
     pub marks: Vec<Mark>,
+    /// Sub-path headers; empty when the playlist has none or the table is
+    /// damaged (the playlist itself stays usable).
+    pub sub_paths: Vec<SubPath>,
+}
+
+/// Upper bound for sub-path headers (3D discs have 1–3).
+const MAX_SUB_PATHS: usize = 32;
+
+/// Type 8 = “SS Video”: the sub-path points at the second view of a 3D title
+/// (libbluray `mpls_sub_path_ss_video`).
+pub const SUB_PATH_SS_VIDEO: u8 = 8;
+
+/// Header facts of one sub-path; its sub-playitems are skipped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubPath {
+    pub kind: u8,
+    /// Bit 0 of the 16-bit flags field at offset 6.
+    pub is_repeat: bool,
+    pub sub_play_item_count: u8,
 }
 
 impl Mpls {
     /// Sum of all playitem lengths (guards against negative ranges).
     pub fn duration_secs(&self) -> f64 {
         self.playitems.iter().map(item_secs).sum()
+    }
+
+    /// True when a sub-path of type 8 marks a second (dependent) view.
+    pub fn is_3d(&self) -> bool {
+        self.sub_paths.iter().any(|s| s.kind == SUB_PATH_SS_VIDEO)
     }
 
     /// Chapter starts (mark type 1) in ascending order, in seconds.
@@ -356,7 +381,7 @@ pub fn parse_mpls(bytes: &[u8]) -> Result<Mpls, MplsError> {
     let mut c = Cur::new(block, 0)?;
     c.skip(2)?; // reserved
     let count = c.u16()? as usize;
-    c.skip(2)?; // sub paths
+    let sub_count = c.u16()? as usize; // sub-path table size (headers only)
     if count == 0 {
         return Err(MplsError::Empty);
     }
@@ -367,6 +392,38 @@ pub fn parse_mpls(bytes: &[u8]) -> Result<Mpls, MplsError> {
     for _ in 0..count {
         playitems.push(parse_playitem(&mut c)?);
     }
+    let sub_paths = parse_sub_paths(&mut c, sub_count.min(MAX_SUB_PATHS));
     let marks = parse_marks(bytes, mark_start, &playitems)?;
-    Ok(Mpls { playitems, marks })
+    Ok(Mpls {
+        playitems,
+        marks,
+        sub_paths,
+    })
+}
+
+/// Sub-path table after the playitems: per sub-path
+/// `u32 len` (bytes after the length field, as libbluray `_parse_subpath`),
+/// `u8 reserved`, `u8 type`,
+/// `u16 flags`, `u8 reserved`, `u8 sub_play_item_count`, sub-playitems.
+/// Lenient on purpose: a broken table only loses `sub_paths`.
+fn parse_sub_paths(c: &mut Cur, count: usize) -> Vec<SubPath> {
+    let mut out = Vec::new();
+    for _ in 0..count {
+        let Ok(head) = c.take(10) else {
+            break;
+        };
+        let len = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
+        let path = SubPath {
+            kind: head[5],
+            is_repeat: head[7] & 0x01 != 0,
+            sub_play_item_count: head[9],
+        };
+        // 6 header bytes after the length field are already read.
+        if len < 6 || c.skip(len - 6).is_err() {
+            out.push(path);
+            break;
+        }
+        out.push(path);
+    }
+    out
 }

@@ -29,7 +29,7 @@ thiserror = "2"
 zip = { version = "4", default-features = false, features = ["deflate"] }
 
 [target."cfg(windows)".dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl", "Win32_Security", "Win32_System_LibraryLoader"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Storage_IscsiDisc", "Win32_System_IO", "Win32_System_Ioctl", "Win32_Security", "Win32_System_LibraryLoader"] }
 
 [dev-dependencies]
 roxmltree = "0.20"

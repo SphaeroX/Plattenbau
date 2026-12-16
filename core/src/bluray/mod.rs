@@ -5,14 +5,18 @@
 //! without a drive.
 
 pub mod aacs;
+pub mod bdav;
 pub mod bdplus;
 pub mod decrypter;
 pub mod diagnostics;
+pub mod fvonline;
 pub mod keydb;
 pub mod makemkv;
 pub mod mpls;
 pub mod obfuscation;
 pub mod setup;
+pub mod udf;
+pub mod udf_write;
 pub mod uhd;
 
 use std::ffi::OsString;
@@ -55,6 +59,16 @@ pub struct BlurayDiscInfo {
     pub disc_id: Option<String>,
     /// An AnyDVD/Xreveal `disc.inf` is present.
     pub has_disc_inf: bool,
+    /// BD+ code generation and date from the SVM header (Task_45).
+    pub bdplus_code: Option<bdplus::BdPlusCode>,
+    /// AACS generation named by the MKB type (`None` without a typed MKB head).
+    pub aacs_version: Option<AacsVersion>,
+    /// Bus-Encryption flag of `AACS/Content000.cer` (byte 1 bit 7); `None`
+    /// without a readable content certificate. Not signature-checked here.
+    pub bus_encryption_enabled: Option<bool>,
+    /// 3D signals: `BDMV/STREAM/SSIF` directory, `index.bdmv` 3D flag or a
+    /// playlist with a type-8 sub-path (Task_47).
+    pub is_3d: bool,
 }
 
 /// True when `path` is a Blu-ray root (or the `BDMV` folder itself).
@@ -76,7 +90,94 @@ pub fn inspect(root: &Path) -> BlurayDiscInfo {
         mkb_version: mkb_version(root),
         disc_id: disc_id(root).map(hex),
         has_disc_inf: root.join(DISC_INF).is_file(),
+        bdplus_code: bdplus::code_from_disc(root),
+        aacs_version: mkb_header(root).map(|h| h.aacs_version),
+        bus_encryption_enabled: content_cert(root).and_then(|c| c.bus_encryption_enabled),
+        is_3d: ssif_dir(root)
+            || index_info(root).is_some_and(|i| i.content_exists_3d)
+            || any_3d_playlist(root),
     }
+}
+
+/// Disc facts of a Blu-ray ISO image, read from the UDF metadata partition.
+///
+/// Same fields as [`inspect`] for a folder; `None` when the image is not a
+/// UDF tree with a `BDMV` directory or cannot be read.
+pub fn inspect_iso(path: &Path) -> Option<BlurayDiscInfo> {
+    use sha1::{Digest, Sha1};
+    let img = udf::UdfImage::open(path).ok()?;
+    let has_bdmv = img
+        .list_dir(BDMV_DIR)
+        .ok()
+        .flatten()
+        .is_some_and(|names| !names.is_empty());
+    if !has_bdmv {
+        return None;
+    }
+    let limit = 16 * 1024 * 1024;
+    let unit = img
+        .read_file_limited(UNIT_KEY_FILE, limit)
+        .ok()
+        .flatten()
+        .or_else(|| {
+            img.read_file_limited("AACS/DUPLICATE/Unit_Key_RO.inf", limit)
+                .ok()
+                .flatten()
+        });
+    let aacs = unit.is_some();
+    let disc_id = unit.map(|bytes| {
+        let digest = Sha1::digest(&bytes);
+        let mut out = [0u8; 20];
+        out.copy_from_slice(&digest);
+        hex(out)
+    });
+    let mkb = img
+        .read_file_prefix(MKB_FILE, 4096)
+        .ok()
+        .flatten()
+        .and_then(|b| mkb_header_bytes(&b));
+    let bdplus = img.list_dir(BDSVM_DIR).ok().flatten().is_some_and(|names| {
+        names
+            .iter()
+            .any(|n| n.to_ascii_lowercase().ends_with(".svm"))
+    });
+    let has_disc_inf = img
+        .read_file_limited(DISC_INF, 1 << 20)
+        .ok()
+        .flatten()
+        .is_some();
+    Some(BlurayDiscInfo {
+        has_bdmv: true,
+        aacs,
+        bdplus,
+        mkb_version: mkb.map(|h| h.version),
+        disc_id,
+        has_disc_inf,
+        bdplus_code: img
+            .read_file_limited("BDSVM/00000.svm", 16 * 1024 * 1024)
+            .ok()
+            .flatten()
+            .and_then(|b| bdplus::code_from_bytes(&b)),
+        aacs_version: mkb.as_ref().map(|h| h.aacs_version),
+        bus_encryption_enabled: img
+            .read_file_prefix(CONTENT_CERT_FILE, 2)
+            .ok()
+            .flatten()
+            .map(|b| content_cert_bytes(&b).bus_encryption_enabled)
+            .unwrap_or(None),
+        is_3d: img
+            .list_dir(SSIF_DIR)
+            .ok()
+            .flatten()
+            .is_some_and(|entries| !entries.is_empty())
+            || img
+                .read_file_prefix(INDEX_FILE, 64)
+                .ok()
+                .flatten()
+                .and_then(|b| index_info_bytes(&b))
+                .is_some_and(|i| i.content_exists_3d)
+            || any_3d_playlist_iso(&img),
+    })
 }
 
 fn has_svm(root: &Path) -> bool {
@@ -102,12 +203,32 @@ pub enum AacsGeneration {
     Aacs2,
 }
 
+/// AACS handbook generation named by the MKB type — not the MKB version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AacsVersion {
+    Aacs1,
+    Aacs20,
+    Aacs21,
+    /// MKB head without a known type (bare version file or short file).
+    Unknown,
+}
+
 /// Head of `AACS/MKB_RO.inf`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MkbHeader {
     pub version: u16,
     /// `None` when the file does not start with a Type-and-Version record.
     pub generation: Option<AacsGeneration>,
+    /// `Aacs20`/`Aacs21` for the category-C MKB types, else `Aacs1`/`Unknown`.
+    pub aacs_version: AacsVersion,
+}
+
+/// Content certificate facts of `AACS/Content000.cer` (no signature check).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ContentCert {
+    pub generation: Option<AacsGeneration>,
+    /// Byte 1 bit 7: bus encryption enabled flag.
+    pub bus_encryption_enabled: Option<bool>,
 }
 
 /// First record of a real MKB: record type 0x10, record length 12.
@@ -128,9 +249,19 @@ pub fn mkb_header(root: &Path) -> Option<MkbHeader> {
             Ok(n) => filled += n,
         }
     }
-    if filled == head.len() && head[..4] == MKB_TYPE_AND_VERSION {
+    mkb_header_bytes(&head[..filled])
+}
+
+/// [`mkb_header`] on bytes already read (folder or ISO image).
+pub fn mkb_header_bytes(head: &[u8]) -> Option<MkbHeader> {
+    if head.len() >= 12 && head[..4] == MKB_TYPE_AND_VERSION {
         let kind = u32::from_be_bytes([head[4], head[5], head[6], head[7]]);
         let version = u32::from_be_bytes([head[8], head[9], head[10], head[11]]);
+        let aacs_version = match kind {
+            0x4814_1003 => AacsVersion::Aacs20,
+            0x4815_1003 => AacsVersion::Aacs21,
+            _ => AacsVersion::Aacs1,
+        };
         return Some(MkbHeader {
             version: u16::try_from(version).unwrap_or(u16::MAX),
             generation: Some(if MKB_TYPES_AACS2.contains(&kind) {
@@ -138,11 +269,13 @@ pub fn mkb_header(root: &Path) -> Option<MkbHeader> {
             } else {
                 AacsGeneration::Aacs1
             }),
+            aacs_version,
         });
     }
-    (filled >= 4).then(|| MkbHeader {
+    (head.len() >= 4).then(|| MkbHeader {
         version: u16::from_be_bytes([head[2], head[3]]),
         generation: None,
+        aacs_version: AacsVersion::Unknown,
     })
 }
 
@@ -159,11 +292,38 @@ pub fn content_cert_generation(root: &Path) -> Option<AacsGeneration> {
         .ok()?
         .read_exact(&mut kind)
         .ok()?;
-    match kind[0] {
+    content_cert_generation_bytes(&kind)
+}
+
+/// [`content_cert_generation`] on the first byte of `Content000.cer`.
+pub fn content_cert_generation_bytes(bytes: &[u8]) -> Option<AacsGeneration> {
+    match bytes.first()? {
         0x00 => Some(AacsGeneration::Aacs1),
         0x10 => Some(AacsGeneration::Aacs2),
         _ => None,
     }
+}
+
+/// Generation and bus-encryption flag from the first bytes of `Content000.cer`.
+pub fn content_cert_bytes(bytes: &[u8]) -> ContentCert {
+    ContentCert {
+        generation: content_cert_generation_bytes(bytes),
+        bus_encryption_enabled: bytes.get(1).map(|b| b & 0x80 != 0),
+    }
+}
+
+/// `AACS/Content000.cer` of a folder, if readable.
+pub fn content_cert(root: &Path) -> Option<ContentCert> {
+    let mut head = [0u8; 2];
+    let mut file = File::open(root.join(CONTENT_CERT_FILE)).ok()?;
+    let mut filled = 0;
+    while filled < head.len() {
+        match file.read(&mut head[filled..]) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => filled += n,
+        }
+    }
+    (filled >= 1).then(|| content_cert_bytes(&head[..filled]))
 }
 
 /// SHA-1 over `AACS/Unit_Key_RO.inf`.
@@ -212,7 +372,7 @@ impl BlurayCapability {
     /// Level including an optional UHD disc; `Uhd` only with a workable path.
     pub fn level_with(&self, uhd: Option<&uhd::UhdInfo>) -> BlurayLevel {
         if let Some(u) = uhd
-            && (u.libredrive == uhd::LibreDriveState::Available || u.unit_keys_known)
+            && (u.libredrive == uhd::LibreDriveState::Enabled || u.unit_keys_known)
         {
             return BlurayLevel::Uhd;
         }
@@ -433,6 +593,7 @@ pub fn iso_markers(path: &Path) -> Option<&'static str> {
     let mut buf = vec![0u8; SCAN_CHUNK];
     let mut read_total: u64 = 0;
     let mut dvd = false;
+    let mut dvdvr = false;
     let mut bd = false;
     let mut carry = Vec::new();
     while read_total < LIMIT {
@@ -445,11 +606,15 @@ pub fn iso_markers(path: &Path) -> Option<&'static str> {
         let mut window = std::mem::take(&mut carry);
         window.extend_from_slice(&buf[..n]);
         dvd |= window.windows(8).any(|w| w == b"VIDEO_TS");
+        dvdvr |= window.windows(8).any(|w| w == b"DVD_RTAV");
         bd |= window.windows(4).any(|w| w == b"BDMV");
         if dvd {
             return Some("dvd");
         }
         carry = window[window.len().saturating_sub(7)..].to_vec();
+    }
+    if dvdvr {
+        return Some("dvdvr");
     }
     bd.then_some("bluray")
 }
@@ -561,4 +726,97 @@ fn clean_meta_title(raw: &str) -> Option<String> {
         .trim()
         .to_string();
     (!t.is_empty()).then_some(t)
+}
+
+/// `BDMV/STREAM/SSIF`: 3D streams (belt and braces; the folder may also hold
+/// only `.ssif.smap` leftovers from a broken backup).
+pub const SSIF_DIR: &str = "BDMV/STREAM/SSIF";
+/// `BDMV/PLAYLIST`.
+const PLAYLIST_DIR_LOCAL: &str = "BDMV/PLAYLIST";
+
+fn ssif_dir(root: &Path) -> bool {
+    root.join(SSIF_DIR).is_dir()
+}
+
+/// Facts from `BDMV/index.bdmv` (libbluray `index_parse.c`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexInfo {
+    pub version: String,
+    /// `content_exist_flag` (bit 5 of the byte at offset 44).
+    pub content_exists_3d: bool,
+    /// `initial_output_mode_preference` (bit 6): `Some(true)` = 3D preferred.
+    pub initial_output_mode: Option<bool>,
+}
+
+/// Parse the head of an `index.bdmv` (at least the 48 bytes through AppInfo).
+pub fn index_info_bytes(bytes: &[u8]) -> Option<IndexInfo> {
+    if bytes.len() < 48 || &bytes[0..4] != b"INDX" {
+        return None;
+    }
+    if !bytes[4..8].iter().all(|b| b.is_ascii_graphic()) {
+        return None;
+    }
+    let app_len = u32::from_be_bytes([bytes[40], bytes[41], bytes[42], bytes[43]]);
+    if app_len < 34 {
+        return None;
+    }
+    let flags = bytes[44];
+    Some(IndexInfo {
+        version: String::from_utf8_lossy(&bytes[4..8]).into_owned(),
+        content_exists_3d: flags & 0x20 != 0,
+        initial_output_mode: Some(flags & 0x40 != 0),
+    })
+}
+
+/// `BDMV/index.bdmv` of a folder, if readable.
+pub fn index_info(root: &Path) -> Option<IndexInfo> {
+    let mut head = [0u8; 48];
+    let mut file = File::open(root.join(INDEX_FILE)).ok()?;
+    let mut filled = 0;
+    while filled < head.len() {
+        match file.read(&mut head[filled..]) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => filled += n,
+        }
+    }
+    index_info_bytes(&head[..filled])
+}
+
+/// Any playlist in the folder with a type-8 sub-path (3D).
+pub fn any_3d_playlist(root: &Path) -> bool {
+    let Ok(dir) = std::fs::read_dir(root.join(PLAYLIST_DIR_LOCAL)) else {
+        return false;
+    };
+    dir.filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.is_file()
+                && p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("mpls"))
+        })
+        .take(64)
+        .any(|p| {
+            std::fs::read(&p)
+                .ok()
+                .and_then(|b| mpls::parse_mpls(&b).ok())
+                .is_some_and(|m| m.is_3d())
+        })
+}
+
+/// [`any_3d_playlist`] through the UDF tree of an ISO image.
+fn any_3d_playlist_iso(img: &udf::UdfImage) -> bool {
+    let Ok(Some(names)) = img.list_dir(PLAYLIST_DIR_LOCAL) else {
+        return false;
+    };
+    names
+        .iter()
+        .filter(|n| n.to_ascii_lowercase().ends_with(".mpls"))
+        .take(64)
+        .any(|name| {
+            img.read_file_limited(&format!("{PLAYLIST_DIR_LOCAL}/{name}"), 512 * 1024)
+                .ok()
+                .flatten()
+                .and_then(|b| mpls::parse_mpls(&b).ok())
+                .is_some_and(|m| m.is_3d())
+        })
 }

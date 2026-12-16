@@ -21,11 +21,13 @@ pub enum HdrFormat {
     Hlg,
 }
 
-/// Whether the drive can turn bus encryption off (MakeMKV/LibreDrive).
+/// LibreDrive state reported by MakeMKV (a RAM microcode loaded from SDF).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LibreDriveState {
-    Available,
+    Enabled,
+    PossibleNotEnabled,
+    PossiblePatchedFirmware,
     Unavailable,
     #[default]
     Unknown,
@@ -35,9 +37,18 @@ pub enum LibreDriveState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UhdInfo {
-    pub aacs_version: Option<u16>,
+    /// MKB version (hex digits read as decimal, e.g. `0x52` → 82). Not an
+    /// AACS handbook version — see `bluray::AacsVersion` for that.
+    pub mkb_version: Option<u16>,
     pub bus_encryption_risk: bool,
     pub unit_keys_known: bool,
+    /// Bus-Encryption flag of `Content000.cer`; `None` without a certificate.
+    pub bus_encryption_enabled: Option<bool>,
+    /// libaacs' Read Data Key cache holds a key for this drive/disc pair.
+    pub read_data_key_cached: bool,
+    /// MMC feature tells whether the drive can do Bus Encryption; `None` when
+    /// the drive was not queried (inspection never talks to the drive).
+    pub bus_encryption_capable: Option<bool>,
     pub libredrive: LibreDriveState,
     /// HDR of the first title, filled after probing.
     #[serde(default)]
@@ -59,21 +70,37 @@ pub fn is_uhd(root: &Path) -> bool {
     if !info.has_bdmv {
         return false;
     }
-    if let Some(generation) = super::mkb_header(root)
-        .and_then(|h| h.generation)
-        .or_else(|| super::content_cert_generation(root))
-    {
+    let unit = std::fs::metadata(root.join(UNIT_KEY_FILE))
+        .ok()
+        .map(|m| (m.len(), all_zero(&root.join(UNIT_KEY_FILE))));
+    uhd_by_markers(
+        super::mkb_header(root).and_then(|h| h.generation),
+        super::content_cert_generation(root),
+        info.mkb_version,
+        root.join(CONTENT_CERT_FILE).is_file(),
+        unit,
+    )
+}
+
+/// Shared UHD decision: a real MKB or content certificate names the AACS
+/// generation and decides alone; the coarse markers only count without them.
+fn uhd_by_markers(
+    mkb_generation: Option<AacsGeneration>,
+    cert_generation: Option<AacsGeneration>,
+    mkb_version: Option<u16>,
+    cert_present: bool,
+    unit: Option<(u64, bool)>,
+) -> bool {
+    if let Some(generation) = mkb_generation.or(cert_generation) {
         return generation == AacsGeneration::Aacs2;
     }
-    if info.mkb_version.is_some_and(|v| v >= 0x40) {
+    if mkb_version.is_some_and(|v| v >= 0x40) {
         return true;
     }
-    if root.join(CONTENT_CERT_FILE).is_file() {
+    if cert_present {
         return true;
     }
-    std::fs::metadata(root.join(UNIT_KEY_FILE))
-        .map(|m| m.len() > 0 && m.len() % 64 == 0 && !all_zero(&root.join(UNIT_KEY_FILE)))
-        .unwrap_or(false)
+    unit.is_some_and(|(len, zero)| len > 0 && len % 64 == 0 && !zero)
 }
 
 fn all_zero(path: &Path) -> bool {
@@ -81,6 +108,26 @@ fn all_zero(path: &Path) -> bool {
         return false;
     };
     !bytes.is_empty() && bytes.iter().all(|b| *b == 0)
+}
+
+/// Bus-Encryption risk. Unit Keys (VUK/CPS) never lift Bus Encryption (BEE);
+/// they only decrypt without AACS. Only a clean MMC flag disables the risk.
+///
+/// Without a content certificate (flag unknown) the old conservative rule is
+/// kept: unsolved Unit Keys are treated as a risk.
+pub fn bus_risk(
+    enabled: Option<bool>,
+    libredrive: LibreDriveState,
+    unit_keys_known: bool,
+    rdk_cached: bool,
+    capable: Option<bool>,
+) -> bool {
+    match enabled {
+        Some(bee) => {
+            bee && libredrive != LibreDriveState::Enabled && !rdk_cached && capable != Some(false)
+        }
+        None => !unit_keys_known && libredrive != LibreDriveState::Enabled,
+    }
 }
 
 /// UHD facts for a disc, with the KEYDB used for Unit Key lookup.
@@ -93,13 +140,69 @@ pub fn inspect_with(root: &Path, keydb_path: Option<&Path>) -> Option<UhdInfo> {
         (Some(id), Some(path)) => keydb::has_unit_keys(path, id),
         _ => false,
     };
+    let bee = info.bus_encryption_enabled;
     Some(UhdInfo {
-        aacs_version: info.mkb_version,
-        bus_encryption_risk: !unit_keys_known,
+        mkb_version: info.mkb_version,
+        bus_encryption_risk: bus_risk(bee, LibreDriveState::Unknown, unit_keys_known, false, None),
         unit_keys_known,
+        bus_encryption_enabled: bee,
+        read_data_key_cached: false,
+        bus_encryption_capable: None,
         libredrive: LibreDriveState::Unknown,
         hdr: None,
     })
+}
+
+/// UHD facts of an ISO image; reads the same markers through the UDF tree.
+pub fn inspect_iso_with(path: &Path, keydb_path: Option<&Path>) -> Option<UhdInfo> {
+    let info = super::inspect_iso(path)?;
+    let img = super::udf::UdfImage::open(path).ok()?;
+    let mkb_gen = img
+        .read_file_prefix(super::MKB_FILE, 64)
+        .ok()
+        .flatten()
+        .and_then(|b| super::mkb_header_bytes(&b))
+        .and_then(|h| h.generation);
+    let cert = img.read_file_prefix(CONTENT_CERT_FILE, 2).ok().flatten();
+    let cert_gen = cert
+        .as_deref()
+        .and_then(super::content_cert_generation_bytes);
+    let bee = cert
+        .as_deref()
+        .and_then(|b| super::content_cert_bytes(b).bus_encryption_enabled);
+    let unit = img
+        .read_file_limited(UNIT_KEY_FILE, 64 * 1024)
+        .ok()
+        .flatten()
+        .map(|b| (b.len() as u64, !b.is_empty() && b.iter().all(|x| *x == 0)));
+    if !uhd_by_markers(mkb_gen, cert_gen, info.mkb_version, cert.is_some(), unit) {
+        return None;
+    }
+    let unit_keys_known = match (&info.disc_id, keydb_path) {
+        (Some(id), Some(p)) => keydb::has_unit_keys(p, id),
+        _ => false,
+    };
+    Some(UhdInfo {
+        mkb_version: info.mkb_version,
+        bus_encryption_risk: bus_risk(bee, LibreDriveState::Unknown, unit_keys_known, false, None),
+        unit_keys_known,
+        bus_encryption_enabled: bee,
+        read_data_key_cached: false,
+        bus_encryption_capable: None,
+        libredrive: LibreDriveState::Unknown,
+        hdr: None,
+    })
+}
+
+/// [`inspect_iso_with`] with the KEYDB found like libaacs does.
+pub fn inspect_iso_resolved(
+    path: &Path,
+    keydb_override: Option<&Path>,
+    appdata: Option<&Path>,
+    programdata: Option<&Path>,
+) -> Option<UhdInfo> {
+    let resolved = keydb::resolve_keydb_path(keydb_override, appdata, programdata);
+    inspect_iso_with(path, resolved.as_deref())
 }
 
 /// [`inspect_with`], with the KEYDB found the way libaacs finds it: the
@@ -130,31 +233,60 @@ pub fn hdr_of(transfer: &str, side_data: &str) -> Option<HdrFormat> {
     }
 }
 
-/// LibreDrive state from MakeMKV robot messages.
+/// LibreDrive state from MakeMKV robot messages and `f --info` text lines.
+///
+/// The status strings come from MakeMKV/SDF (`Status: …`, `Firmware support:
+/// No`, …); they are undocumented and can change with MakeMKV updates. The
+/// tests cover the known variants; an unrecognised line yields `Unknown`,
+/// never `Enabled`.
 pub fn libredrive_state(events: &[RobotEvent]) -> LibreDriveState {
-    for e in events {
-        let RobotEvent::Message(text) = e else {
-            continue;
-        };
-        let t = text.to_ascii_lowercase();
-        if t.contains("libredrive") {
-            return if t.contains("not possible")
-                || t.contains("not available")
-                || t.contains("unavailable")
-            {
-                LibreDriveState::Unavailable
-            } else {
-                LibreDriveState::Available
-            };
-        }
+    events
+        .iter()
+        .find_map(|e| match e {
+            RobotEvent::Message(text) => classify_libredrive_line(text),
+            _ => None,
+        })
+        .unwrap_or(LibreDriveState::Unknown)
+}
+
+fn classify_libredrive_line(text: &str) -> Option<LibreDriveState> {
+    let t = text.trim().to_ascii_lowercase();
+    if t.is_empty() {
+        return None;
     }
-    LibreDriveState::Unknown
+    // Negative phrases appear in many MakeMKV messages; only lines of the
+    // LibreDrive block (or naming LibreDrive) say something about it.
+    let libredrive_line =
+        t.contains("libredrive") || t.starts_with("status:") || t.starts_with("firmware support:");
+    if t.contains("firmware support: no")
+        || (libredrive_line
+            && (t.contains("not possible")
+                || t.contains("not available")
+                || t.contains("not supported")
+                || t.contains("unavailable")))
+    {
+        return Some(LibreDriveState::Unavailable);
+    }
+    if t.contains("possible (with patched firmware)") {
+        return Some(LibreDriveState::PossiblePatchedFirmware);
+    }
+    if t.contains("possible, not yet enabled") {
+        return Some(LibreDriveState::PossibleNotEnabled);
+    }
+    if t.contains("status: enabled") && !t.contains("not yet enabled") {
+        return Some(LibreDriveState::Enabled);
+    }
+    // MSG:5032 "LibreDrive possible" only names the possibility, not "enabled".
+    if t.contains("libredrive") && t.contains("possible") {
+        return Some(LibreDriveState::PossibleNotEnabled);
+    }
+    None
 }
 
 /// Hint for discs of the AACS v82 generation.
 pub fn v82_hint(version: Option<u16>) -> Option<String> {
     let v = version?;
     (v >= 0x52).then(|| {
-        "AACS v82 erkannt: nicht jede MakeMKV-/libaacs-Version kann diese Disc lesen. Aktualisieren Sie zuerst das Backend.".to_string()
+        "MKBv82 erkannt: nicht jede MakeMKV-/libaacs-Version kann diese Disc lesen. MakeMKV aktualisieren (≥ 1.18.0) oder KEYDB-Eintrag nutzen.".to_string()
     })
 }

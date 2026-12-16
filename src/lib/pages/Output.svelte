@@ -3,9 +3,11 @@
 
   import {
     applyTrackRules,
+    blurayStatus,
     cancelExport,
     encoderInfo,
     estimateSize,
+    getSettings,
     queueAdd,
     onExportProgress,
     previewTargets,
@@ -14,7 +16,14 @@
   import ProfilePicker from "../components/ProfilePicker.svelte";
   import TrackPicker from "../components/TrackPicker.svelte";
   import { session } from "../session.svelte";
-  import type { Collision, ExportProgressData, HwEncoder, MediaRef, TargetInfo } from "../types";
+  import type {
+    BlurayBackend,
+    Collision,
+    ExportProgressData,
+    HwEncoder,
+    MediaRef,
+    TargetInfo,
+  } from "../types";
 
   let exporting = $state(false);
   let exportProgress: ExportProgressData | null = $state(null);
@@ -25,6 +34,39 @@
   let collision: Collision = $state("skip");
   let hardware: HwEncoder[] = $state([]);
   let sizeMb: number | null = $state(null);
+  let backupDisc = $state(false);
+  let blurayBackend = $state<BlurayBackend>("auto");
+  let makemkvFound = $state(false);
+  let blurayChecked = $state(false);
+
+  // Das Backup liest direkt vom Laufwerk (Laufwerkswurzel wie „E:\“); ein
+  // Blu-ray-ISO oder Disc-Ordner wird zwar als `bluray`/`dvd` analysiert, geht aber nicht.
+  let backupSourceOk = $derived(
+    (session.analysis?.kind === "bluray" || session.analysis?.kind === "dvd") &&
+      /^[A-Za-z]:\\?$/.test(session.analysis?.path ?? ""),
+  );
+  let backupAllowed = $derived(
+    backupSourceOk && blurayBackend !== "libbluray" && (!blurayChecked || makemkvFound),
+  );
+  let backupNote = $derived.by(() => {
+    if (!backupSourceOk) {
+      return "Vollständiges Disc-Backup geht nur direkt vom Laufwerk (keine Disc-Ordner, keine ISO-Abbilder).";
+    }
+    if (blurayBackend === "libbluray") {
+      return "Vollständiges Disc-Backup ist mit dem Backend „libbluray“ nicht möglich. Bitte in den Einstellungen MakeMKV wählen oder „Automatisch“ lassen.";
+    }
+    if (blurayChecked && !makemkvFound) {
+      return "Vollständiges Disc-Backup braucht MakeMKV, aber makemkvcon wurde nicht gefunden. Bitte MakeMKV installieren.";
+    }
+    if (!blurayChecked) {
+      return "MakeMKV-Erkennung derzeit nicht verfügbar – beim Start des Auftrags wird MakeMKV erneut geprüft.";
+    }
+    return null;
+  });
+
+  $effect(() => {
+    if (!backupAllowed) backupDisc = false;
+  });
 
   let media: MediaRef | null = $derived(
     session.selection
@@ -41,6 +83,21 @@
     encoderInfo()
       .then((i) => (hardware = i.hardware))
       .catch(() => (hardware = []));
+    void (async () => {
+      try {
+        const settings = await getSettings();
+        blurayBackend = settings.blurayBackend;
+      } catch {
+        // Keep the default; the core validates again on start.
+      }
+      try {
+        const status = await blurayStatus();
+        makemkvFound = !!status.makemkv;
+        blurayChecked = true;
+      } catch {
+        blurayChecked = false;
+      }
+    })();
     // Pre-select tracks with the language filter once per source.
     const a = session.analysis;
     if (a && a.titles.every((t) => !t.tracks)) {
@@ -121,6 +178,7 @@
         season: session.season ? $state.snapshot(session.season) : null,
         movie: session.selection?.movie ? $state.snapshot(session.selection.movie) : null,
         profile: $state.snapshot(session.profile),
+        backup: backupDisc && backupAllowed,
       });
       session.page = "queue";
     } catch (e) {
@@ -144,6 +202,18 @@
 {:else}
   <ProfilePicker bind:profile={session.profile} {hardware} {sizeMb} />
   <TrackPicker bind:titles={session.analysis.titles} />
+
+  <section class="card" aria-label="Disc-Backup">
+    <label class="check">
+      <input type="checkbox" bind:checked={backupDisc} disabled={!backupAllowed} />
+      Vollständiges Disc-Backup (nur mit MakeMKV)
+    </label>
+    <p class="muted">
+      Schreibt die komplette Disc-Struktur (BDMV bzw. VIDEO_TS) mit Menüs, Extras und 3D-Tracks
+      entschlüsselt in einen versteckten Ordner im Archiv. Sehr groß und in Jellyfin nicht sichtbar.
+    </p>
+    {#if backupNote}<p class="warn">{backupNote}</p>{/if}
+  </section>
 
   {#if error}<p class="alert" role="alert">{error}</p>{/if}
   {#each warnings as w, i (i)}<p class="warn">{w}</p>{/each}
@@ -257,6 +327,16 @@
     border: 1px solid var(--line);
     background: transparent;
     cursor: pointer;
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .check input:disabled {
+    cursor: default;
   }
   .muted {
     margin: 0;

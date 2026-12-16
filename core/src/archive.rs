@@ -134,6 +134,40 @@ pub fn check_space(disk: &dyn DiskSpace, target: &Path, needed_mb: f64) -> Resul
     Ok(())
 }
 
+/// Sum of all regular file sizes below `source`.
+pub fn tree_size_bytes(source: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(source) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.is_dir() {
+            total += tree_size_bytes(&path);
+        } else {
+            total += meta.len();
+        }
+    }
+    total
+}
+
+/// Estimated ISO size in MB: source tree plus 5 %.
+pub fn iso_estimate_mb(source: &Path) -> f64 {
+    tree_size_bytes(source) as f64 / 1_000_000.0 * 1.05
+}
+
+/// Free-space check before an ISO export (source size + 5 %).
+pub fn check_iso_space(
+    disk: &dyn DiskSpace,
+    source: &Path,
+    target: &Path,
+) -> Result<(), SpaceError> {
+    check_space(disk, target, iso_estimate_mb(source))
+}
+
 /// `file.mkv` → `file.mkv.part` (written by FFmpeg, renamed on success).
 pub fn part_path(output: &Path) -> PathBuf {
     let mut s = output.as_os_str().to_owned();
@@ -178,6 +212,15 @@ pub fn media_dir_for(file: &Path) -> PathBuf {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ManifestKind {
+    #[default]
+    Title,
+    Backup,
+    Iso,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ManifestEntry {
@@ -190,11 +233,71 @@ pub struct ManifestEntry {
     pub source: String,
     pub profile: String,
     pub created: u64,
+    /// Title jobs are normal exports; a full-disc backup never blocks them.
+    #[serde(default)]
+    pub kind: ManifestKind,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Manifest {
     entries: Vec<ManifestEntry>,
+}
+
+fn relative_file(path: &Path) -> String {
+    path.strip_prefix(media_dir_for(path))
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn tree_entries(
+    dir: &Path,
+    base: &Path,
+    out: &mut Vec<(String, u64, bool)>,
+) -> std::io::Result<()> {
+    let mut entries: Vec<_> = std::fs::read_dir(dir)?.collect::<Result<_, _>>()?;
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let meta = entry.metadata()?;
+        let rel = path
+            .strip_prefix(base)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if meta.is_dir() {
+            out.push((rel, 0, true));
+            tree_entries(&path, base, out)?;
+        } else {
+            out.push((rel, meta.len(), false));
+        }
+    }
+    Ok(())
+}
+
+/// Size and metadata hash of a backup tree (paths and sizes, not the
+/// gigabytes of video). Fast enough to finish a 100 GB backup.
+fn backup_tree(dir: &Path) -> std::io::Result<(u64, String)> {
+    let mut entries = Vec::new();
+    tree_entries(dir, dir, &mut entries)?;
+    let mut hasher = blake3::Hasher::new();
+    let mut size = 0u64;
+    for (rel, len, is_dir) in entries {
+        hasher.update(rel.as_bytes());
+        hasher.update(&[u8::from(is_dir)]);
+        hasher.update(&len.to_le_bytes());
+        if !is_dir {
+            size += len;
+        }
+    }
+    Ok((size, hasher.finalize().to_hex().to_string()))
 }
 
 pub fn hash_file(path: &Path) -> std::io::Result<String> {
@@ -220,11 +323,7 @@ impl ManifestEntry {
         source: &str,
         profile: &str,
     ) -> std::io::Result<Self> {
-        let rel = file
-            .strip_prefix(media_dir_for(file))
-            .unwrap_or(file)
-            .to_string_lossy()
-            .replace('\\', "/");
+        let rel = relative_file(file);
         Ok(Self {
             file: rel,
             size: std::fs::metadata(file)?.len(),
@@ -233,11 +332,56 @@ impl ManifestEntry {
             episodes,
             source: source.into(),
             profile: profile.into(),
-            created: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0),
+            created: now_secs(),
+            kind: ManifestKind::Title,
         })
+    }
+
+    /// Describe a completed full-disc backup folder.
+    pub fn describe_backup(dir: &Path, source: &str) -> std::io::Result<Self> {
+        let (size, blake3) = backup_tree(dir)?;
+        Ok(Self {
+            file: relative_file(dir),
+            size,
+            blake3,
+            season: None,
+            episodes: Vec::new(),
+            source: source.into(),
+            profile: "MakeMKV-Backup".into(),
+            created: now_secs(),
+            kind: ManifestKind::Backup,
+        })
+    }
+
+    /// Describe a completed ISO image (hash of the image file itself).
+    pub fn describe_iso(iso_path: &Path, source: &str) -> std::io::Result<Self> {
+        Ok(Self {
+            file: relative_file(iso_path),
+            size: std::fs::metadata(iso_path)?.len(),
+            blake3: hash_file(iso_path)?,
+            season: None,
+            episodes: Vec::new(),
+            source: source.into(),
+            profile: "ISO".into(),
+            created: now_secs(),
+            kind: ManifestKind::Iso,
+        })
+    }
+
+    /// Marker for a backup that has started but is not complete yet. It lets
+    /// "Erneut" recognise an incomplete backup it may remove.
+    pub fn backup_marker(dir: &Path, source: &str) -> Self {
+        Self {
+            file: relative_file(dir),
+            size: 0,
+            blake3: String::new(),
+            season: None,
+            episodes: Vec::new(),
+            source: source.into(),
+            profile: "MakeMKV-Backup".into(),
+            created: now_secs(),
+            kind: ManifestKind::Backup,
+        }
     }
 }
 
@@ -252,18 +396,65 @@ fn load_manifest(media_dir: &Path) -> Manifest {
         .unwrap_or_default()
 }
 
+fn save_manifest(media_dir: &Path, m: &Manifest) -> std::io::Result<()> {
+    let path = manifest_path(media_dir);
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let text = serde_json::to_string_pretty(m).map_err(std::io::Error::other)?;
+    std::fs::write(path, text)
+}
+
 /// Add/replace the entry of `file` in its media folder's manifest.
 pub fn add_to_manifest(file: &Path, entry: ManifestEntry) -> std::io::Result<()> {
     let dir = media_dir_for(file);
     let mut m = load_manifest(&dir);
     m.entries.retain(|e| e.file != entry.file);
     m.entries.push(entry);
-    let path = manifest_path(&dir);
-    if let Some(d) = path.parent() {
-        std::fs::create_dir_all(d)?;
+    save_manifest(&dir, &m)
+}
+
+/// Remove the entry of `file` again. An empty manifest (and its hidden
+/// folder) disappears so a failed start leaves the archive unchanged.
+pub fn remove_from_manifest(file: &Path) -> std::io::Result<()> {
+    let dir = media_dir_for(file);
+    let rel = relative_file(file);
+    let mut m = load_manifest(&dir);
+    let before = m.entries.len();
+    m.entries.retain(|e| e.file != rel);
+    if m.entries.len() == before {
+        return Ok(());
     }
-    let text = serde_json::to_string_pretty(&m).map_err(std::io::Error::other)?;
-    std::fs::write(path, text)
+    if m.entries.is_empty() {
+        let path = manifest_path(&dir);
+        let _ = std::fs::remove_file(&path);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::remove_dir(parent);
+        }
+        return Ok(());
+    }
+    save_manifest(&dir, &m)
+}
+
+/// Is `dir` recorded only by the start marker of a backup that never finished
+/// (no hash yet)? Only such a folder may be cleaned up without asking.
+pub fn has_unfinished_backup_marker(dir: &Path) -> bool {
+    let media = media_dir_for(dir);
+    let rel = relative_file(dir);
+    load_manifest(&media)
+        .entries
+        .iter()
+        .any(|e| e.kind == ManifestKind::Backup && e.file == rel && e.blake3.is_empty())
+}
+
+/// Is `dir` recorded as a full-disc backup in its media folder's manifest?
+pub fn has_backup_manifest(dir: &Path) -> bool {
+    let media = media_dir_for(dir);
+    let rel = relative_file(dir);
+    load_manifest(&media)
+        .entries
+        .iter()
+        .any(|e| e.kind == ManifestKind::Backup && e.file == rel)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -299,10 +490,17 @@ pub fn verify_archive(root: &Path) -> Vec<VerifyIssue> {
     for dir in dirs {
         for e in load_manifest(&dir).entries {
             let f = dir.join(&e.file);
-            match hash_file(&f) {
-                Err(_) => issues.push(VerifyIssue::Missing(f)),
-                Ok(h) if h != e.blake3 => issues.push(VerifyIssue::Changed(f)),
-                Ok(_) => {}
+            match e.kind {
+                ManifestKind::Title | ManifestKind::Iso => match hash_file(&f) {
+                    Err(_) => issues.push(VerifyIssue::Missing(f)),
+                    Ok(h) if h != e.blake3 => issues.push(VerifyIssue::Changed(f)),
+                    Ok(_) => {}
+                },
+                ManifestKind::Backup => match backup_tree(&f) {
+                    Err(_) => issues.push(VerifyIssue::Missing(f)),
+                    Ok((_, h)) if h != e.blake3 => issues.push(VerifyIssue::Changed(f)),
+                    Ok(_) => {}
+                },
             }
         }
     }
@@ -314,7 +512,7 @@ pub fn archived_episodes(media_dir: &Path) -> BTreeSet<(u32, u32)> {
     load_manifest(media_dir)
         .entries
         .into_iter()
-        .filter(|e| media_dir.join(&e.file).is_file())
+        .filter(|e| e.kind == ManifestKind::Title && media_dir.join(&e.file).is_file())
         .flat_map(|e| {
             let s = e.season;
             e.episodes

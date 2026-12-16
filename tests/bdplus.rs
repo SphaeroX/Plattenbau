@@ -311,3 +311,85 @@ fn export_support_prepends_the_app_folder() {
         .expect("PATH");
     assert!(path.starts_with(&*exe.parent().unwrap().to_string_lossy()));
 }
+
+fn svm_header(year: u16, month: u8, day: u8) -> Vec<u8> {
+    let mut v = vec![0u8; 0x18];
+    v[..8].copy_from_slice(b"BDSVM_CC");
+    v[0x0d..0x0f].copy_from_slice(&year.to_be_bytes());
+    v[0x0f] = month;
+    v[0x10] = day;
+    v[0x14..0x18].copy_from_slice(&0x18u32.to_be_bytes());
+    v
+}
+
+#[test]
+fn reads_the_bdplus_generation_from_the_svm_header() {
+    use plattenbau_core::bluray::bdplus::{generation_note, read_code};
+    let dir = common::scratch_dir("bdplus-code");
+    // (year, month, day, generation, note expected)
+    let cases = [
+        (2007, 6, 8, 1, false),
+        (2007, 12, 20, 2, false),
+        (2008, 4, 14, 3, false),
+        (2008, 8, 22, 4, true),
+        (2011, 11, 16, 13, true),
+        (2013, 1, 25, 15, true),
+        (2013, 4, 30, 16, true),
+        (2013, 5, 1, 16, true),
+        (2007, 6, 7, 0, false),
+    ];
+    for (i, (y, m, d, generation, note)) in cases.into_iter().enumerate() {
+        let p = dir.join(format!("{i}.svm"));
+        fs::write(&p, svm_header(y, m, d)).unwrap();
+        let code = read_code(&p).expect("header parses");
+        assert_eq!(code.generation, generation, "{y}-{m}-{d}");
+        assert_eq!((code.year, code.month, code.day), (y, m, d));
+        let newer = (y, m, d) > (2013, 4, 30);
+        assert_eq!(code.newer_than_table, newer, "{y}-{m}-{d}");
+        assert_eq!(code.date, y as u32 * 10_000 + m as u32 * 100 + d as u32);
+        assert_eq!(generation_note(&code).is_some(), note, "{y}-{m}-{d}");
+    }
+    // Gen 16 note mentions the table end for newer dates.
+    let code = read_code(&dir.join("7.svm")).unwrap();
+    assert!(generation_note(&code).unwrap().contains("2013-04-30"));
+    let code = read_code(&dir.join("3.svm")).unwrap();
+    assert!(generation_note(&code).unwrap().contains("Generation 4"));
+
+    fs::write(dir.join("month.svm"), svm_header(2010, 13, 1)).unwrap();
+    assert!(read_code(&dir.join("month.svm")).is_none());
+    fs::write(dir.join("feb.svm"), svm_header(2011, 2, 30)).unwrap();
+    assert!(read_code(&dir.join("feb.svm")).is_none());
+    fs::write(dir.join("short.svm"), b"BDSVM_CC").unwrap();
+    assert!(read_code(&dir.join("short.svm")).is_none());
+    let mut no_magic = svm_header(2013, 1, 25);
+    no_magic[..8].copy_from_slice(b"XXXXXXXX");
+    fs::write(dir.join("nomagic.svm"), no_magic).unwrap();
+    assert_eq!(read_code(&dir.join("nomagic.svm")).unwrap().generation, 15);
+}
+
+#[test]
+fn analysis_reports_the_bdplus_generation() {
+    let (d, keydb) = disc("bdplus-gen", true);
+    fs::write(d.join("BDSVM/00000.svm"), svm_header(2008, 8, 22)).unwrap();
+    let app = common::scratch_dir("bdplus-gen-app");
+    vm_ready(&app);
+    let a = analyze(&Probe::new(), &d, Some(&keydb), &app, true).unwrap();
+    let code = a.bdplus_code.expect("code in analysis");
+    assert_eq!(code.generation, 4);
+    assert_eq!(code.date, 20_080_822);
+    assert!(
+        a.warnings
+            .iter()
+            .any(|w| w.contains("BD+ Generation 4") && w.contains("2008-08-22")),
+        "{:?}",
+        a.warnings
+    );
+    // Gen 1–3 need no warning.
+    let (d, keydb) = disc("bdplus-gen2", true);
+    fs::write(d.join("BDSVM/00000.svm"), svm_header(2007, 12, 20)).unwrap();
+    let app = common::scratch_dir("bdplus-gen2-app");
+    vm_ready(&app);
+    let a = analyze(&Probe::new(), &d, Some(&keydb), &app, true).unwrap();
+    assert_eq!(a.bdplus_code.unwrap().generation, 2);
+    assert!(!a.warnings.iter().any(|w| w.contains("BD+ Generation")));
+}

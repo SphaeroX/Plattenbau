@@ -94,7 +94,34 @@ pub fn prepare_with(
             state: DiscKeyState::Corrupt("Unit_Key_RO.inf nicht lesbar".into()),
         };
     };
-    if id == UNENCRYPTED_DISC_ID || all_zero(&unit) {
+    prepare_for_id(
+        Some(id),
+        all_zero(&unit),
+        ffmpeg,
+        keydb_override,
+        appdata,
+        programdata,
+    )
+}
+
+/// Pre-flight for a disc whose id and key file are already known — the folder
+/// and the ISO image both end here. `unit_all_zero` marks the nulled key file
+/// of an unencrypted retail disc.
+pub fn prepare_for_id(
+    disc_id: Option<String>,
+    unit_all_zero: bool,
+    ffmpeg: &Path,
+    keydb_override: Option<&Path>,
+    appdata: Option<&Path>,
+    programdata: Option<&Path>,
+) -> PreparedDisc {
+    let Some(id) = disc_id else {
+        return PreparedDisc {
+            disc_id: None,
+            state: DiscKeyState::Unencrypted,
+        };
+    };
+    if unit_all_zero || id == UNENCRYPTED_DISC_ID {
         return PreparedDisc {
             disc_id: Some(id),
             state: DiscKeyState::Unencrypted,
@@ -148,4 +175,37 @@ pub fn last_error(stderr: &str) -> String {
         .unwrap_or("")
         .trim()
         .to_string()
+}
+
+/// Pre-flight for a Blu-ray ISO image: reads the unit key from the UDF tree
+/// (fallback `AACS/DUPLICATE/`) and checks the KEYDB like a disc folder.
+pub fn prepare_iso(
+    image: &Path,
+    disc_id: Option<String>,
+    ffmpeg: &Path,
+    keydb_override: Option<&Path>,
+) -> PreparedDisc {
+    let unit_zero = crate::bluray::udf::UdfImage::open(image)
+        .ok()
+        .and_then(|img| {
+            img.read_file_limited(UNIT_KEY_FILE, 16 * 1024 * 1024)
+                .ok()
+                .flatten()
+                .or_else(|| {
+                    img.read_file_limited("AACS/DUPLICATE/Unit_Key_RO.inf", 16 * 1024 * 1024)
+                        .ok()
+                        .flatten()
+                })
+        })
+        .is_some_and(|bytes| !bytes.is_empty() && bytes.iter().all(|b| *b == 0));
+    let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
+    let programdata = std::env::var_os("PROGRAMDATA").map(PathBuf::from);
+    prepare_for_id(
+        disc_id,
+        unit_zero,
+        ffmpeg,
+        keydb_override,
+        appdata.as_deref(),
+        programdata.as_deref(),
+    )
 }

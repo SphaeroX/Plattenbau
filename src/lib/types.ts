@@ -117,6 +117,16 @@ export interface BluraySegment {
 }
 
 export type BlurayLevel = "none" | "metadataOnly" | "aacs" | "aacsBdPlus" | "full" | "uhd";
+/** Mirrors `plattenbau_core::bluray::bdplus::BdPlusCode`. */
+export interface BdPlusCode {
+  date: number;
+  year: number;
+  month: number;
+  day: number;
+  generation: number;
+  newerThanTable: boolean;
+}
+
 export type BdPlusState = "none" | "neededButUnavailable" | "vmReady" | "tablesReady";
 export type BdPlusVmState = "missing" | "partial" | "ready";
 export type BdPlusTableState = "missing" | { ready: number };
@@ -188,7 +198,7 @@ export interface TrackSelection {
 
 /** Mirrors `plattenbau_core::source::SourceAnalysis`. */
 export interface SourceAnalysis {
-  kind: "dvd" | "iso" | "bluray" | "files";
+  kind: "dvd" | "iso" | "bluray" | "bdav" | "avchd" | "files";
   name: string;
   path: string;
   titles: Title[];
@@ -200,6 +210,10 @@ export interface SourceAnalysis {
   discId?: string | null;
   needsKey?: boolean;
   bdplus?: BdPlusState | null;
+  /** BD+ generation and date from the SVM header (Task_45). */
+  bdplusCode?: BdPlusCode | null;
+  /** 3D Blu-ray (MVC); only the base view is archived (Task_47). */
+  threeD?: boolean;
   obfuscation?: ObfuscationReport | null;
   mkbVersion?: number | null;
   /** DVD structural protection detected (ARccOS/PuppetLock/RipGuard). */
@@ -208,13 +222,91 @@ export interface SourceAnalysis {
   uhd?: UhdInfo | null;
 }
 
+export type LibreDriveState =
+  "enabled" | "possibleNotEnabled" | "possiblePatchedFirmware" | "unavailable" | "unknown";
+
 /** Mirrors `plattenbau_core::bluray::uhd::UhdInfo`. */
 export interface UhdInfo {
-  aacsVersion: number | null;
+  /** MKB version (`0x52` → 82), not an AACS handbook version. */
+  mkbVersion: number | null;
   busEncryptionRisk: boolean;
   unitKeysKnown: boolean;
-  libredrive: "available" | "unavailable" | "unknown";
+  /** Bus-Encryption flag of Content000.cer; null without certificate. */
+  busEncryptionEnabled?: boolean | null;
+  readDataKeyCached?: boolean;
+  busEncryptionCapable?: boolean | null;
+  libredrive: LibreDriveState;
   hdr: "hdr10" | "hdr10Plus" | "dolbyVision" | "hlg" | null;
+}
+
+/** Mirrors `plattenbau_core::drive_profile::DriveProfile`. */
+export interface DriveProfile {
+  vendor: string;
+  product: string;
+  revision: string;
+  firmwareDate: string | null;
+  serial: string | null;
+  aacsVersion: number | null;
+  aacsActive: boolean | null;
+  busEncryptionSupport: boolean | null;
+  readDriveCert: boolean | null;
+  agidCount: number | null;
+  currentProfile: number | null;
+}
+
+export interface DllInfo {
+  path: string;
+  size: number;
+  sha256: string;
+}
+
+export interface KeydbInfo {
+  path: string | null;
+  exists: boolean;
+  entries: number;
+  withVuk: number;
+  withUnitKeys: number;
+  ageDays: number | null;
+}
+
+export interface BdPlusInfo {
+  dir: string | null;
+  dll: string | null;
+  material: BdPlusMaterial;
+}
+
+export interface DiscInfo {
+  path: string;
+  mkbVersion: number | null;
+  aacs: boolean;
+  bdplus: boolean;
+  hasDiscInf: boolean;
+  discId: string | null;
+  bdplusGeneration: number | null;
+  bdplusDate: string | null;
+  threeD: boolean;
+}
+
+/** Mirrors `plattenbau_core::bluray::diagnostics::Diagnostics`. */
+export interface Diagnostics {
+  app: string;
+  os: string;
+  ffmpeg: string;
+  ffmpegVersion: string | null;
+  dlls: DllInfo[];
+  keydb: KeydbInfo;
+  bdplus: BdPlusInfo;
+  drive: string | null;
+  driveProfile: DriveProfile | null;
+  libredrive: LibreDriveState | null;
+  disc: DiscInfo | null;
+  structural: boolean;
+  makemkv: string | null;
+  makemkvVersion: string | null;
+  makemkvLicense: "registered" | "trial" | "expired" | "unknown" | null;
+  notes: string[];
+  appdata?: string | null;
+  userProfile?: string | null;
 }
 
 /** Mirrors `plattenbau_core::source::UnreadableTitle`. */
@@ -241,6 +333,12 @@ export interface ExportProgressData {
 export interface ExportResult {
   files: string[];
   warnings: string[];
+}
+
+/** Payload of the `iso-progress` event. */
+export interface IsoProgressData {
+  written: number;
+  total: number;
 }
 
 /** Mirrors `plattenbau_core::drives::DriveInfo`. */
@@ -519,6 +617,8 @@ export interface Job {
   restaged?: number[];
   /** Volume label of the disc a drive job was queued from (`Job::disc_label`). */
   discLabel?: string | null;
+  /** Full-disc MakeMKV backup instead of title encoding (Task_48). */
+  backup?: boolean;
 }
 
 export interface Queue {

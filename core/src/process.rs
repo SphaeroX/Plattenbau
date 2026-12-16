@@ -130,6 +130,53 @@ impl CancelToken {
     }
 }
 
+/// Slot for a job that may run only once at a time (e.g. the ISO export).
+/// `claim` refuses while a job runs; the claim frees the slot when dropped.
+#[derive(Debug, Default)]
+pub struct JobSlot(Arc<std::sync::Mutex<Option<CancelToken>>>);
+
+/// Running job of a [`JobSlot`]; frees the slot on drop.
+#[derive(Debug)]
+pub struct JobClaim {
+    slot: Arc<std::sync::Mutex<Option<CancelToken>>>,
+    token: CancelToken,
+}
+
+impl JobSlot {
+    /// Start a job, or `None` while another one runs.
+    pub fn claim(&self) -> Option<JobClaim> {
+        let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_some() {
+            return None;
+        }
+        let token = CancelToken::new();
+        *guard = Some(token.clone());
+        Some(JobClaim {
+            slot: Arc::clone(&self.0),
+            token,
+        })
+    }
+
+    /// Cancel the running job, if any.
+    pub fn cancel(&self) {
+        if let Some(t) = self.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            t.cancel();
+        }
+    }
+}
+
+impl JobClaim {
+    pub fn token(&self) -> &CancelToken {
+        &self.token
+    }
+}
+
+impl Drop for JobClaim {
+    fn drop(&mut self) {
+        *self.slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
 /// Callback receiving each stdout line of a spawned process.
 pub type LineSink = Box<dyn FnMut(&str) + Send>;
 
