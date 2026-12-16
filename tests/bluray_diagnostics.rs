@@ -356,3 +356,16 @@ fn diagnostics_serde_roundtrip_and_old_json_without_drive_profile() {
     assert_eq!(parsed.app, d.app);
     assert_eq!(parsed.notes, d.notes);
 }
+
+/// Der anonymisierte Bericht geht in Bug-Reports: keine Seriennummer.
+#[test]
+fn anonymized_text_hides_the_drive_serial() {
+    let root = setup("diag-drive-serial-anon", 1);
+    let dlls = keys(&root);
+    let mut d = collect(&input(&root, &dlls, &[]));
+    d.drive_profile = Some(sample_profile());
+    let text = d.to_text(true);
+    assert!(text.contains("[Laufwerk]"), "{text}");
+    assert!(!text.contains("ABCD1234"), "{text}");
+    assert!(text.contains("Seriennummer: (ausgeblendet)"), "{text}");
+}

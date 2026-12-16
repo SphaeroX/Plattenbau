@@ -402,7 +402,8 @@ pub fn parse_mpls(bytes: &[u8]) -> Result<Mpls, MplsError> {
 }
 
 /// Sub-path table after the playitems: per sub-path
-/// `u32 len` (from the start of the record), `u8 reserved`, `u8 type`,
+/// `u32 len` (bytes after the length field, as libbluray `_parse_subpath`),
+/// `u8 reserved`, `u8 type`,
 /// `u16 flags`, `u8 reserved`, `u8 sub_play_item_count`, sub-playitems.
 /// Lenient on purpose: a broken table only loses `sub_paths`.
 fn parse_sub_paths(c: &mut Cur, count: usize) -> Vec<SubPath> {
@@ -417,7 +418,8 @@ fn parse_sub_paths(c: &mut Cur, count: usize) -> Vec<SubPath> {
             is_repeat: head[7] & 0x01 != 0,
             sub_play_item_count: head[9],
         };
-        if len < 10 || c.skip(len - 10).is_err() {
+        // 6 header bytes after the length field are already read.
+        if len < 6 || c.skip(len - 6).is_err() {
             out.push(path);
             break;
         }

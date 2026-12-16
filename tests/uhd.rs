@@ -501,3 +501,31 @@ fn uhd_with_unit_keys_uses_the_free_path() {
     assert!(a.uhd.as_ref().unwrap().unit_keys_known);
     assert!(!a.uhd.as_ref().unwrap().bus_encryption_risk);
 }
+
+/// Fremde MakeMKV-Meldungen ("… not supported") sagen nichts über LibreDrive.
+#[test]
+fn unrelated_not_supported_messages_do_not_set_libredrive_unavailable() {
+    use plattenbau_core::bluray::makemkv::RobotEvent;
+    use plattenbau_core::bluray::uhd::{LibreDriveState, libredrive_state};
+    let msg = |s: &str| RobotEvent::Message(s.to_string());
+    assert_eq!(
+        libredrive_state(&[
+            msg("Using direct disc access mode"),
+            msg("The requested operation is not supported by this drive"),
+            msg("Status: Possible, not yet enabled"),
+        ]),
+        LibreDriveState::PossibleNotEnabled
+    );
+    assert_eq!(
+        libredrive_state(&[msg("Optional feature unavailable")]),
+        LibreDriveState::Unknown
+    );
+    assert_eq!(
+        libredrive_state(&[msg("LibreDrive mode is not available")]),
+        LibreDriveState::Unavailable
+    );
+    assert_eq!(
+        libredrive_state(&[msg("Firmware support: no")]),
+        LibreDriveState::Unavailable
+    );
+}

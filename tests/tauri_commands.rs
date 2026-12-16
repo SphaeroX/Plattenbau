@@ -90,7 +90,7 @@ fn disk_commands_run_off_the_main_thread() {
 fn export_iso_checks_and_uses_the_cancel_registry() {
     let body = body_of("export_iso");
     for needle in [
-        "new_token(",
+        ".claim()",
         "check_iso_space(",
         "write_iso(",
         "ManifestEntry::describe_iso(",
@@ -185,4 +185,44 @@ fn removing_jobs_deletes_work_folders_in_the_background() {
         .find("thread::spawn")
         .expect("kein Hintergrund-Thread");
     assert!(spawn < helper.find("remove_job_work(").unwrap());
+}
+
+#[test]
+fn iso_export_refuses_a_second_parallel_run() {
+    let body = body_of("export_iso");
+    assert!(
+        body.contains(".claim()"),
+        "export_iso muss den exklusiven JobSlot belegen, sonst startet ein zweiter Export parallel"
+    );
+    assert!(!body.contains("new_token(&state.iso_cancel)"), "{body}");
+}
+
+/// "Erneut" kann ein unvollständiges Backup (bis ~100 GB auf USB) räumen:
+/// nicht auf dem UI-Thread.
+#[test]
+fn queue_retry_commands_run_off_the_main_thread() {
+    for name in [
+        "queue_retry",
+        "queue_retry_rescue",
+        "queue_retry_rescue_sectors",
+    ] {
+        let start = QUEUE_CMDS
+            .find(&format!("fn {name}("))
+            .unwrap_or_else(|| panic!("{name} fehlt"));
+        let head = &QUEUE_CMDS[start.saturating_sub(20)..start];
+        assert!(head.contains("async"), "{name} blockiert den UI-Thread");
+        let rest = &QUEUE_CMDS[start..];
+        let body = &rest[..rest.find("\n#[tauri::command]").unwrap_or(rest.len())];
+        assert!(
+            body.contains("spawn_blocking(") || body.contains("retry_with("),
+            "{name}: kein Blocking-Task"
+        );
+    }
+    let start = QUEUE_CMDS.find("fn retry_with(").expect("retry_with fehlt");
+    let rest = &QUEUE_CMDS[start..];
+    let body = &rest[..rest.find("\n#[tauri::command]").unwrap_or(rest.len())];
+    assert!(
+        body.contains("spawn_blocking("),
+        "retry_with: kein Blocking-Task"
+    );
 }

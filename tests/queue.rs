@@ -485,12 +485,8 @@ fn retry_cleans_an_incomplete_backup_only_when_known_in_the_manifest() {
     assert_eq!(q.jobs[0].status, JobStatus::Waiting);
     assert!(dir.join("BDMV/teil").is_file(), "unbekannter Ordner bleibt");
 
-    // Known as a backup manifest entry: "Erneut" removes it.
-    add_to_manifest(
-        &dir,
-        ManifestEntry::describe_backup(&dir, "Disc 1").unwrap(),
-    )
-    .unwrap();
+    // Known as an unfinished backup (start marker): "Erneut" removes it.
+    add_to_manifest(&dir, ManifestEntry::backup_marker(&dir, "Disc 1")).unwrap();
     assert!(has_backup_manifest(&dir));
     let mut q = Queue {
         jobs: vec![make_job()],
@@ -503,4 +499,41 @@ fn retry_cleans_an_incomplete_backup_only_when_known_in_the_manifest() {
         "bekanntes unvollständiges Backup wird geräumt"
     );
     assert!(!has_backup_manifest(&dir));
+}
+
+/// Ein fertiges Backup (vollständiger Manifest-Eintrag, z. B. von Disc 1 derselben
+/// Serie) darf "Erneut" eines anderen, gescheiterten Backup-Auftrags nie löschen.
+#[test]
+fn retry_never_deletes_a_finished_backup() {
+    let root = common::scratch_dir("queue-backup-retry-finished");
+    let exe = tool(&root);
+    let mut j = backup_job(
+        &root,
+        TitleInput::MakeMkvTitle {
+            exe: exe.clone(),
+            disc_index: 0,
+            title_id: 0,
+        },
+        true,
+    );
+    j.status = JobStatus::Failed;
+    j.error = Some("Zielordner nicht leer".into());
+    let dir = backup_dir_for(&j).unwrap();
+    std::fs::create_dir_all(dir.join("BDMV")).unwrap();
+    std::fs::write(dir.join("BDMV/index.bdmv"), b"fertig").unwrap();
+    add_to_manifest(
+        &dir,
+        ManifestEntry::describe_backup(&dir, "Disc 1").unwrap(),
+    )
+    .unwrap();
+    let mut q = Queue {
+        jobs: vec![j],
+        paused: false,
+    };
+    assert!(q.retry(1));
+    assert!(
+        dir.join("BDMV/index.bdmv").is_file(),
+        "fertiges Backup bleibt"
+    );
+    assert!(has_backup_manifest(&dir), "Manifest-Eintrag bleibt");
 }

@@ -421,3 +421,27 @@ fn write_iso_entry_verifies_until_the_image_changes() {
     assert_eq!(issues.len(), 1, "{issues:?}");
     assert!(matches!(&issues[0], VerifyIssue::Changed(p) if p.ends_with("F (2010).iso")));
 }
+
+/// Ein ISO in einem Staffelordner wird relativ zum Serienordner vermerkt,
+/// sonst meldet die Prüfung es als fehlend.
+#[test]
+fn iso_in_a_season_folder_verifies() {
+    use plattenbau_core::bluray::udf_write::write_iso;
+
+    let root = common::scratch_dir("iso-archive-season");
+    let src = common::scratch_dir("iso-archive-season-source");
+    std::fs::create_dir_all(src.join("BDMV")).unwrap();
+    std::fs::write(src.join("BDMV/index.bdmv"), b"index").unwrap();
+    let iso = root.join("Serien/S (2005)/Season 01/S (2005) - Disc 1.iso");
+    std::fs::create_dir_all(iso.parent().unwrap()).unwrap();
+    write_iso(&src, &iso, &mut |_, _| {}, &CancelToken::new()).unwrap();
+
+    let entry = ManifestEntry::describe_iso(&iso, "Disc 1").unwrap();
+    assert_eq!(entry.file, "Season 01/S (2005) - Disc 1.iso");
+    add_to_manifest(&iso, entry).unwrap();
+    assert!(
+        verify_archive(&root).is_empty(),
+        "{:?}",
+        verify_archive(&root)
+    );
+}

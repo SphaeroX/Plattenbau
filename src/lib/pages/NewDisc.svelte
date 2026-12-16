@@ -45,6 +45,7 @@
   let legalHint = $state(false);
   let bdplusBusy = $state(false);
   let bdplusNote: string | null = $state(null);
+  let bdplusError: string | null = $state(null);
 
   function bdplusDate(code: BdPlusCode): string {
     return `${code.year.toString().padStart(4, "0")}-${code.month.toString().padStart(2, "0")}-${code.day.toString().padStart(2, "0")}`;
@@ -55,10 +56,13 @@
     if (!id) return;
     bdplusBusy = true;
     bdplusNote = null;
+    bdplusError = null;
     try {
-      bdplusNote = await blurayBdplusFetch(id);
+      const saved = await blurayBdplusFetch(id);
+      // Der Zustand oben stammt aus der Analyse; erst eine neue zeigt die Tabelle.
+      bdplusNote = `${saved} Bitte die Disc neu analysieren.`;
     } catch (e) {
-      bdplusNote = String(e);
+      bdplusError = String(e);
     } finally {
       bdplusBusy = false;
     }
@@ -174,6 +178,8 @@
   async function analyze(path: string, name?: string) {
     busy = true;
     error = null;
+    bdplusNote = null;
+    bdplusError = null;
     lastPath = path;
     progress = { done: 0, total: 0 };
     try {
@@ -298,7 +304,8 @@
                 {bdplusBusy ? "holt Tabelle …" : "BD+-Tabelle holen"}
               </button>
             {/if}
-            {#if bdplusNote}<span class="note">{bdplusNote}</span>{/if}
+            {#if bdplusNote}<span class="muted" role="status">{bdplusNote}</span>{/if}
+            {#if bdplusError}<span class="alert" role="alert">{bdplusError}</span>{/if}
           {:else if session.analysis.bdplus === "vmReady" || session.analysis.bdplus === "tablesReady"}
             BD+ entschlüsselbar
           {:else}

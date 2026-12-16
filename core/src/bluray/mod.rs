@@ -132,7 +132,7 @@ pub fn inspect_iso(path: &Path) -> Option<BlurayDiscInfo> {
         hex(out)
     });
     let mkb = img
-        .read_file_limited(MKB_FILE, 4096)
+        .read_file_prefix(MKB_FILE, 4096)
         .ok()
         .flatten()
         .and_then(|b| mkb_header_bytes(&b));
@@ -160,7 +160,7 @@ pub fn inspect_iso(path: &Path) -> Option<BlurayDiscInfo> {
             .and_then(|b| bdplus::code_from_bytes(&b)),
         aacs_version: mkb.as_ref().map(|h| h.aacs_version),
         bus_encryption_enabled: img
-            .read_file_limited(CONTENT_CERT_FILE, 2)
+            .read_file_prefix(CONTENT_CERT_FILE, 2)
             .ok()
             .flatten()
             .map(|b| content_cert_bytes(&b).bus_encryption_enabled)
@@ -171,7 +171,7 @@ pub fn inspect_iso(path: &Path) -> Option<BlurayDiscInfo> {
             .flatten()
             .is_some_and(|entries| !entries.is_empty())
             || img
-                .read_file_limited(INDEX_FILE, 64)
+                .read_file_prefix(INDEX_FILE, 64)
                 .ok()
                 .flatten()
                 .and_then(|b| index_info_bytes(&b))

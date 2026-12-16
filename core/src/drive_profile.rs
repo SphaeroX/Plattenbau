@@ -125,16 +125,18 @@ fn read_current_profile(t: &dyn ScsiTransport) -> Option<u16> {
     Some(u16::from_be_bytes([buf[6], buf[7]]))
 }
 
-/// RT=2: requested feature. Header: data length u32 @0..4, feature header
-/// 4 bytes @4..8 (feature code u16 @4..6), descriptor starts at byte 8.
+/// RT=2: requested feature. MMC feature header: data length u32 @0..4,
+/// reserved @4..6, current profile @6..8. The feature descriptor starts at
+/// byte 8: feature code u16 @8..10, version/current @10, additional length
+/// @11, feature data from @12 (libaacs `mmc.c` checks `buf[8]`/`buf[9]`).
 fn feature_response(t: &dyn ScsiTransport, feature: u16) -> Option<Vec<u8>> {
     let mut buf = vec![0u8; CONFIG_LEN];
     let cdb = config_cdb(0x02, feature, buf.len());
     let n = t.transfer(&cdb, ScsiDirection::In, &mut buf).ok()?;
-    if n < 8 || n > buf.len() {
+    if n < 12 || n > buf.len() {
         return None;
     }
-    let returned_code = u16::from_be_bytes([buf[4], buf[5]]);
+    let returned_code = u16::from_be_bytes([buf[8], buf[9]]);
     if returned_code != feature {
         return None;
     }
@@ -142,14 +144,14 @@ fn feature_response(t: &dyn ScsiTransport, feature: u16) -> Option<Vec<u8>> {
     Some(buf)
 }
 
-/// Feature 0x010C: firmware date descriptor at byte 8, ASCII (`20190101`
+/// Feature 0x010C: firmware date as ASCII from byte 12 (`20190101`
 /// becomes `2019-01-01`; other non-empty text is kept trimmed).
 fn read_firmware_date(t: &dyn ScsiTransport) -> Option<String> {
     let buf = feature_response(t, FEATURE_FIRMWARE_DATE)?;
-    if buf.len() < 9 {
+    if buf.len() < 13 {
         return None;
     }
-    let desc = &buf[8..];
+    let desc = &buf[12..];
     let end = desc.iter().position(|b| *b == 0).unwrap_or(desc.len());
     let raw = String::from_utf8_lossy(&desc[..end]).trim().to_string();
     if raw.is_empty() {
@@ -161,14 +163,14 @@ fn read_firmware_date(t: &dyn ScsiTransport) -> Option<String> {
     Some(raw)
 }
 
-/// Feature 0x0108: drive serial number descriptor at byte 8, ASCII; empty or
+/// Feature 0x0108: drive serial number as ASCII from byte 12; empty or
 /// NUL-only answers yield `None`.
 fn read_serial(t: &dyn ScsiTransport) -> Option<String> {
     let buf = feature_response(t, FEATURE_SERIAL)?;
-    if buf.len() < 9 {
+    if buf.len() < 13 {
         return None;
     }
-    let desc = &buf[8..];
+    let desc = &buf[12..];
     let end = desc.iter().position(|b| *b == 0).unwrap_or(desc.len());
     let s = String::from_utf8_lossy(&desc[..end]).trim().to_string();
     (!s.is_empty()).then_some(s)
@@ -223,12 +225,15 @@ impl WindowsScsi {
         };
 
         const GENERIC_READ: u32 = 0x8000_0000;
+        // IOCTL_SCSI_PASS_THROUGH requires FILE_READ_ACCESS | FILE_WRITE_ACCESS
+        // (as libaacs `mmc_device_win32.c`); the opcode whitelist keeps it read-only.
+        const GENERIC_WRITE: u32 = 0x4000_0000;
         let wide: Vec<u16> = device.encode_utf16().chain(std::iter::once(0)).collect();
         // SAFETY: valid NUL-terminated path; no security attributes/template.
         let handle = unsafe {
             CreateFileW(
                 wide.as_ptr(),
-                GENERIC_READ,
+                GENERIC_READ | GENERIC_WRITE,
                 FILE_SHARE_READ | FILE_SHARE_WRITE,
                 std::ptr::null(),
                 OPEN_EXISTING,

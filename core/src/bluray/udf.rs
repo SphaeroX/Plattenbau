@@ -365,22 +365,29 @@ impl UdfImage {
     }
 
     /// Follow the allocation descriptors of one entry and read its data.
-    fn entry_data(&self, part: u16, fe: &Fe, max: usize) -> Result<Vec<u8>, UdfError> {
+    /// `prefix`: return at most `max` bytes instead of refusing larger entries.
+    fn entry_data(
+        &self,
+        part: u16,
+        fe: &Fe,
+        max: usize,
+        prefix: bool,
+    ) -> Result<Vec<u8>, UdfError> {
         if fe.file_type != 5 && fe.file_type != 4 {
             return Ok(Vec::new());
         }
-        if fe.info_len > max as u64 {
+        if fe.info_len > max as u64 && !prefix {
             return Err(UdfError::TooLarge);
         }
         match &fe.data {
             FeData::Inline(bytes) => {
-                let n = (fe.info_len as usize).min(bytes.len());
+                let n = (fe.info_len.min(max as u64) as usize).min(bytes.len());
                 Ok(bytes[..n].to_vec())
             }
             FeData::Ads { ad_type, bytes } => {
                 let extents = self.ad_extents(part, *ad_type, bytes, 0)?;
-                let mut out = Vec::with_capacity(fe.info_len as usize);
-                let mut remaining = fe.info_len;
+                let mut out = Vec::with_capacity(fe.info_len.min(max as u64) as usize);
+                let mut remaining = fe.info_len.min(max as u64);
                 for ext in extents {
                     if remaining == 0 || out.len() >= max {
                         break;
@@ -471,33 +478,37 @@ impl UdfImage {
         Ok(out)
     }
 
+    /// Parse the File Identifier Descriptors of a directory. FIDs may cross
+    /// block boundaries (ECMA-167 4/14.4), so the data is read as one stream.
     fn dir_entries(&self, data: &[u8]) -> Vec<DirEntry> {
         let mut out = Vec::new();
-        for chunk in data.chunks(BLOCK) {
-            let mut p = 0usize;
-            while p + 38 <= chunk.len() {
-                if !tag_like(chunk, p) || le16(chunk, p) != 257 {
+        let mut p = 0usize;
+        while p + 38 <= data.len() {
+            if !tag_like(data, p) || le16(data, p) != 257 {
+                // Padding at the end of a block: continue at the next block.
+                let next = (p / BLOCK + 1) * BLOCK;
+                if next >= data.len() || data[p..next].iter().any(|b| *b != 0) {
                     break;
                 }
-                let file_char = chunk[p + 18];
-                let l_fi = chunk[p + 19] as usize;
-                let l_iu = le16(chunk, p + 36) as usize;
-                let total = (38 + l_iu + l_fi + 3) & !3;
-                if total == 0 || p + total > chunk.len() {
-                    break;
-                }
-                let raw = &chunk[p + 38 + l_iu..p + 38 + l_iu + l_fi];
-                p += total;
-                if file_char & 0x0C != 0 || raw.is_empty() {
-                    continue;
-                }
-                if let Some(name) = decode_name(raw) {
-                    out.push(DirEntry {
-                        name,
-                        part: le16(chunk, p - total + 28),
-                        lbn: le32(chunk, p - total + 24) as u64,
-                    });
-                }
+                p = next;
+                continue;
+            }
+            let file_char = data[p + 18];
+            let l_fi = data[p + 19] as usize;
+            let l_iu = le16(data, p + 36) as usize;
+            let total = (38 + l_iu + l_fi + 3) & !3;
+            if p + total > data.len() {
+                break;
+            }
+            let raw = &data[p + 38 + l_iu..p + 38 + l_iu + l_fi];
+            let part = le16(data, p + 28);
+            let lbn = le32(data, p + 24) as u64;
+            p += total;
+            if file_char & 0x0C != 0 || raw.is_empty() {
+                continue;
+            }
+            if let Some(name) = decode_name(raw) {
+                out.push(DirEntry { name, part, lbn });
             }
         }
         out
@@ -513,7 +524,7 @@ impl UdfImage {
             if fe.file_type != 4 {
                 return Ok(None);
             }
-            let data = self.entry_data(cur.0, &fe, MAX_FILE_BYTES)?;
+            let data = self.entry_data(cur.0, &fe, MAX_FILE_BYTES, false)?;
             let entries = self.dir_entries(&data);
             let hit = entries
                 .iter()
@@ -543,7 +554,22 @@ impl UdfImage {
         if fe.file_type != 5 {
             return Ok(None);
         }
-        Ok(Some(self.entry_data(part, &fe, max)?))
+        Ok(Some(self.entry_data(part, &fe, max, false)?))
+    }
+
+    /// First `n` bytes of a regular file (all of it when shorter); `None`
+    /// when it does not exist. For headers of large files (MKB, certificates).
+    pub fn read_file_prefix(&self, path: &str, n: usize) -> Result<Option<Vec<u8>>, UdfError> {
+        let Some((part, lbn)) = self.lookup(path)? else {
+            return Ok(None);
+        };
+        let Some(fe) = self.read_fe(part, lbn)? else {
+            return Ok(None);
+        };
+        if fe.file_type != 5 {
+            return Ok(None);
+        }
+        Ok(Some(self.entry_data(part, &fe, n, true)?))
     }
 
     /// Names in a directory; `None` when it does not exist.
@@ -557,7 +583,7 @@ impl UdfImage {
         if fe.file_type != 4 {
             return Ok(None);
         }
-        let data = self.entry_data(part, &fe, MAX_FILE_BYTES)?;
+        let data = self.entry_data(part, &fe, MAX_FILE_BYTES, false)?;
         Ok(Some(
             self.dir_entries(&data)
                 .into_iter()

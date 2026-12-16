@@ -146,7 +146,10 @@ fehlende Schlüssel kein Fehler von Plattenbau sind.
   Delta-Anfrage auch die Volldatei schicken kann. Der Stand liegt in
   `fvonline.json` neben `settings.json`, der Cache in `fvonline_reduced.cfg`;
   die Zeilen werden per Disc-ID in die echte `KEYDB.cfg` gemergt (ersetzt oder
-  angehängt, Backup `.bak`). Einen öffentlichen „Disc-ID → VUK“-Endpunkt gibt
+  angehängt, Backup `.bak`); Schlüsselzeilen ohne Disc-ID (`| PK |`, `| DK |`,
+  `| HC |`) werden übernommen, wenn sie noch fehlen. Der Cache wird atomar
+  geschrieben (`fvonline::write_atomic`), Downloads lesen nie mehr als ihr
+  Limit in den Speicher (Datenbank 512 MiB, BD+-Tabelle 4 MiB). Einen öffentlichen „Disc-ID → VUK“-Endpunkt gibt
   es nicht; Lookup ist eine lokale Zeilensuche (`lookup_line`). Ein Upload wird
   bewusst nicht angeboten. Ist die KEYDB-URL in den Einstellungen eine andere
   als die FindVUK-Adresse, bleibt es beim alten Komplett-Download.
@@ -178,7 +181,8 @@ fehlende Schlüssel kein Fehler von Plattenbau sind.
 - **Erkennung über drei Signale:** `BDMV/STREAM/SSIF`-Verzeichnis, `BDMV/index.bdmv`
   (`content_exist_flag`, Bit 5 bei Byte 44; `initial_output_mode_preference`,
   Bit 6) und MPLS-Unterpfade vom Typ 8 („SS Video“, zweite View). Der MPLS-Parser
-  liest die Subpath-Köpfe (`Mpls.sub_paths`, `Mpls::is_3d()`); eine kaputte
+  liest die Subpath-Köpfe (`Mpls.sub_paths`, `Mpls::is_3d()`; die Satzlänge
+  zählt wie in libbluray ab dem Ende des Längenfelds); eine kaputte
   Subpath-Tabelle kostet nur diese Liste. `IndexInfo` (`bluray::index_info`).
 - **Archiviert wird nur die Basis-View (2D, linkes Auge).** Die Analyse setzt
   `SourceAnalysis.three_d`, warnt einmal („3D-Blu-ray (MVC) erkannt: archiviert
@@ -280,14 +284,19 @@ Warteschlangen laden weiter), landet im Ordner
 `<Serien-/Filmordner>/.plattenbau-backup` und im Manifest als
 `ManifestKind::Backup` (eigene Art, blockiert keine Folgen und keine Exporte;
 `verify_archive` prüft den Ordner). Zulässig nur mit `bluray_backend`
-`auto`/`makemkv` und gefundenem MakeMKV und nur für Ordner-/Laufwerksquellen –
+`auto`/`makemkv` und gefundenem MakeMKV und nur direkt vom Laufwerk –
 `libbluray`-Zwang und ISO lehnt die Warteschlange mit deutscher Meldung ab
-(`queue::check_backup_job`). Die Platzprüfung läuft vor dem Start
+(`queue::check_backup_job`). Das Laufwerk wählt `makemkv::backup_drive_for`
+strikt über den Laufwerksbuchstaben der Quelle; ein Disc-Ordner auf der
+Festplatte wird abgewiesen statt die Disc im ersten Laufwerk zu sichern. Die
+Oberfläche bietet die Option deshalb nur bei einer Laufwerkswurzel (`E:\`) an. Die Platzprüfung läuft vor dem Start
 (`queue::check_backup_space`, Schätzung = Summe der `TINFO`-Größen aus
 `backup_summary`, sonst 2,2 × Haupttitel); zu wenig Platz → roter Job mit Zahl.
 Abbruch beendet den Prozess und entfernt nur den eigenen Ordner bzw. die
-unvollständige Ausgabe, nie einen vorhandenen Ordner; „Erneut“ räumt nur weg,
-was als Backup-Manifest bekannt ist. Bei 3D-Discs erhält das Backup SSIF und
+unvollständige Ausgabe, nie einen vorhandenen Ordner; „Erneut“ räumt nur einen
+Ordner weg, der lediglich die Start-Markierung trägt (Manifest-Eintrag ohne
+Hash, `archive::has_unfinished_backup_marker`) – ein fertiges Backup bleibt
+immer stehen. „Erneut“ läuft außerhalb des UI-Threads (`retry_with`). Bei 3D-Discs erhält das Backup SSIF und
 beide Views (der dokumentierte Weg, solange FFmpeg kein MVC kann, Task_47).
 Eine verschlüsselte Kopie ohne `--decrypt` wird bewusst nicht angeboten.
 Im Ausgabe-Schritt steht die Option „Vollständiges Disc-Backup (nur mit
@@ -375,14 +384,21 @@ Verworfene Alternativen:
   eine physische Partition – für PCs/Player ist das gültiges UDF.
 - **Grenzen:** Dateien über ~229 GiB (zu viele Extents, keine AED-Kette)
   liefern `IsoError::TooLarge`, Dateinamen über 254 Zeichen werden mit
-  deutschem Fehler abgelehnt. Kein DVD-Video-ISO (`VIDEO_TS`) — dafür wäre
+  deutschem Fehler abgelehnt. Der Rock-Ridge-Name (`NM`) wird auf 200 Bytes
+  UTF-8 gekürzt, damit der ISO-9660-Record unter 256 Bytes bleibt; UDF und
+  Joliet tragen den vollen Namen. Kein DVD-Video-ISO (`VIDEO_TS`) — dafür wäre
   UDF 1.02 plus ISO-9660-Bridge nötig; DVD-Archiv liegt als MKV vor.
 - **Ablauf:** prüft Quelle (`BDMV/` muss da sein) und Ziel (darf nicht
   existieren), Platzprüfung mit Quellgröße + 5 % (`archive::check_iso_space`),
   schreibt `<ziel>.part`, Fortschritt alle 64 MiB, Abbrechen löscht `.part`,
-  Erfolg benennt atomar um. Im Archivordner bekommt das ISO einen
+  Erfolg ruft `sync_all` und benennt dann um – nur, wenn das Ziel noch nicht
+  existiert (`fs::rename` würde unter Windows ersetzen; `write_iso` prüft
+  selbst vor dem Start und vor dem Umbenennen). Es läuft höchstens ein
+  ISO-Export gleichzeitig (`process::JobSlot`); ein zweiter Start meldet „Es
+  läuft bereits ein ISO-Export.“ Im Archivordner bekommt das ISO einen
   Manifest-Eintrag `kind: "iso"` (`archive::ManifestEntry::describe_iso`,
-  `verify_archive` prüft Größe/blake3 wie Titel, `archived_episodes` ignoriert
+  Pfad relativ zum Serien-/Filmordner wie bei Titeln, `verify_archive` prüft
+  Größe/blake3 wie Titel, `archived_episodes` ignoriert
   ihn). Außerhalb des Archivordners wird kein Manifest geschrieben (Hinweis
   in der Meldung).
 - **Oberfläche:** Knopf „Als ISO sichern“ in der Warteschlange bei fertigen
@@ -471,8 +487,10 @@ LibreDrive und ohne Unit Key ist ehrlich abgelehnt, nicht „vielleicht lesbar�
   ein Hinweis auf MakeMKV-Forum bzw. DVDFab UHD Drive Tool im Text.
 - **Zustände** (`bluray::uhd::LibreDriveState`): `Enabled`, `PossibleNotEnabled`
   („Possible, not yet enabled“), `PossiblePatchedFirmware` („Possible (with
-  patched firmware)“), `Unavailable` („Firmware support: No“, „not possible“,
-  „not available“, „not supported“, „unavailable“), `Unknown`. Die Zeilen
+  patched firmware)“), `Unavailable` („Firmware support: No“, sowie „not
+  possible“, „not available“, „not supported“, „unavailable“ nur in Zeilen,
+  die „LibreDrive“ nennen oder mit „Status:“/„Firmware support:“ beginnen –
+  andere MakeMKV-Meldungen sagen nichts über LibreDrive), `Unknown`. Die Zeilen
   werden getrimmt und case-insensitiv gelesen („Status: …“), die erste
   einschlägige zählt; die Strings stammen aus MakeMKV/SDF und können sich mit
   Updates ändern, Unbekanntes bleibt `Unknown`. Die frühere Erkennung, die
@@ -490,15 +508,21 @@ LibreDrive und ohne Unit Key ist ehrlich abgelehnt, nicht „vielleicht lesbar�
   `ScsiTransport`-Trait (in Tests gefälscht), `DriveProfile` und
   `read_profile`: INQUIRY (Vendor @8..16, Product @16..32, Revision @32..36),
   GET CONFIGURATION Current Profile (u16 @6..8 der Standardantwort),
+  Antworten auf GET CONFIGURATION RT=2 nach MMC: Feature-Header 8 Bytes
+  (Bytes 4–5 reserviert), Feature-Code bei `buf[8..10]` (wie libaacs),
+  Nutzdaten ab `buf[12]`.
   Feature 0x010C Firmware-Datum (ASCII, `20190101` → `2019-01-01`),
-  0x0108 Seriennummer (leer/gesperrt → unbekannt), 0x010D AACS: active
+  0x0108 Seriennummer (leer/gesperrt → unbekannt; im anonymisierten
+  Diagnosebericht „(ausgeblendet)“), 0x010D AACS: active
   `buf[2+8]&1`, Bus Encryption `buf[4+8]&2`, Read Drive Cert `buf[4+8]&0x10`,
   AGID `buf[6+8]&0xf`, AACS-Version `buf[7+8]` (Wert > 1 = AACS2-Laufwerk,
   libaacs warnt dann). Nur CDB 0x12 und 0x46 mit Richtung In; fehlende
   Features oder Transportfehler → `None`-Felder, INQUIRY-Fehler → `None`.
   Windows: `WindowsScsi` über `DeviceIoControl` +
-  `IOCTL_SCSI_PASS_THROUGH` (keine Adminrechte, nur Lesen, SCSI-Status/Sense
-  geprüft), `system_profile("E:")`; auf macOS/Linux immer `None`. Das
+  `IOCTL_SCSI_PASS_THROUGH` (keine Adminrechte; das Handle braucht
+  `GENERIC_READ | GENERIC_WRITE`, weil der IOCTL Schreibzugriff verlangt –
+  gelesen wird trotzdem nur, die Opcode-Whitelist erzwingt das;
+  SCSI-Status/Sense geprüft), `system_profile("E:")`; auf macOS/Linux immer `None`. Das
   Laufwerkszertifikat (Byte 1 Bit 0 = BEC) ist nur nach AACS-Challenge lesbar
   und bleibt außen vor.
 - **Anzeige:** Diagnose zeigt einen Abschnitt „Laufwerk“ (Modell/Revision,
@@ -563,7 +587,11 @@ Set Descriptor → File Entries/EFE → File Identifier). Er liest `AACS/Unit_Ke
 (Fallback `AACS/DUPLICATE/`), `AACS/MKB_RO.inf`, `AACS/Content000.cer`,
 `BDSVM/*.svm` und `disc.inf` aus dem Image; Disc-ID, MKB-Version, BD+-Marker,
 UHD-Marker und die Key-Vorabprüfung (`aacs::prepare_iso` → `prepare_for_id`)
-sind damit für ISOs dieselben wie für Ordner. Die Titel selbst kommen weiter
+sind damit für ISOs dieselben wie für Ordner. Kopfdaten großer Dateien (MKB
+~1 MB, Zertifikat, `index.bdmv`) liest `UdfImage::read_file_prefix` – nur
+die ersten n Bytes, statt die Datei als „zu groß“ abzulehnen. File Identifier
+werden als ein Strom über Blockgrenzen gelesen (ECMA-167 erlaubt das; ab ~39
+Einträgen pro Verzeichnis kommt es vor). Die Titel selbst kommen weiter
 aus FFmpegs Auflistung (`source::parse_bluray_listing`), deshalb gelten die
 Grenzen: nur Playlists ab drei Minuten, keine Kapitel und keine Sprachen.
 Scheitert schon das Öffnen, entscheidet FFmpegs Meldung über den Grund

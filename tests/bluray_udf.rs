@@ -248,3 +248,34 @@ fn inspect_iso_needs_bdmv_and_ignores_the_mkb_generation_of_bare_versions() {
     assert!(info.aacs);
     let _ = AacsGeneration::Aacs2;
 }
+
+/// Echte Discs: MKB ~1 MB, Content-Zertifikat ~100 Bytes. Die Schutzmerkmale
+/// stehen am Dateianfang und müssen trotzdem gelesen werden.
+#[test]
+fn inspect_iso_reads_markers_from_real_sized_files() {
+    let mut big_mkb = mkb(82, 0x0004_1003);
+    big_mkb.resize(1_048_576, 0xAB);
+    let mut cert = vec![0x00u8; 92];
+    cert[1] = 0x80; // Bus-Encryption-Flag
+    let b = UdfBuilder::new()
+        .add_file("BDMV/index.bdmv", b"INDX0200")
+        .add_file("AACS/Unit_Key_RO.inf", &unit_key())
+        .add_file("AACS/MKB_RO.inf", &big_mkb)
+        .add_file("AACS/Content000.cer", &cert);
+    let iso = image("udf-real-sized", &b);
+    let info = inspect_iso(&iso).unwrap();
+    assert_eq!(info.mkb_version, Some(82));
+    assert_eq!(info.bus_encryption_enabled, Some(true));
+}
+
+#[test]
+fn read_file_prefix_returns_the_start_of_large_files() {
+    let big: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+    let iso = image("udf-prefix", &basic().add_file("BDMV/big.bin", &big));
+    let img = UdfImage::open(&iso).unwrap();
+    assert_eq!(
+        img.read_file_prefix("BDMV/big.bin", 5000).unwrap().unwrap(),
+        big[..5000].to_vec()
+    );
+    assert_eq!(img.read_file_prefix("BDMV/nope.bin", 10).unwrap(), None);
+}

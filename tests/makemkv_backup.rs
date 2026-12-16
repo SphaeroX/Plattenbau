@@ -280,3 +280,23 @@ fn backup_destination_must_be_a_path_not_a_file() {
     assert!(path.is_file());
     assert!(f.calls.lock().unwrap().is_empty());
 }
+
+/// Das Disc-Backup liest immer ein Laufwerk. Eine Quelle, die keinem
+/// gemeldeten Laufwerk entspricht (Ordner auf der Festplatte), darf nicht
+/// stillschweigend die Disc im ersten Laufwerk sichern.
+#[test]
+fn backup_drive_is_only_the_one_of_the_source() {
+    use plattenbau_core::bluray::makemkv::{backup_drive_for, parse_robot};
+    let events = parse_robot(
+        "DRV:0,2,999,1,\"HL-DT-ST BD-RE WH16NS40\",\"E:\",\"\"\n\
+DRV:1,2,999,1,\"Virtual Drive\",\"F:\",\"\"\n",
+    );
+    assert_eq!(
+        backup_drive_for(&events, std::path::Path::new("F:\\")),
+        Ok(1)
+    );
+    assert_eq!(backup_drive_for(&events, std::path::Path::new("e:")), Ok(0));
+    let err = backup_drive_for(&events, std::path::Path::new("D:\\Rips\\Film")).unwrap_err();
+    assert!(err.contains("Laufwerk"), "{err}");
+    assert!(backup_drive_for(&events, std::path::Path::new("Rips/Film")).is_err());
+}

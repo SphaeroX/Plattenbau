@@ -199,22 +199,35 @@ fn clips_without_stream_folder_is_empty() {
 
 #[test]
 fn concat_list_escapes_quotes_spaces_and_unicode() {
+    // Plattformunabhängig absolute Basis (unter Windows ist `/tmp` nicht absolut).
+    let base = std::env::temp_dir();
     let clips = vec![
-        PathBuf::from("/tmp/Mein 'Clip' 1 – Über.m2ts"),
-        PathBuf::from("/tmp/zweiter Clip.m2ts"),
+        base.join("Mein 'Clip' 1 – Über.m2ts"),
+        base.join("zweiter Clip.m2ts"),
     ];
     let list = bdav::concat_list(&clips);
+    let b = base.to_string_lossy();
     assert_eq!(
         list,
-        "file '/tmp/Mein '\\''Clip'\\'' 1 – Über.m2ts'\nfile '/tmp/zweiter Clip.m2ts'\n"
+        format!(
+            "file '{}'\nfile '{}'\n",
+            base.join("Mein '\\''Clip'\\'' 1 – Über.m2ts")
+                .to_string_lossy(),
+            base.join("zweiter Clip.m2ts").to_string_lossy()
+        )
     );
+    assert!(list.contains(b.as_ref()), "{list}");
 }
 
 #[test]
 fn concat_list_uses_absolute_paths() {
     let list = bdav::concat_list(&[PathBuf::from("rel clip.m2ts")]);
     let line = list.lines().next().unwrap();
-    assert!(line.starts_with("file '/"), "{line}");
+    let path = line
+        .strip_prefix("file '")
+        .and_then(|s| s.strip_suffix('\''))
+        .unwrap_or_else(|| panic!("{line}"));
+    assert!(std::path::Path::new(path).is_absolute(), "{line}");
     let cwd = std::env::current_dir().unwrap().display().to_string();
     assert!(line.contains(&cwd), "{line}");
 }

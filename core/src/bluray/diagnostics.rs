@@ -405,7 +405,11 @@ impl Diagnostics {
                 p.firmware_date.as_deref().unwrap_or("unbekannt")
             );
             if let Some(serial) = p.serial.as_deref() {
-                let _ = writeln!(t, "Seriennummer: {serial}");
+                if anonymize {
+                    let _ = writeln!(t, "Seriennummer: (ausgeblendet)");
+                } else {
+                    let _ = writeln!(t, "Seriennummer: {serial}");
+                }
             }
             let _ = writeln!(
                 t,

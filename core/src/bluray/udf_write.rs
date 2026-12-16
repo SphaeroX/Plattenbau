@@ -765,25 +765,28 @@ fn iso_record_len(name_len: usize, su_len: usize) -> usize {
     len
 }
 
+/// Longest Rock-Ridge name that keeps a directory record within 255 bytes:
+/// 33 fixed + up to 14 bytes ISO name + padding leave ~206 bytes for the
+/// System Use area, minus the 5-byte NM header. UDF and Joliet keep the
+/// full name; only the Rock-Ridge view is shortened.
+const RR_NAME_MAX: usize = 200;
+
 fn rock_ridge_nm(name: &str) -> Vec<u8> {
-    let bytes = name.as_bytes();
+    let mut end = name.len().min(RR_NAME_MAX);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    let bytes = &name.as_bytes()[..end];
     if bytes.is_empty() {
         return Vec::new();
     }
-    let mut out = Vec::new();
-    let mut pos = 0usize;
-    while pos < bytes.len() {
-        let end = (pos + 250).min(bytes.len());
-        let more = end < bytes.len();
-        let len = 5 + (end - pos);
-        out.push(b'N');
-        out.push(b'M');
-        out.push(len as u8);
-        out.push(1);
-        out.push(u8::from(more));
-        out.extend_from_slice(&bytes[pos..end]);
-        pos = end;
-    }
+    let mut out = Vec::with_capacity(5 + bytes.len());
+    out.push(b'N');
+    out.push(b'M');
+    out.push((5 + bytes.len()) as u8);
+    out.push(1);
+    out.push(0);
+    out.extend_from_slice(bytes);
     out
 }
 
@@ -1591,6 +1594,10 @@ pub fn write_iso(
     if !source.join("BDMV").is_dir() {
         return Err(IsoError::NotBluray);
     }
+    // Archivdateien nie überschreiben.
+    if out_path.exists() {
+        return Err(target_exists(out_path));
+    }
     let mut dirs = Vec::new();
     let mut files = Vec::new();
     scan_dir(source, "", None, &mut dirs, &mut files)?;
@@ -1613,12 +1620,20 @@ pub fn write_iso(
         };
         write_image(&mut file, &dirs, &files, &plan, &mut progress)?;
         file.flush().map_err(write_failed)?;
+        // Daten auf dem (USB-)Datenträger, bevor der Name erscheint.
+        file.sync_all().map_err(write_failed)?;
         Ok(())
     })();
 
     if let Err(err) = result {
         let _ = fs::remove_file(&part_path);
         return Err(err);
+    }
+    // `fs::rename` ersetzt unter Windows ein vorhandenes Ziel stillschweigend;
+    // das Ziel kann während des stundenlangen Schreibens entstanden sein.
+    if out_path.exists() {
+        let _ = fs::remove_file(&part_path);
+        return Err(target_exists(out_path));
     }
     if let Err(e) = fs::rename(&part_path, out_path) {
         let _ = fs::remove_file(&part_path);
@@ -1631,6 +1646,10 @@ pub fn write_iso(
         bytes: total_bytes,
         files: files.len() as u64,
     })
+}
+
+fn target_exists(out_path: &Path) -> IsoError {
+    IsoError::TargetNotWritable(format!("{}: existiert bereits", out_path.display()))
 }
 
 fn part_path(out_path: &Path) -> PathBuf {

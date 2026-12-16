@@ -508,7 +508,7 @@ impl Queue {
         };
         if j.backup
             && let Some(dest) = backup_dir_for(j)
-            && crate::archive::has_backup_manifest(&dest)
+            && crate::archive::has_unfinished_backup_marker(&dest)
         {
             if dest.is_dir() {
                 let _ = std::fs::remove_dir_all(&dest);
@@ -1424,7 +1424,7 @@ impl FfmpegExecutor {
     }
 
     fn disc_index_for(&self, exe: &Path, path: &Path) -> Result<u32, String> {
-        use crate::bluray::makemkv::{RobotEvent, drive_index, info_command, parse_robot};
+        use crate::bluray::makemkv::{backup_drive_for, info_command, parse_robot};
         let out = self
             .runner
             .run(&info_command(exe, 9999))
@@ -1435,24 +1435,7 @@ impl FfmpegExecutor {
                     .into(),
             );
         }
-        let events = parse_robot(&out.stdout);
-        let letter = path
-            .components()
-            .next()
-            .map(|c| c.as_os_str().to_string_lossy().into_owned())
-            .filter(|l| l.ends_with(':'));
-        if let Some(letter) = &letter
-            && let Some(i) = drive_index(&events, letter)
-        {
-            return Ok(i);
-        }
-        events
-            .iter()
-            .find_map(|e| match e {
-                RobotEvent::Drive { index, .. } => Some(*index),
-                _ => None,
-            })
-            .ok_or_else(|| "MakeMKV meldet kein Laufwerk für diese Quelle.".into())
+        backup_drive_for(&parse_robot(&out.stdout), path)
     }
 
     fn run_backup(

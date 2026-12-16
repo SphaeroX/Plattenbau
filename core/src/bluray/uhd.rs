@@ -158,12 +158,12 @@ pub fn inspect_iso_with(path: &Path, keydb_path: Option<&Path>) -> Option<UhdInf
     let info = super::inspect_iso(path)?;
     let img = super::udf::UdfImage::open(path).ok()?;
     let mkb_gen = img
-        .read_file_limited(super::MKB_FILE, 64)
+        .read_file_prefix(super::MKB_FILE, 64)
         .ok()
         .flatten()
         .and_then(|b| super::mkb_header_bytes(&b))
         .and_then(|h| h.generation);
-    let cert = img.read_file_limited(CONTENT_CERT_FILE, 2).ok().flatten();
+    let cert = img.read_file_prefix(CONTENT_CERT_FILE, 2).ok().flatten();
     let cert_gen = cert
         .as_deref()
         .and_then(super::content_cert_generation_bytes);
@@ -254,11 +254,16 @@ fn classify_libredrive_line(text: &str) -> Option<LibreDriveState> {
     if t.is_empty() {
         return None;
     }
+    // Negative phrases appear in many MakeMKV messages; only lines of the
+    // LibreDrive block (or naming LibreDrive) say something about it.
+    let libredrive_line =
+        t.contains("libredrive") || t.starts_with("status:") || t.starts_with("firmware support:");
     if t.contains("firmware support: no")
-        || t.contains("not possible")
-        || t.contains("not available")
-        || t.contains("not supported")
-        || t.contains("unavailable")
+        || (libredrive_line
+            && (t.contains("not possible")
+                || t.contains("not available")
+                || t.contains("not supported")
+                || t.contains("unavailable")))
     {
         return Some(LibreDriveState::Unavailable);
     }

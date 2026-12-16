@@ -41,7 +41,8 @@ fn locate_config() -> LocateConfig {
 pub(crate) struct AppState {
     analyze_cancel: Mutex<Option<CancelToken>>,
     export_cancel: Mutex<Option<CancelToken>>,
-    iso_cancel: Mutex<Option<CancelToken>>,
+    /// The ISO export runs at most once at a time.
+    iso_job: plattenbau_core::process::JobSlot,
     /// Working hardware encoders, probed once per session.
     hw_encoders: Mutex<Option<Vec<HwEncoder>>>,
     /// Last Blu-ray disc state, for the settings/status card.
@@ -566,8 +567,12 @@ async fn export_iso(
         .load_settings()
         .map(|s| s.target_dir)
         .unwrap_or_default();
-    let token = new_token(&state.iso_cancel)?;
+    let claim = state
+        .iso_job
+        .claim()
+        .ok_or_else(|| "Es läuft bereits ein ISO-Export.".to_string())?;
     blocking(move || {
+        let token = claim.token();
         let source_path = PathBuf::from(&source);
         let target_path = PathBuf::from(&target);
         if !source_path.join("BDMV").is_dir() {
@@ -586,7 +591,7 @@ async fn export_iso(
             let _ = progress_app.emit("iso-progress", IsoProgressEvent { written, total });
         };
         let summary =
-            bluray::udf_write::write_iso(&source_path, &target_path, &mut on_progress, &token)
+            bluray::udf_write::write_iso(&source_path, &target_path, &mut on_progress, token)
                 .map_err(|e| e.to_string())?;
         let in_archive =
             !archive_root.trim().is_empty() && target_path.starts_with(Path::new(&archive_root));
@@ -621,7 +626,7 @@ async fn export_iso(
 
 #[tauri::command]
 fn cancel_iso(state: State<'_, AppState>) {
-    cancel_slot(&state.iso_cancel);
+    state.iso_job.cancel();
 }
 
 #[derive(Deserialize)]

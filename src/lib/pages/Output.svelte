@@ -39,15 +39,18 @@
   let makemkvFound = $state(false);
   let blurayChecked = $state(false);
 
+  // Das Backup liest direkt vom Laufwerk (Laufwerkswurzel wie „E:\“); ein
+  // Blu-ray-ISO oder Disc-Ordner wird zwar als `bluray`/`dvd` analysiert, geht aber nicht.
   let backupSourceOk = $derived(
-    session.analysis?.kind === "bluray" || session.analysis?.kind === "dvd",
+    (session.analysis?.kind === "bluray" || session.analysis?.kind === "dvd") &&
+      /^[A-Za-z]:\\?$/.test(session.analysis?.path ?? ""),
   );
   let backupAllowed = $derived(
     backupSourceOk && blurayBackend !== "libbluray" && (!blurayChecked || makemkvFound),
   );
   let backupNote = $derived.by(() => {
     if (!backupSourceOk) {
-      return "Vollständiges Disc-Backup ist nur für Laufwerk oder Disc-Ordner möglich (keine ISO-Abbilder).";
+      return "Vollständiges Disc-Backup geht nur direkt vom Laufwerk (keine Disc-Ordner, keine ISO-Abbilder).";
     }
     if (blurayBackend === "libbluray") {
       return "Vollständiges Disc-Backup ist mit dem Backend „libbluray“ nicht möglich. Bitte in den Einstellungen MakeMKV wählen oder „Automatisch“ lassen.";

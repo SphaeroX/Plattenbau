@@ -231,6 +231,26 @@ pub fn drive_index(events: &[RobotEvent], letter: &str) -> Option<u32> {
     })
 }
 
+/// MakeMKV drive index for a backup of `source`. The source must sit on a
+/// drive MakeMKV reports; there is no fallback to another drive, which would
+/// back up whatever disc happens to be inserted there.
+pub fn backup_drive_for(events: &[RobotEvent], source: &Path) -> Result<u32, String> {
+    let letter = source
+        .to_string_lossy()
+        .get(..2)
+        .filter(|l| l.ends_with(':'))
+        .map(str::to_owned);
+    letter
+        .as_deref()
+        .and_then(|l| drive_index(events, l))
+        .ok_or_else(|| {
+            format!(
+                "Das Disc-Backup liest direkt vom Laufwerk, aber MakeMKV meldet für „{}“ kein Laufwerk. Bitte die Disc ins Laufwerk legen und das Laufwerk als Quelle wählen.",
+                source.display()
+            )
+        })
+}
+
 fn value(events: &[RobotEvent], title: u32, code: u32) -> Option<String> {
     events.iter().find_map(|e| match e {
         RobotEvent::TitleInfo {

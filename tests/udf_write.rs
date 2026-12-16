@@ -227,3 +227,112 @@ fn cancellation_removes_the_part_file_and_writes_no_target() {
     assert!(!out.exists(), "kein Ziel nach Abbruch");
     assert!(!part_path(&out).exists(), "keine .part-Datei nach Abbruch");
 }
+
+/// Ab ~39 Einträgen pro Verzeichnis reichen FIDs über eine Blockgrenze.
+#[test]
+fn large_directories_round_trip_completely() {
+    let tree = build_tree("udf-write-bigdir");
+    let mut expected: Vec<String> = Vec::new();
+    for i in 0..80 {
+        let name = format!("{i:05}.mpls");
+        write_file(
+            &tree.root,
+            &format!("BDMV/MANY/{name}"),
+            &pattern(10, i as u8),
+        );
+        expected.push(name);
+    }
+    let out = common::scratch_dir("udf-write-bigdir-out").join("disc.iso");
+    write_iso(&tree.root, &out, &mut |_, _| {}, &CancelToken::new()).unwrap();
+    let img = UdfImage::open(&out).unwrap();
+    let mut names = img.list_dir("BDMV/MANY").unwrap().unwrap();
+    names.sort();
+    assert_eq!(names, expected);
+    assert_eq!(
+        img.read_file("BDMV/MANY/00079.mpls").unwrap(),
+        Some(pattern(10, 79))
+    );
+}
+
+#[test]
+fn an_existing_target_is_never_replaced() {
+    let tree = build_tree("udf-write-exists");
+    let out = common::scratch_dir("udf-write-exists-out").join("disc.iso");
+    fs::write(&out, b"vorhandenes Archiv").unwrap();
+    let err = write_iso(&tree.root, &out, &mut |_, _| {}, &CancelToken::new()).unwrap_err();
+    assert!(matches!(err, IsoError::TargetNotWritable(_)), "{err}");
+    assert_eq!(fs::read(&out).unwrap(), b"vorhandenes Archiv");
+    assert!(!part_path(&out).exists());
+}
+
+#[test]
+fn cancelling_while_writing_removes_the_part_file() {
+    let tree = build_tree("udf-write-cancel-mid");
+    // Größer als ein Fortschrittsschritt (64 MiB), damit der Abbruch mitten im Schreiben greift.
+    write_file(
+        &tree.root,
+        "BDMV/STREAM/00000.m2ts",
+        &vec![0u8; 70 * 1024 * 1024],
+    );
+    let out = common::scratch_dir("udf-write-cancel-mid-out").join("disc.iso");
+    let token = CancelToken::new();
+    let t = token.clone();
+    let mut saw_part = false;
+    let p = part_path(&out);
+    let err = write_iso(
+        &tree.root,
+        &out,
+        &mut |_, _| {
+            saw_part |= p.exists();
+            t.cancel();
+        },
+        &token,
+    )
+    .unwrap_err();
+    assert!(matches!(err, IsoError::Cancelled));
+    assert!(saw_part, "Abbruch erst nach Schreibbeginn");
+    assert!(!out.exists());
+    assert!(!part_path(&out).exists(), "keine .part-Datei nach Abbruch");
+}
+
+/// Lange UTF-8-Namen dürfen das Längenbyte eines ISO-9660-Records nicht
+/// überlaufen lassen (Rock-Ridge-NM), sonst ist das Verzeichnis kaputt.
+#[test]
+fn long_names_keep_iso9660_records_consistent() {
+    let tree = build_tree("udf-write-longname");
+    let long = "ä".repeat(120); // 240 Bytes UTF-8
+    write_file(&tree.root, &format!("{long}.txt"), b"x");
+    let out = common::scratch_dir("udf-write-longname-out").join("disc.iso");
+    write_iso(&tree.root, &out, &mut |_, _| {}, &CancelToken::new()).unwrap();
+    let img = fs::read(&out).unwrap();
+    let pvd = &img[16 * 2048..17 * 2048];
+    assert_eq!(&pvd[1..6], b"CD001");
+    let root = &pvd[156..156 + 34];
+    let extent = u32::from_le_bytes(root[2..6].try_into().unwrap()) as usize;
+    let size = u32::from_le_bytes(root[10..14].try_into().unwrap()) as usize;
+    let dir = &img[extent * 2048..extent * 2048 + size];
+    let mut p = 0usize;
+    let mut records = 0;
+    while p < dir.len() {
+        let len = dir[p] as usize;
+        if len == 0 {
+            p = (p / 2048 + 1) * 2048;
+            continue;
+        }
+        assert!(len >= 34 && p + len <= dir.len(), "Record bei {p} kaputt");
+        let name_len = dir[p + 32] as usize;
+        assert!(33 + name_len <= len, "Name ragt über den Record bei {p}");
+        records += 1;
+        p += len;
+    }
+    // ".", "..", AACS, BDMV, BDSVM, CERTIFICATE, leerer Ordner, lange Datei …
+    assert!(records >= 4, "{records}");
+    assert!(
+        UdfImage::open(&out)
+            .unwrap()
+            .read_file(&format!("{long}.txt"))
+            .unwrap()
+            .is_some(),
+        "UDF behält den vollen Namen"
+    );
+}

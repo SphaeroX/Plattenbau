@@ -79,6 +79,16 @@ impl FvState {
     }
 }
 
+/// Write `bytes` via `<path>.part` and rename, so a crash never leaves a
+/// truncated file behind (the KEYDB cache is the base of the next delta).
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let part = part_path(path);
+    std::fs::write(&part, bytes)?;
+    std::fs::rename(&part, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&part);
+    })
+}
+
 fn part_path(path: &Path) -> PathBuf {
     let mut s = path.as_os_str().to_owned();
     s.push(".part");
@@ -186,11 +196,23 @@ fn header_date(resp: &reqwest::blocking::Response) -> Result<Option<String>, FvE
 }
 
 fn drain(resp: reqwest::blocking::Response) -> Result<Vec<u8>, FvError> {
-    let bytes = resp.bytes().map_err(|e| FvError::Http(e.to_string()))?;
-    if bytes.len() > MAX_DB_BYTES {
+    drain_limited(resp, MAX_DB_BYTES)
+}
+
+/// Read at most `limit` bytes; never buffers more than that from a server.
+fn drain_limited(resp: reqwest::blocking::Response, limit: usize) -> Result<Vec<u8>, FvError> {
+    use std::io::Read;
+    if resp.content_length().is_some_and(|n| n > limit as u64) {
         return Err(FvError::TooLarge);
     }
-    Ok(bytes.to_vec())
+    let mut bytes = Vec::new();
+    resp.take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| FvError::Http(e.to_string()))?;
+    if bytes.len() > limit {
+        return Err(FvError::TooLarge);
+    }
+    Ok(bytes)
 }
 
 /// Decide from the ZIP entry name whether this is a delta or the full database.
@@ -256,7 +278,9 @@ fn key_of(line: &str) -> Option<String> {
 }
 
 /// Merge delta lines into an existing KEYDB text: by disc id, replace or
-/// append; comments and the order of existing lines survive.
+/// append; comments and the order of existing lines survive. Key lines
+/// without a disc id (`| PK |`, `| DK |`, `| HC |`) are taken over when the
+/// existing text does not have them yet.
 pub fn merge_delta(existing: &str, delta: &str) -> String {
     let mut out: Vec<String> = existing.lines().map(str::to_string).collect();
     let mut index: HashMap<String, usize> = HashMap::new();
@@ -268,6 +292,9 @@ pub fn merge_delta(existing: &str, delta: &str) -> String {
     for line in delta.lines() {
         let l = line.trim();
         let Some(id) = key_of(l) else {
+            if l.starts_with('|') && !out.iter().any(|o| o.trim() == l) {
+                out.push(l.to_string());
+            }
             continue;
         };
         match index.get(&id).copied() {
@@ -318,11 +345,12 @@ pub fn valid_table_name(name: &str) -> bool {
         || !lower.ends_with(".bin")
         || name.contains('/')
         || name.contains('\\')
+        || name.contains(':') // Windows: Alternate Data Stream
         || name.contains("..")
     {
         return false;
     }
-    name[..32].bytes().all(|b| b.is_ascii_hexdigit())
+    name.as_bytes()[..32].iter().all(u8::is_ascii_hexdigit)
 }
 
 fn table_file_name(resp: &reqwest::blocking::Response) -> Option<String> {
@@ -367,7 +395,7 @@ impl FvOnline {
                 if !valid_table_name(&name) {
                     return Err(FvError::BadName(name));
                 }
-                let bytes = drain(resp)?;
+                let bytes = drain_limited(resp, 4 * 1024 * 1024)?;
                 if !(2..=4 * 1024 * 1024).contains(&bytes.len()) {
                     return Err(FvError::Malformed("Tabelle hat unzulässige Größe".into()));
                 }

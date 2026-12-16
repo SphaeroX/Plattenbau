@@ -355,12 +355,8 @@ impl ManifestEntry {
 
     /// Describe a completed ISO image (hash of the image file itself).
     pub fn describe_iso(iso_path: &Path, source: &str) -> std::io::Result<Self> {
-        let name = iso_path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
         Ok(Self {
-            file: name,
+            file: relative_file(iso_path),
             size: std::fs::metadata(iso_path)?.len(),
             blake3: hash_file(iso_path)?,
             season: None,
@@ -438,6 +434,17 @@ pub fn remove_from_manifest(file: &Path) -> std::io::Result<()> {
         return Ok(());
     }
     save_manifest(&dir, &m)
+}
+
+/// Is `dir` recorded only by the start marker of a backup that never finished
+/// (no hash yet)? Only such a folder may be cleaned up without asking.
+pub fn has_unfinished_backup_marker(dir: &Path) -> bool {
+    let media = media_dir_for(dir);
+    let rel = relative_file(dir);
+    load_manifest(&media)
+        .entries
+        .iter()
+        .any(|e| e.kind == ManifestKind::Backup && e.file == rel && e.blake3.is_empty())
 }
 
 /// Is `dir` recorded as a full-disc backup in its media folder's manifest?

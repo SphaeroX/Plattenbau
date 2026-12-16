@@ -143,3 +143,14 @@ fn install_table_is_atomic_and_keeps_existing_files() {
     assert!(install_table(&bad, NAME, &[0u8]).is_err());
     assert!(!bad.exists());
 }
+
+#[test]
+fn table_names_with_colons_or_multibyte_chars_are_refused_without_panic() {
+    use plattenbau_core::bluray::fvonline::valid_table_name;
+    let hex = "0123456789abcdef0123456789abcdef";
+    assert!(valid_table_name(&format!("{hex}_x.bin")));
+    // Unter Windows wäre das ein Alternate Data Stream.
+    assert!(!valid_table_name(&format!("{hex}:ads.bin")));
+    // Multibyte-Zeichen vor Byte 32 dürfen nicht panicen.
+    assert!(!valid_table_name(&format!("ä{}.bin", &hex[..31])));
+}

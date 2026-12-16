@@ -258,3 +258,24 @@ fn sync_writes_cache_state_and_merges_the_database() {
     assert!(broken.change_date.is_none());
     let _ = &mut broken;
 }
+
+/// Processing Keys, Device Keys und Host-Zertifikat stehen nicht unter einer
+/// Disc-ID, libaacs braucht sie trotzdem: sie dürfen beim Abgleich nicht wegfallen.
+#[test]
+fn merge_keeps_key_lines_without_disc_id_exactly_once() {
+    use plattenbau_core::bluray::fvonline::merge_delta;
+    let id = "0123456789abcdef0123456789abcdef01234567";
+    let download = format!(
+        "; KEYDB\n| PK | 0x0102030405060708090A0B0C0D0E0F10\n| HC | HOST_PRIV_KEY 0x01 | HOST_CERT 0x02\n0x{id} = Film | V | 0x00\n"
+    );
+    let merged = merge_delta("", &download);
+    assert!(
+        merged.contains("| PK | 0x0102030405060708090A0B0C0D0E0F10"),
+        "{merged}"
+    );
+    assert!(merged.contains("| HC | HOST_PRIV_KEY"), "{merged}");
+    assert!(merged.contains(id), "{merged}");
+    let again = merge_delta(&merged, &download);
+    assert_eq!(again.matches("| PK |").count(), 1, "{again}");
+    assert_eq!(again.matches("| HC |").count(), 1, "{again}");
+}

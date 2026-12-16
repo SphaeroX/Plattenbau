@@ -66,6 +66,18 @@ fn sub_path_type_8_marks_a_3d_playlist() {
     assert!(m.sub_paths.is_empty() && !m.is_3d());
 }
 
+/// Echte Playlists haben mehrere Sub-Paths; der Typ-8-Pfad muss auch an
+/// späterer Stelle erkannt werden.
+#[test]
+fn sub_path_type_8_after_other_sub_paths_is_found() {
+    let m = parse_mpls(&mpls_with(&[1, 2, SUB_PATH_SS_VIDEO])).unwrap();
+    assert_eq!(
+        m.sub_paths.iter().map(|p| p.kind).collect::<Vec<_>>(),
+        vec![1, 2, 8]
+    );
+    assert!(m.is_3d());
+}
+
 #[test]
 fn a_broken_sub_path_length_only_loses_the_table() {
     let mut bytes = mpls_with(&[8]);

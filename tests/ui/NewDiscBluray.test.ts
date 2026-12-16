@@ -176,6 +176,21 @@ describe("NewDisc – Blu-ray", () => {
     expect(await screen.findByText(/BD\+-Tabelle gespeichert/)).toBeTruthy();
   });
 
+  it("meldet einen Fehler beim BD+-Abruf als Fehler und rät nach Erfolg zur neuen Analyse", async () => {
+    session.analysis = analysis({ bdplus: "neededButUnavailable" });
+    session.targetDir = "F:\\Archiv";
+    vi.mocked(blurayBdplusFetch).mockRejectedValueOnce("Server nicht erreichbar");
+    render(NewDisc);
+    await fireEvent.click(await screen.findByRole("button", { name: "BD+-Tabelle holen" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Server nicht erreichbar");
+
+    await fireEvent.click(screen.getByRole("button", { name: "BD+-Tabelle holen" }));
+    const ok = await screen.findByRole("status");
+    expect(ok.textContent).toContain("BD+-Tabelle gespeichert");
+    expect(ok.textContent).toContain("neu analysieren");
+    expect(screen.queryByText("Server nicht erreichbar")).toBeNull();
+  });
+
   it("kennzeichnet eine fremde disc.inf am Disc-Kopf", async () => {
     vi.mocked(blurayStatus).mockResolvedValue(
       status({

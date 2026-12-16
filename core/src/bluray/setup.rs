@@ -259,7 +259,7 @@ pub fn sync_keydb_reduced(
     if let Some(parent) = cache_path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    if let Err(e) = std::fs::write(cache_path, &text) {
+    if let Err(e) = super::fvonline::write_atomic(cache_path, text.as_bytes()) {
         return FvSync::Failed(e.to_string());
     }
     let existing = std::fs::read_to_string(keydb_path).unwrap_or_default();

@@ -88,3 +88,27 @@ it("graut das Disc-Backup ohne gefundenes MakeMKV aus", async () => {
   await waitFor(() => expect(box.disabled).toBe(true));
   expect(screen.getByText(/MakeMKV.*nicht gefunden/)).toBeTruthy();
 });
+
+it("graut das Disc-Backup für ein Blu-ray-ISO aus", async () => {
+  vi.mocked(getSettings).mockResolvedValue({ blurayBackend: "makemkv" } as never);
+  session.analysis = { ...session.analysis!, path: "D:\\Abbilder\\Film.ISO" } as SourceAnalysis;
+  render(Output);
+  const box = (await screen.findByLabelText(
+    "Vollständiges Disc-Backup (nur mit MakeMKV)",
+  )) as HTMLInputElement;
+  await waitFor(() => expect(blurayStatus).toHaveBeenCalled());
+  expect(box.disabled).toBe(true);
+  expect(screen.getByText(/keine ISO-Abbilder/)).toBeTruthy();
+});
+
+it("graut das Disc-Backup für einen Disc-Ordner auf der Festplatte aus", async () => {
+  vi.mocked(getSettings).mockResolvedValue({ blurayBackend: "makemkv" } as never);
+  session.analysis = { ...session.analysis!, path: "D:\\Rips\\Film" } as SourceAnalysis;
+  render(Output);
+  const box = (await screen.findByLabelText(
+    "Vollständiges Disc-Backup (nur mit MakeMKV)",
+  )) as HTMLInputElement;
+  await waitFor(() => expect(blurayStatus).toHaveBeenCalled());
+  expect(box.disabled).toBe(true);
+  expect(screen.getByText(/nur direkt vom Laufwerk/)).toBeTruthy();
+});

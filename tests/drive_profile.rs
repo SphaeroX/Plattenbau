@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use plattenbau_core::drive_profile::{
-    DriveProfile, ScsiDirection, ScsiError, ScsiTransport, read_profile, system_profile,
+    DriveProfile, ScsiDirection, ScsiError, ScsiTransport, read_profile,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,13 +102,24 @@ fn config_response(current_profile: u16) -> Vec<u8> {
     b
 }
 
+/// GET CONFIGURATION answer as MMC defines it: 8-byte feature header (data
+/// length @0..4, reserved @4..6, current profile @6..8), then the feature
+/// descriptor (feature code @8..10, version/current @10, additional length
+/// @11, feature data from @12).
 fn feature_response(code: u16, descriptor: &[u8]) -> Vec<u8> {
-    let mut b = vec![0u8; 8 + descriptor.len()];
+    let mut b = vec![0u8; 8 + descriptor.len().max(4)];
     let total = b.len() as u32;
     b[0..4].copy_from_slice(&total.to_be_bytes());
-    b[4..6].copy_from_slice(&code.to_be_bytes());
-    b[8..].copy_from_slice(descriptor);
+    b[8..8 + descriptor.len()].copy_from_slice(descriptor);
+    b[8..10].copy_from_slice(&code.to_be_bytes());
     b
+}
+
+/// Feature with ASCII data after the 4-byte descriptor header (0x0108, 0x010C).
+fn text_feature(code: u16, data: &[u8]) -> Vec<u8> {
+    let mut d = vec![0u8, 0, 0x01, data.len() as u8];
+    d.extend_from_slice(data);
+    feature_response(code, &d)
 }
 
 /// AACS feature 0x010D descriptor, 8 bytes after the 8-byte feature header:
@@ -140,8 +151,8 @@ fn aacs_feature(
 fn full_fake() -> FakeScsi {
     FakeScsi::new()
         .with_feature(0x010D, aacs_feature(2, true, true, true, 4))
-        .with_feature(0x010C, feature_response(0x010C, b"20190101"))
-        .with_feature(0x0108, feature_response(0x0108, b"ABCD1234"))
+        .with_feature(0x010C, text_feature(0x010C, b"20190101"))
+        .with_feature(0x0108, text_feature(0x0108, b"ABCD1234"))
 }
 
 #[test]
@@ -166,7 +177,7 @@ fn reads_inquiry_strings_current_profile_and_all_features() {
 fn aacs_offsets_match_the_expected_layout() {
     let resp = aacs_feature(2, true, true, true, 4);
     // Header: data length @0..4, feature code @4..6.
-    assert_eq!(&resp[4..6], &0x010Du16.to_be_bytes());
+    assert_eq!(&resp[8..10], &0x010Du16.to_be_bytes());
     // Descriptor starts at byte 8.
     assert_eq!(resp[2 + 8] & 0x01, 1, "AACS active");
     assert_eq!(resp[4 + 8] & 0x01, 0, "binding nonce (unused)");
@@ -238,14 +249,14 @@ fn missing_features_leave_none_fields_without_error() {
 
 #[test]
 fn empty_or_unavailable_serial_and_firmware_are_none() {
-    let empty_serial = FakeScsi::new().with_feature(0x0108, feature_response(0x0108, &[0u8; 8]));
+    let empty_serial = FakeScsi::new().with_feature(0x0108, text_feature(0x0108, &[0u8; 8]));
     let profile = read_profile(&empty_serial).unwrap();
     assert_eq!(profile.serial, None);
 
-    let blank_serial = FakeScsi::new().with_feature(0x0108, feature_response(0x0108, b"   "));
+    let blank_serial = FakeScsi::new().with_feature(0x0108, text_feature(0x0108, b"   "));
     assert_eq!(read_profile(&blank_serial).unwrap().serial, None);
 
-    let empty_firmware = FakeScsi::new().with_feature(0x010C, feature_response(0x010C, b""));
+    let empty_firmware = FakeScsi::new().with_feature(0x010C, text_feature(0x010C, b""));
     assert_eq!(read_profile(&empty_firmware).unwrap().firmware_date, None);
 }
 
@@ -321,5 +332,5 @@ fn profile_serializes_camel_case() {
 #[cfg(not(windows))]
 #[test]
 fn system_profile_is_none_off_windows() {
-    assert!(system_profile("E:").is_none());
+    assert!(plattenbau_core::drive_profile::system_profile("E:").is_none());
 }
